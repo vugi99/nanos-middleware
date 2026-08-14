@@ -1,0 +1,27 @@
+name: Middleware Scripts Tests
+
+on:
+  push:
+    paths:
+      - "scripts/**"
+      - ".github/workflows/**"
+  pull_request:
+    paths:
+      - "scripts/**"
+      - ".github/workflows/**"
+
+jobs:
+  test:
+    name: Unit & sandbox tests (no Nanos binaries)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.x"
+
+      - name: Run unit & sandbox test suite
+        run: python scripts/tests/run_all.py -v
