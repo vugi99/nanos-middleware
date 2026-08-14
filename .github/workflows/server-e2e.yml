@@ -1,0 +1,37 @@
+name: Server E2E Tests
+
+on:
+  push:
+    paths:
+      - "scripts/**"
+      - ".github/workflows/**"
+  pull_request:
+    paths:
+      - "scripts/**"
+      - ".github/workflows/**"
+  workflow_dispatch:
+
+jobs:
+  server-e2e:
+    name: Server e2e (real dedicated server)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.x"
+
+      - name: Set up SteamCMD
+        uses: andriivitiv/setup-steamcmd@v1
+
+      - name: Install Nanos World dedicated server (bleeding-edge)
+        run: |
+          steamcmd +force_install_dir ciserver +login anonymous "+app_update 1936830 -beta bleeding-edge" validate +quit
+
+      - name: Run server e2e tests
+        working-directory: ciserver
+        run: python "${{ github.workspace }}/scripts/tests/server_e2e.py"
