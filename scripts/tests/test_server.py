@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""Unit tests for server.py (pure logic, no real Nanos binaries)."""
+
+import io
+import os
+import unittest
+from contextlib import redirect_stdout
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from support import IS_WINDOWS, SandboxTestCase, spawn_stub_process, without_env, write_state_file
+
+import server
+
+
+class IsWslTests(unittest.TestCase):
+    def test_false_on_windows(self):
+        with patch("server.sys.platform", "win32"):
+            self.assertFalse(server.is_wsl())
+
+    def test_true_when_wsl_distro_env_set(self):
+        with patch("server.sys.platform", "linux"):
+            with patch.dict(os.environ, {"WSL_DISTRO_NAME": "Ubuntu"}, clear=False):
+                self.assertTrue(server.is_wsl())
+
+    def test_true_when_proc_version_mentions_microsoft(self):
+        class FakeFile:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return "Linux version 6.18.33.2-microsoft-standard-WSL2"
+
+        with patch("server.sys.platform", "linux"):
+            with without_env("WSL_DISTRO_NAME"):
+                with patch("server.open", return_value=FakeFile()):
+                    self.assertTrue(server.is_wsl())
+
+    def test_false_on_plain_linux(self):
+        with patch("server.sys.platform", "linux"):
+            with without_env("WSL_DISTRO_NAME"):
+                with patch("server.open", side_effect=FileNotFoundError):
+                    self.assertFalse(server.is_wsl())
+
+
+class ToWslPathTests(unittest.TestCase):
+    def test_none_passthrough(self):
+        self.assertIsNone(server.to_wsl_path(None))
+
+    def test_windows_path_untouched_on_win32(self):
+        with patch("server.sys.platform", "win32"):
+            self.assertEqual(server.to_wsl_path("C:\\foo\\bar.exe"), "C:\\foo\\bar.exe")
+
+    def test_unix_path_untouched(self):
+        self.assertEqual(server.to_wsl_path("/home/x/a.sh"), "/home/x/a.sh")
+
+    def test_wslpath_used_when_available(self):
+        res = SimpleNamespace(stdout=b"/mnt/c/foo/bar.exe", returncode=0)
+        with patch("server.sys.platform", "linux"):
+            with patch("server.subprocess.run", return_value=res) as run:
+                self.assertEqual(server.to_wsl_path("C:\\foo\\bar.exe"), "/mnt/c/foo/bar.exe")
+                run.assert_called_once()
+
+    def test_fallback_to_mnt_candidate(self):
+        res = SimpleNamespace(stdout=b"", returncode=1)
+        with patch("server.sys.platform", "linux"):
+            with patch("server.subprocess.run", return_value=res):
+                with patch("server.os.path.exists", return_value=True):
+                    self.assertEqual(server.to_wsl_path("C:\\x\\y"), "/mnt/c/x/y")
+
+    def test_fallback_to_proc_mounts(self):
+        class FakeMounts:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def __iter__(self):
+                return iter(["c: /mnt/game vfat rw 0 0"])
+
+        res = SimpleNamespace(stdout=b"", returncode=1)
+        with patch("server.sys.platform", "linux"):
+            with patch("server.subprocess.run", return_value=res):
+                with patch("server.os.path.exists", side_effect=lambda p: p == "/proc/mounts"):
+                    with patch("server.open", return_value=FakeMounts()):
+                        self.assertEqual(server.to_wsl_path("C:\\x\\y"), "/mnt/game/x/y")
+
+
+class IsServerCmdlineTests(unittest.TestCase):
+    def test_matches_linux_binary(self):
+        self.assertTrue(server.is_server_cmdline("/opt/NanosWorldServer --offline"))
+
+    def test_matches_linux_script(self):
+        self.assertTrue(server.is_server_cmdline("bash ./NanosWorldServer.sh"))
+
+    def test_matches_bare_token(self):
+        self.assertTrue(server.is_server_cmdline("NanosWorldServer"))
+
+    def test_rejects_tracy_binary(self):
+        self.assertFalse(server.is_server_cmdline("/opt/NanosWorldServerTracy"))
+
+    def test_rejects_python_processes(self):
+        self.assertFalse(server.is_server_cmdline("python3 server.py --daemon"))
+
+    def test_rejects_windows_exe_cmdline(self):
+        # Windows detection goes through tasklist (IMAGENAME), not /proc.
+        self.assertFalse(server.is_server_cmdline("C:\\Server\\NanosWorldServer.exe"))
+
+    def test_rejects_unrelated_process(self):
+        self.assertFalse(server.is_server_cmdline("/usr/bin/sleep 300"))
+
+
+class TokenTests(SandboxTestCase):
+    def test_roundtrip(self):
+        self.assertIsNone(server.get_session_token())
+        server.save_session_token("abc123")
+        self.assertEqual(server.get_session_token(), "abc123")
+        self.assertTrue(os.path.exists(".logs/.server_token"))
+
+    def test_blank_token_file_returns_none(self):
+        os.makedirs(".logs", exist_ok=True)
+        with open(".logs/.server_token", "w") as f:
+            f.write("   ")
+        self.assertIsNone(server.get_session_token())
+
+
+class StopServerTests(SandboxTestCase):
+    def test_no_tracked_state_and_no_processes(self):
+        out = io.StringIO()
+        with patch("server.find_running_server_pids", return_value=[]):
+            with redirect_stdout(out):
+                self.assertTrue(server.stop_server())
+        self.assertIn("No running server instance found", out.getvalue())
+
+    def test_tracked_pid_terminated_gracefully(self):
+        os.makedirs(".logs", exist_ok=True)
+        with open(server.PID_FILE, "w") as f:
+            f.write("424242")
+        with patch("server.find_running_server_pids", side_effect=[[], []]):
+            with patch("server.os.kill") as kill:
+                with patch("server.time.sleep", lambda s: None):
+                    with patch("server.time.time", side_effect=[100.0, 100.5, 104.0]):
+                        out = io.StringIO()
+                        with redirect_stdout(out):
+                            self.assertTrue(server.stop_server())
+        kill.assert_called_once()
+        self.assertIn("Stopping NanosWorldServer", out.getvalue())
+        self.assertNotIn("Forcing termination", out.getvalue())
+        for f in (server.PID_FILE, server.STATE_FILE, server.TOKEN_FILE):
+            self.assertFalse(os.path.exists(f))
+
+    def test_force_terminates_remaining(self):
+        os.makedirs(".logs", exist_ok=True)
+        with open(server.PID_FILE, "w") as f:
+            f.write("424242")
+        with patch("server.find_running_server_pids", side_effect=[[424242], [424242]]):
+            with patch("server.os.kill") as kill:
+                with patch("server.time.sleep", lambda s: None):
+                    with patch("server.time.time", side_effect=[100.0, 100.5, 104.0]):
+                        out = io.StringIO()
+                        with redirect_stdout(out):
+                            self.assertTrue(server.stop_server())
+        self.assertEqual(kill.call_count, 2)
+        self.assertIn("Forcing termination", out.getvalue())
+
+
+class ExecuteCommandTests(SandboxTestCase):
+    def test_fails_when_server_not_running(self):
+        out = io.StringIO()
+        with patch("server.find_running_server_pids", return_value=[]):
+            with redirect_stdout(out):
+                self.assertFalse(server.execute_command("lua_run print(1)"))
+        self.assertIn("Server is not running", out.getvalue())
+
+    def test_fails_without_token(self):
+        out = io.StringIO()
+        with patch("server.find_running_server_pids", return_value=[123]):
+            with redirect_stdout(out):
+                self.assertFalse(server.execute_command("lua_run print(1)"))
+        self.assertIn("IPC token not found", out.getvalue())
+
+
+class ServerStatusTests(SandboxTestCase):
+    def test_stopped_cleans_stale_files(self):
+        os.makedirs(".logs", exist_ok=True)
+        for f in (server.PID_FILE, server.STATE_FILE, server.TOKEN_FILE):
+            open(f, "w").close()
+        with patch("server.find_running_server_pids", return_value=[]):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertFalse(server.server_status())
+        self.assertIn("STOPPED", out.getvalue())
+        for f in (server.PID_FILE, server.STATE_FILE, server.TOKEN_FILE):
+            self.assertFalse(os.path.exists(f))
+
+    def test_running_reports_uptime_timeout_offline(self):
+        write_state_file(self._sandbox_dir, {"pid": 1, "start_time": 1000, "timeout": 300, "offline": True})
+        with patch("server.find_running_server_pids", return_value=[1]):
+            with patch("server.time.time", return_value=1060):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    self.assertTrue(server.server_status())
+        text = out.getvalue()
+        self.assertIn("RUNNING", text)
+        self.assertIn("Uptime: 60s", text)
+        self.assertIn("Timeout: 300s", text)
+        self.assertIn("Offline Mode: ON", text)
+
+
+class StartServerTests(SandboxTestCase):
+    def test_missing_executable_returns_false(self):
+        out = io.StringIO()
+        with patch("server.find_running_server_pids", return_value=[]):
+            with redirect_stdout(out):
+                self.assertFalse(server.start_server(timeout=0))
+        self.assertIn("Server executable not found", out.getvalue())
+
+
+@unittest.skipIf(IS_WINDOWS, "POSIX-only: /proc process scanning")
+class FindRunningPidsTests(SandboxTestCase):
+    def test_detects_stub_server_process(self):
+        pid = spawn_stub_process(self._sandbox_dir)
+        try:
+            pids = server.find_running_server_pids()
+            self.assertIn(pid, pids)
+        finally:
+            os.kill(pid, 9)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,2 +1,161 @@
 # nanos-middleware
-Tool for running the nanos world Server/Client using a single interface
+
+Python middleware for running the **Nanos World** Server and Client through a single command-line interface.
+
+The middleware lets AI agents and developers control the Nanos World Server and Client processes, execute console commands (`package reload all`, `lua_run`, `client_lua_run`), wait on deterministic runtime signals (instead of guessing sleep durations), spawn lightweight debugging clients, enforce single-instance constraints, and read game logs.
+
+- **Repository**: https://github.com/vugi99/nanos-middleware
+
+---
+
+## Overview
+
+`nanos-middleware` provides a unified `runner.py` entry point (under `scripts/`) composed of several modules:
+
+| Module | Responsibility |
+|--------|----------------|
+| `runner.py` | Unified CLI entry point (server / client / signals / logs subcommands) |
+| `server.py` | Nanos World Server lifecycle: start, stop, status, console command execution via an authenticated IPC daemon (`127.0.0.1:28888`), single-instance enforcement, and auto-stop timeout |
+| `client.py` | Nanos World Client lifecycle: spawn lightweight debugging clients (`-nullrhi -log`), WSL2 networking (`+connect` IP rewriting), real-PID resolution, graceful shutdown |
+| `signals.py` | Deterministic runtime signal detection (`server_started`, `steam_connected`, `server_ready`, `client_connected`, `client_disconnected`) and `signals wait` blocking |
+| `read_logs.py` | Server/client log discovery, tailing, grep filtering, and cleanup with 0-byte/archived-log fallbacks |
+
+The middleware is designed to be run from the **Nanos World Server root directory** (the workspace root), where it writes state and logs to `.logs/` and auto-detects the server executable (`NanosWorldServer.sh` / `NanosWorldServer.exe`).
+
+For full operational rules (single-instance constraints, client log flushing, signal semantics, and failure handling), see [AGENTS.md](AGENTS.md). For security considerations (IPC session authentication), see [docs/security.md](docs/security.md).
+
+---
+
+## Prerequisites
+
+- **Python 3.x** on `PATH`. No external pip dependencies required.
+- **Nanos World Server**: server executable in the workspace root (`NanosWorldServer.sh` / `NanosWorldServer` on Linux/WSL, `NanosWorldServer.exe` on Windows).
+- **Nanos World Client (Windows)** — for client management only: installed via Steam at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world\NanosWorld.exe`. When running under WSL, the middleware resolves `/mnt/c/...` paths and rewrites loopback connect targets to the WSL2 VM IP automatically.
+
+---
+
+## Installation
+
+Clone the repository into your Nanos World Server root directory:
+
+```bash
+git clone https://github.com/vugi99/nanos-middleware.git <NanosServer>/nanos-middleware
+```
+
+No other setup is required — the middleware is a self-contained Python package with no pip dependencies.
+
+---
+
+## Usage
+
+Run from the Nanos World Server root directory (the workspace root):
+
+```bash
+# Server lifecycle & command execution
+python nanos-middleware/scripts/runner.py server start [--timeout 300] [--offline]
+python nanos-middleware/scripts/runner.py server status
+python nanos-middleware/scripts/runner.py server exec "<command>"  # e.g. "package reload all", lua_run, client_lua_run
+python nanos-middleware/scripts/runner.py server stop
+
+# Client lifecycle
+python nanos-middleware/scripts/runner.py client start [--timeout 300] [--light] [--count N]
+python nanos-middleware/scripts/runner.py client status
+python nanos-middleware/scripts/runner.py client stop
+
+# Deterministic runtime signals (replace arbitrary sleep/wait times)
+python nanos-middleware/scripts/runner.py signals status
+python nanos-middleware/scripts/runner.py signals wait --server-ready --timeout 120
+python nanos-middleware/scripts/runner.py signals wait --client-connected --count 1 --timeout 90
+python nanos-middleware/scripts/runner.py signals wait --client-disconnected --timeout 30
+
+# Log inspection
+python nanos-middleware/scripts/runner.py logs --target server [--lines 50] [--grep PATTERN]
+python nanos-middleware/scripts/runner.py client stop
+python nanos-middleware/scripts/runner.py logs --target client [--lines 50] [--grep PATTERN]
+```
+
+See [AGENTS.md](AGENTS.md) for the complete command reference and operational rules.
+
+---
+
+## Testing (Python Test Suite)
+
+The middleware ships with a cross-platform test suite built exclusively on the Python **standard library `unittest` module — no pip packages, virtualenvs, or test frameworks required**.
+
+| Tier | Files | Requires Nanos binaries | Default |
+|------|-------|-------------------------|---------|
+| Unit tests | `tests/test_*.py` (`server`, `client`, `signals`, `read_logs`, `runner` CLI) | No | ✅ always |
+| Sandbox end-to-end | `tests/test_sandbox_e2e.py` | No (stub server scripts) | ✅ always (POSIX/WSL; skipped on native Windows) |
+| Live end-to-end | `tests/live_e2e.py` | Yes — real server + client | ❌ manual run only |
+
+### Prerequisites
+
+- **Python 3.x** on `PATH` in both environments (WSL and Windows PowerShell).
+- **Nanos World Server**: server executable in the workspace root (`NanosWorldServer.sh` / `NanosWorldServer` on Linux/WSL, `NanosWorldServer.exe` on Windows). Required for the live tier only.
+- **Nanos World Client (Windows)**: installed via Steam at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world\NanosWorld.exe`. Required for the live tier — even when running the tests from WSL, the client process runs on the **Windows host**; the middleware resolves `/mnt/c/...` paths and rewrites loopback connects to the WSL2 VM IP automatically.
+
+### Quick Start — Unit & Sandbox Tests (no server needed)
+
+Run from the workspace root:
+
+```bash
+# WSL / Linux
+python -m unittest discover -s nanos-middleware/scripts/tests -p "test_*.py" -v
+```
+
+```powershell
+# Windows PowerShell
+python -m unittest discover -s nanos-middleware\scripts\tests -p "test_*.py" -v
+```
+
+Or use the cross-platform convenience runner (identical behavior on both):
+
+```bash
+python nanos-middleware/scripts/tests/run_all.py -v
+```
+
+Unit tests cover log parsing, path translation (`to_wsl_path`, `/mnt/c` fallbacks, WSL2 IP rewriting), process detection, IPC token handling, log discovery fallbacks, and CLI dispatch — all in isolation. The sandbox tier additionally boots a fake `NanosWorldServer.sh` stub inside a temporary directory and drives the real middleware through the full start → signals → authenticated `exec` → stop lifecycle. Both tiers run entirely in temporary directories; **the workspace `.logs/` is never touched**.
+
+### Live End-to-End Test (real server + client, manual run)
+
+```bash
+# WSL / Linux
+python nanos-middleware/scripts/tests/live_e2e.py
+
+# Windows PowerShell
+python nanos-middleware\scripts\tests\live_e2e.py
+```
+
+The file name deliberately has no `test_` prefix, so `unittest discover` never picks it up; invoke it explicitly. It boots a real server (`--offline`), spawns one lightweight client (`-nullrhi -log`), waits for the `server_ready` / `client_connected` / `client_disconnected` signals, executes a `lua_run` marker via IPC and verifies it landed in the server log, then validates the client log flush after stop. Expect 2–5 minutes.
+
+**Safety rules (read before running):**
+- Run from the workspace root so the middleware finds the server executable and writes `.logs/` in the right place.
+- **The test aborts if a server or client is already running** — the middleware's single-instance logic would otherwise stop your active session.
+- All spawned processes are stopped in a `finally` block, even on failure.
+
+Options:
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--offline` / `--online` | offline | Server Steam mode |
+| `--server-exe <path>` | auto-detect | Custom server binary/script |
+| `--client-exe <path>` | Steam default | Custom client executable |
+| `--connect host:port` | `127.0.0.1:7777` | Server address for the client |
+| `--timeout <sec>` | `300` | Process auto-stop timeout |
+
+Environment variables fall back into the flags above: `NANOS_TEST_SERVER_EXE`, `NANOS_TEST_CLIENT_EXE`, `NANOS_TEST_LIVE_TIMEOUT`.
+
+### Troubleshooting
+
+- **`Server executable not found`** — run from the workspace root, or pass `--server-exe`.
+- **`Client executable not found`** — install Nanos World on the Windows host via Steam, or pass `--client-exe`.
+- **Live test aborts with "already running"** — stop your instances first with `python nanos-middleware/scripts/runner.py server stop` / `client stop`.
+- **`lua_run` marker not found in the server log** — `lua_run` requires the [`agent-tools` package](https://github.com/vugi99/nanos-agent-tools-package) enabled in `Config.toml`.
+- **Sandbox tests skip on Windows** — expected: the stub-server tier needs a POSIX shell; run the live tier instead.
+- **Port 28888 bind retries** — IPC daemons from previous sessions release the port within ~2s; the middleware retries the bind for 10s and the sandbox tests warm up deterministically against the current session's daemon.
+
+---
+
+## License
+
+Distributed under the MIT License. See [LICENSE](LICENSE) for details.

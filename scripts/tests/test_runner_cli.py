@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""Unit tests for runner.py CLI dispatch wiring (no subprocess side effects)."""
+
+import io
+import os
+import subprocess
+import sys
+import unittest
+from contextlib import redirect_stdout
+from unittest.mock import patch
+
+from support import SCRIPTS_DIR
+
+import runner
+
+
+def run_cli(argv):
+    with patch.object(sys, "argv", ["runner.py"] + argv):
+        with redirect_stdout(io.StringIO()):
+            runner.main()
+
+
+class RunnerCliTests(unittest.TestCase):
+    def test_server_start(self):
+        with patch("runner.server.start_server") as m:
+            run_cli(["server", "start", "--timeout", "10", "--offline"])
+        m.assert_called_once_with(timeout=10, offline=True, exe_path=None)
+
+    def test_server_start_exe(self):
+        with patch("runner.server.start_server") as m:
+            run_cli(["server", "start", "--exe", "/tmp/srv.sh"])
+        m.assert_called_once_with(timeout=300, offline=False, exe_path="/tmp/srv.sh")
+
+    def test_server_exec(self):
+        with patch("runner.server.execute_command") as m:
+            run_cli(["server", "exec", "package", "reload", "all"])
+        m.assert_called_once_with("package reload all")
+
+    def test_exec_shortcut(self):
+        with patch("runner.server.execute_command") as m:
+            run_cli(["exec", "lua_run", "print(1)"])
+        m.assert_called_once_with("lua_run print(1)")
+
+    def test_server_stop(self):
+        with patch("runner.server.stop_server"):
+            with patch("runner.signals.collect_signals"):
+                run_cli(["server", "stop"])
+
+    def test_server_status(self):
+        with patch("runner.server.server_status"):
+            run_cli(["server", "status"])
+
+    def test_client_start(self):
+        with patch("runner.client.start_client") as m:
+            run_cli(["client", "start", "--count", "2", "--full"])
+        m.assert_called_once_with(connect="127.0.0.1:7777", light=False, count=2, client_path=None, timeout=300)
+
+    def test_client_stop(self):
+        with patch("runner.client.stop_clients") as m:
+            with patch("runner.signals.collect_signals"):
+                run_cli(["client", "stop", "--pid", "42"])
+        m.assert_called_once_with(target_pid=42)
+
+    def test_client_status(self):
+        with patch("runner.client.client_status"):
+            run_cli(["client", "status"])
+
+    def test_signals_wait_exit_code_and_flags(self):
+        with patch("runner.signals.wait_for", return_value=0) as m:
+            with patch.object(
+                sys,
+                "argv",
+                ["runner.py", "signals", "wait", "--server-ready", "--client-connected", "--count", "2", "--timeout", "9"],
+            ):
+                with self.assertRaises(SystemExit) as cm:
+                    runner.main()
+        self.assertEqual(cm.exception.code, 0)
+        args = m.call_args[0]
+        self.assertEqual(
+            args[0],
+            {
+                "server_started": False,
+                "steam_connected": False,
+                "server_ready": True,
+                "client_connected": True,
+                "client_disconnected": False,
+            },
+        )
+        self.assertEqual(args[1], 2)
+        self.assertEqual(args[2], 9)
+
+    def test_signals_wait_failure_exit_code(self):
+        with patch("runner.signals.wait_for", return_value=1):
+            with patch.object(sys, "argv", ["runner.py", "signals", "wait", "--server-ready"]):
+                with self.assertRaises(SystemExit) as cm:
+                    runner.main()
+        self.assertEqual(cm.exception.code, 1)
+
+    def test_signals_status(self):
+        with patch("runner.signals.print_status"):
+            run_cli(["signals", "status"])
+
+    def test_logs_grep(self):
+        with patch("runner.read_logs.get_server_log_path", return_value=("/tmp/s.log", "active output")):
+            with patch("runner.read_logs.read_log_file") as m:
+                run_cli(["logs", "--target", "server", "--lines", "5", "--grep", "ERROR"])
+        m.assert_called_once_with("/tmp/s.log", lines=5, grep_pattern="ERROR")
+
+    def test_logs_clean(self):
+        with patch("runner.read_logs.clean_logs") as m:
+            run_cli(["logs", "--clean"])
+        m.assert_called_once()
+
+    def test_logs_list(self):
+        with patch("runner.read_logs.get_server_log_path", return_value=(None, "nothing")):
+            with patch("runner.read_logs.list_client_logs"):
+                run_cli(["logs", "--list"])
+
+
+class RunnerCliSmokeTests(unittest.TestCase):
+    """Real CLI invocations that only print help text (no side effects)."""
+
+    def _run(self, *args):
+        result = subprocess.run(
+            [sys.executable, os.path.join(SCRIPTS_DIR, "runner.py"), *args],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        return result
+
+    def test_main_help(self):
+        res = self._run("--help")
+        self.assertEqual(res.returncode, 0)
+        self.assertIn("usage", res.stdout.lower())
+
+    def test_server_help(self):
+        res = self._run("server", "--help")
+        self.assertEqual(res.returncode, 0)
+        self.assertIn("start", res.stdout)
+        self.assertIn("stop", res.stdout)
+
+    def test_signals_wait_help(self):
+        res = self._run("signals", "wait", "--help")
+        self.assertEqual(res.returncode, 0)
+        self.assertIn("--server-ready", res.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

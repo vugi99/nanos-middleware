@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Unit tests for read_logs.py (log discovery, fallbacks, filtering, cleanup)."""
+
+import io
+import os
+import unittest
+from contextlib import redirect_stdout
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from support import SandboxTestCase, without_env
+
+import read_logs
+
+
+def _touch(path, content="x"):
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
+
+
+def _empty(path):
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("")
+
+
+class ServerLogPathTests(SandboxTestCase):
+    def test_active_stdout_log(self):
+        _touch(".logs/server_stdout.log", "hello")
+        path, status = read_logs.get_server_log_path()
+        self.assertEqual(status, "active output")
+        self.assertTrue(path.endswith("server_stdout.log"))
+
+    def test_core_log_fallback_when_stdout_empty(self):
+        _empty(".logs/server_stdout.log")
+        _touch(".logs/NanosWorldCore.log", "core")
+        path, status = read_logs.get_server_log_path()
+        self.assertEqual(status, "active core log")
+
+    def test_root_core_log_fallback(self):
+        _empty(".logs/server_stdout.log")
+        _touch("NanosWorldCore.log", "root")
+        path, status = read_logs.get_server_log_path()
+        self.assertEqual(status, "root core log")
+
+    def test_archived_fallback_newest_non_empty(self):
+        _empty(".logs/server_stdout.log")
+        _touch(".logs/NanosWorldCore_2026.08.13_10.00.00.log", "old")
+        _touch(".logs/NanosWorldCore_2026.08.13_10.00.01.log", "newer")
+        path, status = read_logs.get_server_log_path()
+        self.assertEqual(status, "archived (NanosWorldCore_2026.08.13_10.00.01.log)")
+
+    def test_nothing_found(self):
+        path, status = read_logs.get_server_log_path()
+        self.assertIsNone(path)
+        self.assertIn("No server log files found", status)
+
+
+class ClientLogPathTests(SandboxTestCase):
+    def test_active_log_preferred(self):
+        log_dir = os.path.join(self._sandbox_dir, "Logs")
+        _touch(os.path.join(log_dir, "NanosWorldCore.log"), "active")
+        _touch(os.path.join(log_dir, "NanosWorldCore_2026.08.13_10.00.01.log"), "archive")
+        with patch("read_logs.resolve_client_log_dir", return_value=log_dir):
+            path, status = read_logs.get_client_log_path()
+        self.assertEqual(status, "active")
+        self.assertTrue(path.endswith("NanosWorldCore.log"))
+
+    def test_archived_fallback_when_active_empty(self):
+        log_dir = os.path.join(self._sandbox_dir, "Logs")
+        _empty(os.path.join(log_dir, "NanosWorldCore.log"))
+        _touch(os.path.join(log_dir, "NanosWorldCore_2026.08.13_10.00.01.log"), "archive")
+        with patch("read_logs.resolve_client_log_dir", return_value=log_dir):
+            path, status = read_logs.get_client_log_path()
+        self.assertEqual(status, "archived (NanosWorldCore_2026.08.13_10.00.01.log)")
+
+    def test_missing_directory(self):
+        with patch("read_logs.resolve_client_log_dir", return_value=os.path.join(self._sandbox_dir, "Nope")):
+            path, status = read_logs.get_client_log_path()
+        self.assertIsNone(path)
+        self.assertIn("does not exist", status)
+
+
+class ResolveClientLogDirTests(SandboxTestCase):
+    def test_localappdata_env(self):
+        base = os.path.join(self._sandbox_dir, "AppData", "Local")
+        os.makedirs(base, exist_ok=True)
+        with patch.dict(os.environ, {"LOCALAPPDATA": r"C:\Users\tester\AppData\Local"}, clear=False):
+            with patch("read_logs.to_wsl_path", return_value=base):
+                result = read_logs.resolve_client_log_dir()
+        self.assertEqual(result, os.path.join(base, "NanosWorld", "Saved", "Logs"))
+
+    def test_wslvar_fallback(self):
+        base = os.path.join(self._sandbox_dir, "AppData", "Local")
+        target = os.path.join(base, "NanosWorld", "Saved", "Logs")
+        os.makedirs(target, exist_ok=True)
+        res = SimpleNamespace(returncode=0, stdout=b"C:\\Users\\tester\\AppData\\Local")
+        with without_env("LOCALAPPDATA"):
+            with patch("read_logs.sys.platform", "linux"):
+                with patch("read_logs.to_wsl_path", return_value=base):
+                    with patch("read_logs.subprocess.run", return_value=res):
+                        self.assertEqual(read_logs.resolve_client_log_dir(), target)
+
+    def test_cmd_exe_echo_fallback(self):
+        base = os.path.join(self._sandbox_dir, "AppData", "Local")
+        target = os.path.join(base, "NanosWorld", "Saved", "Logs")
+        os.makedirs(target, exist_ok=True)
+        results = [
+            SimpleNamespace(returncode=1, stdout=b""),
+            SimpleNamespace(returncode=0, stdout=b"C:\\Users\\tester\\AppData\\Local"),
+        ]
+        with without_env("LOCALAPPDATA"):
+            with patch("read_logs.sys.platform", "linux"):
+                with patch("read_logs.to_wsl_path", return_value=base):
+                    with patch("read_logs.subprocess.run", side_effect=results):
+                        self.assertEqual(read_logs.resolve_client_log_dir(), target)
+
+    def test_users_scan_fallback(self):
+        with without_env('LOCALAPPDATA'):
+            with patch("read_logs.sys.platform", "linux"):
+                with patch("read_logs.os.path.exists", side_effect=self._fake_users_exists):
+                    with patch("read_logs.os.listdir", return_value=["alexa", "other"]):
+                        with patch("read_logs.subprocess.run", side_effect=FileNotFoundError):
+                            result = read_logs.resolve_client_log_dir()
+        self.assertEqual(result, "/mnt/c/Users/alexa/AppData/Local/NanosWorld/Saved/Logs")
+
+    def _fake_users_exists(self, path):
+        if path == "/mnt/c/Users":
+            return True
+        return path.endswith("alexa/AppData/Local/NanosWorld/Saved/Logs")
+
+    def test_expanduser_fallback(self):
+        # The fallback path keeps backslashes as-is (native Windows form).
+        with without_env("LOCALAPPDATA"):
+            with patch("read_logs.sys.platform", "win32"):
+                result = read_logs.resolve_client_log_dir()
+        self.assertTrue(result.endswith(r"AppData\Local\NanosWorld\Saved\Logs"))
+
+
+class ReadLogFileTests(SandboxTestCase):
+    def _write(self, lines):
+        path = os.path.join(self._sandbox_dir, "x.log")
+        with open(path, "w") as f:
+            f.write("\n".join(lines) + "\n")
+        return path
+
+    def test_line_limit_tails_only(self):
+        path = self._write([f"line-{i}" for i in range(50)])
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            read_logs.read_log_file(path, lines=5)
+        self.assertIn("line-45", buf.getvalue())
+        self.assertNotIn("line-0", buf.getvalue())
+
+    def test_grep_case_insensitive(self):
+        path = self._write(["Alpha line", "beta line", "GAMMA line"])
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            read_logs.read_log_file(path, lines=0, grep_pattern="gamma")
+        self.assertIn("GAMMA line", buf.getvalue())
+        self.assertNotIn("Alpha", buf.getvalue())
+
+    def test_missing_file(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            read_logs.read_log_file(os.path.join(self._sandbox_dir, "nope.log"))
+        self.assertIn("File not found", buf.getvalue())
+
+
+class CleanLogsTests(SandboxTestCase):
+    def test_removes_watcher_and_rotated_logs(self):
+        os.makedirs(".logs", exist_ok=True)
+        _empty(".logs/watcher_123.log")
+        _touch(".logs/watcher_456.log", "data")
+        _touch(".logs/server_stdout_1711111111.log", "rotated")
+        _touch(".logs/keep_me.log", "keep")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            read_logs.clean_logs()
+        self.assertIn("Cleaned up 3", buf.getvalue())
+        self.assertFalse(os.path.exists(".logs/watcher_123.log"))
+        self.assertFalse(os.path.exists(".logs/watcher_456.log"))
+        self.assertFalse(os.path.exists(".logs/server_stdout_1711111111.log"))
+        self.assertTrue(os.path.exists(".logs/keep_me.log"))
+
+    def test_no_logs_dir(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            read_logs.clean_logs()
+        self.assertIn("No .logs directory", buf.getvalue())
+
+
+class ListClientLogsTests(SandboxTestCase):
+    def test_lists_newest_first(self):
+        log_dir = os.path.join(self._sandbox_dir, "Logs")
+        old = os.path.join(log_dir, "NanosWorldCore_2026.08.12_10.00.00.log")
+        new = os.path.join(log_dir, "NanosWorldCore_2026.08.13_10.00.00.log")
+        _touch(old, "old")
+        _touch(new, "new")
+        os.utime(old, (1000000, 1000000))
+        os.utime(new, (2000000, 2000000))
+        buf = io.StringIO()
+        with patch("read_logs.resolve_client_log_dir", return_value=log_dir):
+            with redirect_stdout(buf):
+                read_logs.list_client_logs()
+        text = buf.getvalue()
+        self.assertIn("NanosWorldCore_2026.08.13_10.00.00.log", text)
+        self.assertIn("NanosWorldCore_2026.08.12_10.00.00.log", text)
+        self.assertLess(text.index("2026.08.13"), text.index("2026.08.12"))
+
+
+if __name__ == "__main__":
+    unittest.main()
