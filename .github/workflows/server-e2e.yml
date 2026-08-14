@@ -32,7 +32,7 @@ jobs:
         run: |
           for attempt in $(seq 1 5); do
             echo "--- steamcmd attempt ${attempt}/5 ---"
-            if steamcmd +@sSteamCmdForcePlatformType linux +force_install_dir ciserver +login anonymous "+app_update 1936830 -beta bleeding-edge" validate +quit; then
+            if steamcmd +@sSteamCmdForcePlatformType linux +force_install_dir "$GITHUB_WORKSPACE/ciserver" +login anonymous "+app_update 1936830 -beta bleeding-edge" validate +quit; then
               break
             fi
             if [ "$attempt" -eq 5 ]; then
@@ -41,6 +41,10 @@ jobs:
             fi
             sleep 5
           done
+
+      - name: Verify server binary installed
+        run: |
+          test -x ciserver/NanosWorldServer.sh && ls -la ciserver/NanosWorldServer.sh
 
       - name: Run server e2e tests
         working-directory: ciserver
