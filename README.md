@@ -4,6 +4,11 @@ Python middleware for running the **Nanos World** Server and Client through a si
 
 The middleware lets AI agents and developers control the Nanos World Server and Client processes, execute console commands (`package reload all`, `lua_run`, `client_lua_run`), wait on deterministic runtime signals (instead of guessing sleep durations), spawn lightweight debugging clients, enforce single-instance constraints, and read game logs.
 
+Two setups are supported:
+
+- **Windows** — run the middleware and the server natively on Windows (the client runs through the standard Steam install path).
+- **WSL** — run the middleware and the server inside WSL (or WSL2) while the Windows Nanos World client runs on the host. The middleware automatically resolves `/mnt/c/...` paths and rewrites loopback connect targets to the WSL2 VM IP.
+
 ---
 
 ## Overview
