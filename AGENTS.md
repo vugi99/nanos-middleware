@@ -54,6 +54,7 @@ python nanos-middleware/scripts/runner.py exec "<command>"
 
 # Key Console Commands for Agents:
 # - "package reload all" : Instantly reloads all Lua packages across server and client without restarting the server.
+# - "collider ptest <package_name>" : Starts the collider test session for a package (tests are NOT auto-run on startup).
 # - "lua_run <code>"       : Evaluates server Lua code dynamically.
 # - "client_lua_run [id] <code>" : Evaluates client Lua code via Nanos remote events.
 # - "dump_special <expr>"  : Safe recursive dump of tables, metatables, and Nanos builtin classes (e.g. Character).
@@ -104,6 +105,7 @@ python nanos-middleware/scripts/runner.py signals wait --client-connected --coun
 
 # 3. Now it is safe to execute commands and run tests
 python nanos-middleware/scripts/runner.py server exec "list_players"
+python nanos-middleware/scripts/runner.py server exec "collider ptest <package_name>"  # start collider tests explicitly
 
 # 4. When done, stop clients (flushes their logs to disk), then stop the server
 python nanos-middleware/scripts/runner.py client stop
