@@ -89,13 +89,14 @@ The middleware ships with a cross-platform test suite built exclusively on the P
 |------|-------|-------------------------|---------|
 | Unit tests | `tests/test_*.py` (`server`, `client`, `signals`, `read_logs`, `runner` CLI) | No | ✅ always |
 | Sandbox end-to-end | `tests/test_sandbox_e2e.py` | No (stub server scripts) | ✅ always (POSIX/WSL; skipped on native Windows) |
+| Server end-to-end | `tests/server_e2e.py` | Yes — real server binary only (`.sh`/`.exe`) | ❌ manual run only |
 | Live end-to-end | `tests/live_e2e.py` | Yes — real server + client | ❌ manual run only |
 
 ### Prerequisites
 
 - **Python 3.x** on `PATH` in both environments (WSL and Windows PowerShell).
-- **Nanos World Server**: server executable in the workspace root (`NanosWorldServer.sh` / `NanosWorldServer` on Linux/WSL, `NanosWorldServer.exe` on Windows). Required for the live tier only.
-- **Nanos World Client (Windows)**: installed via Steam at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world\NanosWorld.exe`. Required for the live tier — even when running the tests from WSL, the client process runs on the **Windows host**; the middleware resolves `/mnt/c/...` paths and rewrites loopback connects to the WSL2 VM IP automatically.
+- **Nanos World Server**: server executable in the workspace root (`NanosWorldServer.sh` / `NanosWorldServer` on Linux/WSL, `NanosWorldServer.exe` on Windows). Required for the live tiers (`server_e2e.py`, `live_e2e.py`).
+- **Nanos World Client (Windows)**: installed via Steam at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world\NanosWorld.exe`. Required for the `live_e2e.py` tier only — even when running the tests from WSL, the client process runs on the **Windows host**; the middleware resolves `/mnt/c/...` paths and rewrites loopback connects to the WSL2 VM IP automatically.
 
 ### Quick Start — Unit & Sandbox Tests (no server needed)
 
@@ -119,7 +120,39 @@ python nanos-middleware/scripts/tests/run_all.py -v
 
 Unit tests cover log parsing, path translation (`to_wsl_path`, `/mnt/c` fallbacks, WSL2 IP rewriting), process detection, IPC token handling, log discovery fallbacks, and CLI dispatch — all in isolation. The sandbox tier additionally boots a fake `NanosWorldServer.sh` stub inside a temporary directory and drives the real middleware through the full start → signals → authenticated `exec` → stop lifecycle. Both tiers run entirely in temporary directories; **the workspace `.logs/` is never touched**.
 
+### Server End-to-End Test (real server binary, no client, manual run)
+
+Requires only the **Nanos World Server binary** (`.sh` on Linux/WSL or `.exe` on Windows) — no client installation needed. It temporarily replaces the workspace `Config.toml` with a **zero-package** configuration (restored afterwards), so it only exercises the built-in console commands and never depends on custom packages (no `agent-tools`, no `lua_run`). It boots the real server, waits for the `server_ready` signal, verifies `signals.json` state and `server status`, then runs authenticated IPC command round trips with built-in commands (`players` → "There is no Player connected.", `chat <marker>` → marker echoed in the server log, `log_level 2` → change confirmed) and verifies only the default map package was loaded. It finishes by stopping the server and verifying all state files are cleaned up.
+
+```bash
+# WSL / Linux
+python nanos-middleware/scripts/tests/server_e2e.py
+
+# Windows PowerShell
+python nanos-middleware\scripts\tests\server_e2e.py
+```
+
+The file name deliberately has no `test_` prefix, so `unittest discover` never picks it up; invoke it explicitly.
+
+**Safety rules (read before running):**
+- Run from the workspace root so the middleware finds the server executable and writes `.logs/` in the right place.
+- **The test aborts if a server is already running** — the middleware's single-instance logic would otherwise stop your active session.
+- **The workspace `Config.toml` is temporarily replaced with a zero-package test configuration and always restored afterwards** (even on failure).
+- All spawned processes are stopped in a `finally` block, even on failure.
+
+Options:
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--offline` / `--online` | offline | Server Steam mode |
+| `--server-exe <path>` | auto-detect | Custom server binary/script |
+| `--timeout <sec>` | `300` | Process auto-stop timeout |
+
+Environment variables fall back into the flags above: `NANOS_TEST_SERVER_EXE`, `NANOS_TEST_SERVER_TIMEOUT`.
+
 ### Live End-to-End Test (real server + client, manual run)
+
+Client-focused: it temporarily replaces the workspace `Config.toml` with a **zero-package** configuration (restored afterwards, no custom package dependencies), boots a real server (`--offline`), spawns one lightweight client (`-nullrhi -log`), waits for the `client_connected` signal, stops the client, waits for `client_disconnected`, then validates the client log flush after stop. The server-only lifecycle (IPC command round trips, status checks) is covered by `server_e2e.py` instead. Expect 2–5 minutes.
 
 ```bash
 # WSL / Linux
@@ -129,11 +162,12 @@ python nanos-middleware/scripts/tests/live_e2e.py
 python nanos-middleware\scripts\tests\live_e2e.py
 ```
 
-The file name deliberately has no `test_` prefix, so `unittest discover` never picks it up; invoke it explicitly. It boots a real server (`--offline`), spawns one lightweight client (`-nullrhi -log`), waits for the `server_ready` / `client_connected` / `client_disconnected` signals, executes a `lua_run` marker via IPC and verifies it landed in the server log, then validates the client log flush after stop. Expect 2–5 minutes.
+The file name deliberately has no `test_` prefix, so `unittest discover` never picks it up; invoke it explicitly.
 
 **Safety rules (read before running):**
 - Run from the workspace root so the middleware finds the server executable and writes `.logs/` in the right place.
 - **The test aborts if a server or client is already running** — the middleware's single-instance logic would otherwise stop your active session.
+- **The workspace `Config.toml` is temporarily replaced with a zero-package test configuration and always restored afterwards** (even on failure).
 - All spawned processes are stopped in a `finally` block, even on failure.
 
 Options:
@@ -152,9 +186,10 @@ Environment variables fall back into the flags above: `NANOS_TEST_SERVER_EXE`, `
 
 - **`Server executable not found`** — run from the workspace root, or pass `--server-exe`.
 - **`Client executable not found`** — install Nanos World on the Windows host via Steam, or pass `--client-exe`.
-- **Live test aborts with "already running"** — stop your instances first with `python nanos-middleware/scripts/runner.py server stop` / `client stop`.
-- **`lua_run` marker not found in the server log** — `lua_run` requires the [`agent-tools` package](https://github.com/vugi99/nanos-agent-tools-package) enabled in `Config.toml`.
-- **Sandbox tests skip on Windows** — expected: the stub-server tier needs a POSIX shell; run the live tier instead.
+- **Live tests abort with "already running"** — stop your instances first with `python nanos-middleware/scripts/runner.py server stop` / `client stop`.
+- **`chat` marker not found in the server log** (`server_e2e.py`) — the built-in `chat` command echoes its message to the server console; if it is missing, the IPC round trip or log capture is broken (verify the server was started via `runner.py server start` so it writes `.logs/server_stdout.log`).
+- **`players` reports unexpected output** (`server_e2e.py`) — expected with zero packages loaded: `There is no Player connected.`; the suite replaces `Config.toml` with a zero-package configuration for this.
+- **Sandbox tests skip on Windows** — expected: the stub-server tier needs a POSIX shell; run the live tiers instead (`server_e2e.py` needs no client).
 - **Port 28888 bind retries** — IPC daemons from previous sessions release the port within ~2s; the middleware retries the bind for 10s and the sandbox tests warm up deterministically against the current session's daemon.
 
 ---

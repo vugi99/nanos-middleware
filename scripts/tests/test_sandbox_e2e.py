@@ -7,7 +7,8 @@ log lines and echoes console commands, so the full start -> signals -> exec ->
 stop lifecycle is covered without a real Nanos World installation.
 
 On native Windows this tier is skipped (no way to spawn a stub `*.exe`); the
-live suite (`live_e2e.py`) covers the lifecycle there instead.
+live suites (`server_e2e.py` / `live_e2e.py`) cover the lifecycle there
+instead.
 """
 
 import io
