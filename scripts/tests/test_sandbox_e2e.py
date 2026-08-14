@@ -30,6 +30,19 @@ import server
 import signals
 
 
+def wait_for_detection(pid, attempts=50, delay=0.1):
+    """Waits until find_running_server_pids() detects the given PID.
+
+    A freshly spawned process may not be visible to the /proc cmdline scan
+    until its exec chain completes (POSIX spawn can return before the final
+    exec lands), so detection is polled instead of asserted once."""
+    for _ in range(attempts):
+        if pid in server.find_running_server_pids():
+            return True
+        time.sleep(delay)
+    return False
+
+
 def exec_until_ok(command, attempts=15, delay=0.3):
     """Runs server.execute_command, retrying until the IPC daemon is ready.
 
@@ -98,7 +111,10 @@ class SandboxE2ETests(SandboxTestCase):
             pid = int(f.read().strip())
 
         # The stub server process is detected as the running server.
-        self.assertIn(pid, server.find_running_server_pids())
+        self.assertTrue(
+            wait_for_detection(pid),
+            f"stub server PID {pid} was never detected as running",
+        )
 
         # Signals: server_ready becomes satisfied (started + Steam lines).
         with redirect_stdout(io.StringIO()):
@@ -142,7 +158,10 @@ class SandboxE2ETests(SandboxTestCase):
 
         self.assertNotEqual(first_pid, second_pid)
         self.assertNotIn(first_pid, server.find_running_server_pids())
-        self.assertIn(second_pid, server.find_running_server_pids())
+        self.assertTrue(
+            wait_for_detection(second_pid),
+            f"second stub server PID {second_pid} was never detected as running",
+        )
 
         with redirect_stdout(io.StringIO()):
             server.stop_server()
