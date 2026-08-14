@@ -30,7 +30,17 @@ jobs:
 
       - name: Install Nanos World dedicated server (bleeding-edge)
         run: |
-          steamcmd +@sSteamCmdForcePlatformType linux +force_install_dir ciserver +login anonymous "+app_update 1936830 -beta bleeding-edge" validate +quit
+          for attempt in $(seq 1 5); do
+            echo "--- steamcmd attempt ${attempt}/5 ---"
+            if steamcmd +@sSteamCmdForcePlatformType linux +force_install_dir ciserver +login anonymous "+app_update 1936830 -beta bleeding-edge" validate +quit; then
+              break
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              echo "steamcmd failed to install app 1936830 after 5 attempts"
+              exit 1
+            fi
+            sleep 5
+          done
 
       - name: Run server e2e tests
         working-directory: ciserver
