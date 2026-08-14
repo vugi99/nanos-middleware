@@ -30,7 +30,7 @@ jobs:
 
       - name: Install Nanos World dedicated server (bleeding-edge)
         run: |
-          steamcmd +force_install_dir ciserver +login anonymous "+app_update 1936830 -beta bleeding-edge" validate +quit
+          steamcmd +@sSteamCmdForcePlatformType linux +force_install_dir ciserver +login anonymous "+app_update 1936830 -beta bleeding-edge" validate +quit
 
       - name: Run server e2e tests
         working-directory: ciserver
