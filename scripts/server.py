@@ -1,0 +1,563 @@
+#!/usr/bin/env python3
+"""
+Server Management Tool for Nanos World Server (Linux / WSL / Windows).
+
+Internal Behaviors & Architecture:
+- Controls NanosWorldServer.sh (Linux/WSL) or NanosWorldServer.exe (Windows).
+- Single-Instance Enforcement: Scans running processes before starting a new instance.
+- Auto-Stop Timeout Watcher: Shut down server after timeout.
+- Command Execution IPC: Hosts local socket listener daemon (127.0.0.1:28888) to send
+  console commands to NanosWorldServer stdin dynamically.
+- State Persistence: Tracks server PID, start time, timeout in .logs/server_state.json.
+"""
+
+import os
+import sys
+import time
+import json
+import csv
+import io
+import signal
+import socket
+import secrets
+import argparse
+import subprocess
+import threading
+
+SERVER_SCRIPT_LINUX = "NanosWorldServer.sh"
+SERVER_BIN_LINUX = "NanosWorldServer"
+SERVER_EXE_WIN = "NanosWorldServer.exe"
+
+PID_FILE = os.path.join(".logs", "server.pid")
+STATE_FILE = os.path.join(".logs", "server_state.json")
+TOKEN_FILE = os.path.join(".logs", ".server_token")
+CMD_PORT = 28888
+
+def is_wsl():
+    if sys.platform == "win32":
+        return False
+    if "WSL_DISTRO_NAME" in os.environ:
+        return True
+    try:
+        if os.path.exists("/proc/version"):
+            with open("/proc/version", "r", encoding="utf-8", errors="ignore") as f:
+                content = f.read().lower()
+                if "microsoft" in content or "wsl" in content:
+                    return True
+    except Exception:
+        pass
+    return False
+
+def to_wsl_path(path):
+    if not path:
+        return path
+    if sys.platform != "win32" and len(path) >= 2 and path[1] == ":":
+        try:
+            res = subprocess.run(["wslpath", "-u", path], capture_output=True, errors="ignore")
+            out = res.stdout.decode("utf-8", errors="ignore").strip()
+            if res.returncode == 0 and out:
+                return out
+        except Exception:
+            pass
+        drive = path[0].lower()
+        rest = path[2:].replace("\\", "/")
+        candidate = f"/mnt/{drive}{rest}"
+        if os.path.exists(candidate):
+            return candidate
+        # Check /proc/mounts for custom WSL drive mount paths
+        try:
+            if os.path.exists("/proc/mounts"):
+                with open("/proc/mounts", "r", encoding="utf-8", errors="ignore") as mf:
+                    for line in mf:
+                        parts = line.split()
+                        if len(parts) >= 2 and parts[0].lower().startswith(f"{drive}:"):
+                            return f"{parts[1]}{rest}"
+        except Exception:
+            pass
+        return candidate
+    return path
+
+def ensure_logs_dir():
+    os.makedirs(".logs", exist_ok=True)
+
+SERVER_NAME_TOKENS = (SERVER_BIN_LINUX, SERVER_SCRIPT_LINUX)
+
+def is_server_cmdline(cmd):
+    """True when a process cmdline contains a token whose basename exactly
+    matches a known server binary/script name.
+
+    Token-boundary matching prevents false positives from similarly named
+    binaries (e.g. NanosWorldServerTracy must never be detected as the server).
+    """
+    if ".py" in cmd:
+        return False
+    for token in cmd.split():
+        base = os.path.basename(token.rstrip("'\""))
+        if base in SERVER_NAME_TOKENS:
+            return True
+    return False
+
+def find_running_server_pids():
+    pids = []
+    if sys.platform != "win32" and os.path.exists("/proc"):
+        my_pid = os.getpid()
+        my_ppid = os.getppid()
+        for pid_str in os.listdir("/proc"):
+            if not pid_str.isdigit():
+                continue
+            pid = int(pid_str)
+            if pid == my_pid or pid == my_ppid:
+                continue
+            try:
+                with open(f"/proc/{pid}/cmdline", "rb") as f:
+                    cmd = f.read().replace(b"\x00", b" ").decode("utf-8", errors="ignore")
+                    if is_server_cmdline(cmd):
+                        pids.append(pid)
+            except Exception:
+                pass
+
+    tasklist_cmd = "tasklist.exe" if sys.platform != "win32" else "tasklist"
+    try:
+        cmd = [tasklist_cmd, "/FI", f"IMAGENAME eq {SERVER_EXE_WIN}", "/FO", "CSV", "/NH"]
+        res = subprocess.run(cmd, capture_output=True, errors="ignore")
+        if res.returncode == 0 and res.stdout:
+            for row in csv.reader(io.StringIO(res.stdout.strip())):
+                if len(row) > 1 and row[1].isdigit():
+                    win_pid = int(row[1])
+                    if win_pid not in pids:
+                        pids.append(win_pid)
+    except Exception:
+        pass
+    return pids
+
+def get_session_token():
+    """Reads or generates IPC authentication session token."""
+    if os.path.exists(TOKEN_FILE):
+        try:
+            with open(TOKEN_FILE, "r", encoding="utf-8") as f:
+                token = f.read().strip()
+                if token:
+                    return token
+        except Exception:
+            pass
+    return None
+
+def save_session_token(token):
+    ensure_logs_dir()
+    with open(TOKEN_FILE, "w", encoding="utf-8") as f:
+        f.write(token)
+
+def stop_server():
+    """Stops tracked running instances of NanosWorldServer cleanly."""
+    pids = []
+    if os.path.exists(PID_FILE):
+        try:
+            with open(PID_FILE, "r") as f:
+                pids.append(int(f.read().strip()))
+        except Exception:
+            pass
+    if os.path.exists(STATE_FILE):
+        try:
+            with open(STATE_FILE, "r") as f:
+                st = json.load(f)
+                if st.get("pid") and st["pid"] not in pids:
+                    pids.append(st["pid"])
+        except Exception:
+            pass
+
+    # If no tracked PIDs found, fall back to checking active processes
+    if not pids:
+        pids = find_running_server_pids()
+
+    if not pids and not os.path.exists(PID_FILE):
+        print("No running server instance found.")
+        return True
+
+    print(f"Stopping NanosWorldServer (PIDs: {pids})...")
+    taskkill_cmd = "taskkill.exe" if sys.platform != "win32" else "taskkill"
+
+    for pid in pids:
+        if sys.platform != "win32":
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except Exception:
+                pass
+        else:
+            try:
+                subprocess.run([taskkill_cmd, "/PID", str(pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except Exception:
+                pass
+
+    start_time = time.time()
+    while time.time() - start_time < 4:
+        remaining = [p for p in pids if p in find_running_server_pids()]
+        if not remaining:
+            break
+        time.sleep(0.5)
+
+    remaining = [p for p in pids if p in find_running_server_pids()]
+    if remaining:
+        print(f"Forcing termination for remaining server PIDs: {remaining}...")
+        for pid in remaining:
+            if sys.platform != "win32":
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except Exception:
+                    pass
+            else:
+                try:
+                    subprocess.run([taskkill_cmd, "/F", "/T", "/PID", str(pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except Exception:
+                    pass
+
+    for fpath in [PID_FILE, STATE_FILE, TOKEN_FILE]:
+        if os.path.exists(fpath):
+            try:
+                os.remove(fpath)
+            except Exception:
+                pass
+
+    print("Server stopped successfully.")
+    return True
+
+def start_timeout_watcher(pid, timeout_seconds):
+    """Background watcher that terminates the server process after timeout_seconds."""
+    time.sleep(timeout_seconds)
+    pids = find_running_server_pids()
+    if pid in pids:
+        print(f"\n[Auto-Stop] Server PID {pid} exceeded timeout of {timeout_seconds}s. Shutting down...")
+        stop_server()
+
+def run_command_daemon(server_pid):
+    """Daemon process that listens on 127.0.0.1:28888 with token auth and forwards commands to stdin."""
+    log_file_path = os.path.join(".logs", "server_stdout.log")
+    token = get_session_token()
+
+    # The previous session's daemon may still hold the IPC port for up to ~2s
+    # (until its accept-timeout notices the old server PID is gone), so retry
+    # the bind instead of dying silently on EADDRINUSE.
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    bind_deadline = time.time() + 10.0
+    while True:
+        try:
+            sock.bind(("127.0.0.1", CMD_PORT))
+            sock.listen(5)
+            sock.settimeout(2.0)
+            break
+        except OSError as e:
+            if time.time() >= bind_deadline:
+                _log_daemon_error(f"Failed to bind IPC port {CMD_PORT} after retries: {e}")
+                sys.exit(1)
+            time.sleep(0.2)
+
+    while True:
+        # Check if target server PID is still alive
+        pids = find_running_server_pids()
+        if int(server_pid) not in pids:
+            break
+
+        try:
+            conn, _ = sock.accept()
+        except socket.timeout:
+            continue
+        except Exception:
+            break
+
+        try:
+            # Read the full request: the client closes its write side (SHUT_WR)
+            # after sending, so EOF marks the end of the payload. A short
+            # receive timeout guards against clients that do not shut down.
+            conn.settimeout(0.5)
+            chunks = []
+            while True:
+                try:
+                    chunk = conn.recv(4096)
+                except socket.timeout:
+                    break
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            raw_data = b"".join(chunks).decode("utf-8", errors="ignore").strip()
+            if raw_data:
+                parts = raw_data.split("\n", 1)
+                auth_token = parts[0].strip()
+                cmd_data = parts[1].strip() if len(parts) > 1 else ""
+
+                if not token or auth_token != token:
+                    conn.sendall(b"Error: IPC Authentication failed (Invalid token).\n")
+                    conn.close()
+                    continue
+
+                if cmd_data:
+                    # Record log size before writing command
+                    start_offset = 0
+                    if os.path.exists(log_file_path):
+                        start_offset = os.path.getsize(log_file_path)
+
+                    # Write command to server's stdin (sys.stdout in this daemon)
+                    sys.stdout.write(cmd_data + "\n")
+                    sys.stdout.flush()
+
+                    # Poll the log until output settles (no growth for 0.6s)
+                    # instead of a fixed sleep, so slow/large outputs are not
+                    # truncated.
+                    wait_deadline = time.time() + 15.0
+                    quiet_checks = 0
+                    last_size = start_offset
+                    while time.time() < wait_deadline:
+                        time.sleep(0.2)
+                        cur_size = last_size
+                        if os.path.exists(log_file_path):
+                            cur_size = os.path.getsize(log_file_path)
+                        if cur_size > last_size:
+                            last_size = cur_size
+                            quiet_checks = 0
+                        else:
+                            quiet_checks += 1
+                            if quiet_checks >= 3:
+                                break
+
+                    output = ""
+                    if os.path.exists(log_file_path) and last_size > start_offset:
+                        with open(log_file_path, "r", encoding="utf-8", errors="ignore") as lf:
+                            lf.seek(start_offset)
+                            output = lf.read()
+
+                    if not output:
+                        output = f"[Command sent: {cmd_data}]"
+
+                    conn.sendall(output.encode("utf-8", errors="ignore"))
+        except Exception:
+            pass
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    try:
+        sock.close()
+    except Exception:
+        pass
+
+def _log_daemon_error(message):
+    """Records daemon failures to .logs/ipc_daemon.log.
+
+    The daemon's stdout is the server's stdin, so print() must never be used
+    for daemon-side errors (it would inject a bogus console command).
+    """
+    try:
+        ensure_logs_dir()
+        with open(os.path.join(".logs", "ipc_daemon.log"), "a", encoding="utf-8") as f:
+            f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {message}\n")
+    except Exception:
+        pass
+
+def execute_command(command_str):
+    """Sends a console command to the running server via authenticated IPC socket."""
+    pids = find_running_server_pids()
+    if not pids:
+        print("Error: Cannot execute command. Server is not running.")
+        return False
+
+    token = get_session_token()
+    if not token:
+        print("Error: Server IPC token not found. Please restart the server.")
+        return False
+
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.settimeout(5.0)
+        sock.connect(("127.0.0.1", CMD_PORT))
+        
+        payload = f"{token}\n{command_str}"
+        sock.sendall(payload.encode("utf-8", errors="ignore"))
+        # Signal end of request; the daemon replies and closes the connection.
+        sock.shutdown(socket.SHUT_WR)
+
+        # Receive until EOF so large command outputs are not truncated.
+        response = b""
+        while True:
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            response += chunk
+        sock.close()
+
+        print(f"=== Command Output ('{command_str}') ===")
+        print(response.decode("utf-8", errors="ignore").strip())
+        return True
+    except Exception as e:
+        print(f"Error executing command via IPC: {e}")
+        return False
+
+def start_server(timeout=300, offline=False, exe_path=None):
+    """Enforces single instance, starts NanosWorldServer with IPC stdin daemon."""
+    ensure_logs_dir()
+    stop_server()
+
+    server_path = None
+    if exe_path:
+        server_path = to_wsl_path(exe_path)
+    else:
+        if sys.platform != "win32":
+            if os.path.exists(SERVER_SCRIPT_LINUX):
+                server_path = os.path.abspath(SERVER_SCRIPT_LINUX)
+            elif os.path.exists(SERVER_BIN_LINUX):
+                server_path = os.path.abspath(SERVER_BIN_LINUX)
+            elif os.path.exists(SERVER_EXE_WIN):
+                server_path = os.path.abspath(SERVER_EXE_WIN)
+        else:
+            if os.path.exists(SERVER_EXE_WIN):
+                server_path = os.path.abspath(SERVER_EXE_WIN)
+            elif os.path.exists(SERVER_SCRIPT_LINUX):
+                server_path = os.path.abspath(SERVER_SCRIPT_LINUX)
+
+    if not server_path or not os.path.exists(server_path):
+        print(f"Error: Server executable not found at '{os.path.abspath(server_path or 'NanosWorldServer.sh')}'")
+        return False
+
+    if sys.platform != "win32" and not server_path.endswith(".exe"):
+        try:
+            st = os.stat(server_path)
+            os.chmod(server_path, st.st_mode | 0o755)
+            bin_path = os.path.join(os.path.dirname(server_path), SERVER_BIN_LINUX)
+            if os.path.exists(bin_path):
+                st_bin = os.stat(bin_path)
+                os.chmod(bin_path, st_bin.st_mode | 0o755)
+        except Exception:
+            pass
+
+    if sys.platform != "win32" and server_path.endswith(".exe"):
+        args = ["cmd.exe", "/c", server_path]
+    else:
+        args = [server_path]
+
+    if offline:
+        args.append("--offline")
+
+    print(f"Starting server: {' '.join(args)} (Timeout: {timeout}s)...")
+    
+    token = secrets.token_hex(16)
+    save_session_token(token)
+
+    log_file_path = os.path.join(".logs", "server_stdout.log")
+    if os.path.exists(log_file_path) and os.path.getsize(log_file_path) > 10 * 1024 * 1024:
+        try:
+            rotated_path = os.path.join(".logs", f"server_stdout_{int(time.time())}.log")
+            os.rename(log_file_path, rotated_path)
+        except Exception:
+            pass
+
+    log_file = open(log_file_path, "w", buffering=1, encoding="utf-8")
+
+    # Spawn server process with piped stdin
+    proc = subprocess.Popen(args, cwd=".", stdin=subprocess.PIPE, stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True)
+    server_pid = proc.pid
+
+    # Spawn IPC daemon to write to proc.stdin
+    try:
+        subprocess.Popen(
+            [sys.executable, os.path.abspath(__file__), "--daemon", str(server_pid)],
+            stdout=proc.stdin,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True
+        )
+    except Exception as e:
+        print(f"Warning: Failed to launch command daemon: {e}")
+    
+    with open(PID_FILE, "w") as f:
+        f.write(str(server_pid))
+        
+    state = {
+        "pid": server_pid,
+        "start_time": time.time(),
+        "timeout": timeout,
+        "offline": offline,
+        "cmd": args,
+        "token": token
+    }
+    with open(STATE_FILE, "w") as f:
+        json.dump(state, f, indent=2)
+
+    print(f"Server started successfully with PID {server_pid}.")
+
+    if timeout > 0:
+        watcher = threading.Thread(target=start_timeout_watcher, args=(server_pid, timeout), daemon=True)
+        watcher.start()
+
+    return True
+
+def server_status():
+    pids = find_running_server_pids()
+    if not pids:
+        for fpath in [PID_FILE, STATE_FILE, TOKEN_FILE]:
+            if os.path.exists(fpath):
+                try:
+                    os.remove(fpath)
+                except Exception:
+                    pass
+        print("Status: STOPPED (No running NanosWorldServer processes found)")
+        return False
+
+    state = {}
+    if os.path.exists(STATE_FILE):
+        try:
+            with open(STATE_FILE, "r") as f:
+                state = json.load(f)
+        except Exception:
+            pass
+
+    uptime = ""
+    if "start_time" in state:
+        elapsed = int(time.time() - state["start_time"])
+        uptime = f", Uptime: {elapsed}s"
+
+    timeout_info = ""
+    if "timeout" in state:
+        timeout_info = f", Timeout: {state['timeout']}s"
+
+    offline_info = ""
+    if state.get("offline"):
+        offline_info = ", Offline Mode: ON"
+
+    print(f"Status: RUNNING (PIDs: {pids}{uptime}{timeout_info}{offline_info})")
+    return True
+
+def main():
+    parser = argparse.ArgumentParser(description="Nanos World Server Management Tool")
+    parser.add_argument("--daemon", type=str, default=None, help=argparse.SUPPRESS)
+
+    subparsers = parser.add_subparsers(dest="command", help="Server command")
+
+    start_parser = subparsers.add_parser("start", help="Start the server")
+    start_parser.add_argument("--timeout", type=int, default=300, help="Auto-stop timeout in seconds (default: 300)")
+    start_parser.add_argument("--offline", action="store_true", help="Enable offline mode (--offline)")
+    start_parser.add_argument("--exe", type=str, default=None, help="Custom path to server executable or script")
+
+    exec_parser = subparsers.add_parser("exec", help="Execute server console command")
+    exec_parser.add_argument("cmd", nargs="+", help="Command string to execute")
+
+    subparsers.add_parser("stop", help="Stop the server")
+    subparsers.add_parser("status", help="Check server status")
+
+    args = parser.parse_args()
+
+    if args.daemon:
+        run_command_daemon(args.daemon)
+        return
+
+    if args.command == "start":
+        start_server(timeout=args.timeout, offline=args.offline, exe_path=args.exe)
+    elif args.command == "exec":
+        execute_command(" ".join(args.cmd))
+    elif args.command == "stop":
+        stop_server()
+    elif args.command == "status":
+        server_status()
+    else:
+        parser.print_help()
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""
+Unified Nanos World Tooling Runner (Linux / WSL / Windows).
+
+Single command entrypoint for AI Agents and developers to manage Nanos World
+Server, Client instances, Log inspection, and Command execution.
+
+Usage:
+  python runner.py server start [--timeout 300] [--offline] [--exe PATH]
+  python runner.py server stop
+  python runner.py server status
+  python runner.py server exec <command>
+  python runner.py exec <command>
+  python runner.py client start [--count 1] [--light] [--offline] [--connect 127.0.0.1:7777] [--exe PATH]
+  python runner.py client stop [--pid PID]
+  python runner.py client status
+  python runner.py signals status
+  python runner.py signals wait [--server-started] [--steam-connected] [--server-ready] [--client-connected [--count N]] [--client-disconnected] [--timeout S]
+  python runner.py logs [--target server|client|all] [--lines 50] [--grep PATTERN]
+"""
+
+import sys
+import argparse
+import server
+import client
+import read_logs
+import signals
+
+def main():
+    parser = argparse.ArgumentParser(description="Unified Nanos World Middleware Tooling")
+    subparsers = parser.add_subparsers(dest="component", help="Component tool to run")
+
+    # --- Server Subcommands ---
+    server_parser = subparsers.add_parser("server", help="Server management")
+    server_sub = server_parser.add_subparsers(dest="action", help="Server action")
+    
+    server_start = server_sub.add_parser("start", help="Start NanosWorldServer")
+    server_start.add_argument("--timeout", type=int, default=300, help="Auto-stop timeout in seconds (default: 300)")
+    server_start.add_argument("--offline", action="store_true", help="Enable offline mode (--offline)")
+    server_start.add_argument("--exe", type=str, default=None, help="Custom path to server executable or script (NanosWorldServer.sh or NanosWorldServer.exe)")
+
+    server_exec = server_sub.add_parser("exec", help="Execute server console command")
+    server_exec.add_argument("cmd", nargs="+", help="Console command to execute")
+
+    server_sub.add_parser("stop", help="Stop NanosWorldServer")
+    server_sub.add_parser("status", help="Check NanosWorldServer status")
+
+    # --- Direct Exec Shortcut ---
+    exec_parser = subparsers.add_parser("exec", help="Execute server console command")
+    exec_parser.add_argument("cmd", nargs="+", help="Console command to execute")
+
+    # --- Client Subcommands ---
+    client_parser = subparsers.add_parser("client", help="Client management")
+    client_sub = client_parser.add_subparsers(dest="action", help="Client action")
+
+    client_start = client_sub.add_parser("start", help="Start NanosWorld client(s)")
+    client_start.add_argument("--connect", type=str, default="127.0.0.1:7777", help="Server address (default: 127.0.0.1:7777)")
+    client_start.add_argument("--light", action="store_true", default=True, help="Enable lightweight mode (-nullrhi -log)")
+    client_start.add_argument("--full", action="store_false", dest="light", help="Disable lightweight mode (full graphics)")
+    client_start.add_argument("--count", type=int, default=1, help="Number of clients to spawn (default: 1)")
+    client_start.add_argument("--timeout", type=int, default=300, help="Auto-stop timeout in seconds (default: 300)")
+    client_start.add_argument("--exe", type=str, default=None, help="Custom path to NanosWorld.exe")
+
+    client_stop = client_sub.add_parser("stop", help="Stop NanosWorld client(s)")
+    client_stop.add_argument("--pid", type=int, default=None, help="Specific PID to stop (default: all)")
+
+    client_sub.add_parser("status", help="Check NanosWorld client status")
+
+    # --- Signals Subcommand ---
+    signals_parser = subparsers.add_parser("signals", help="Inspect and wait for runtime signals")
+    signals_sub = signals_parser.add_subparsers(dest="action", help="Signals action")
+
+    signals_sub.add_parser("status", help="Report current runtime signal state")
+
+    signals_wait = signals_sub.add_parser("wait", help="Wait until runtime signals are satisfied")
+    signals_wait.add_argument("--server-started", action="store_true", help="Wait until the server log shows 'Server started!'")
+    signals_wait.add_argument("--steam-connected", action="store_true", help="Wait until the server is connected to Steam")
+    signals_wait.add_argument("--server-ready", action="store_true", help="Wait until the server is ready (started + Steam, or started in offline mode)")
+    signals_wait.add_argument("--client-connected", action="store_true", help="Wait until at least --count clients have connected to the server")
+    signals_wait.add_argument("--client-disconnected", action="store_true", help="Wait until all connected clients have disconnected")
+    signals_wait.add_argument("--count", type=int, default=1, help="Required number of connected clients (default: 1)")
+    signals_wait.add_argument("--timeout", type=int, default=120, help="Timeout in seconds (default: 120)")
+
+    # --- Logs Subcommand ---
+    log_parser = subparsers.add_parser("logs", help="Read game logs")
+    log_parser.add_argument("--target", choices=["server", "client", "all"], default="server", help="Log target (default: server)")
+    log_parser.add_argument("--lines", type=int, default=50, help="Number of lines to read (default: 50)")
+    log_parser.add_argument("--grep", type=str, default=None, help="Pattern filter")
+    log_parser.add_argument("--list", action="store_true", help="List log files")
+    log_parser.add_argument("--clean", action="store_true", help="Clean up stale log files and watcher logs")
+
+    args = parser.parse_args()
+
+    if args.component == "server":
+        if args.action == "start":
+            server.start_server(timeout=args.timeout, offline=args.offline, exe_path=args.exe)
+        elif args.action == "exec":
+            server.execute_command(" ".join(args.cmd))
+        elif args.action == "stop":
+            server.stop_server()
+            signals.collect_signals()
+        elif args.action == "status":
+            server.server_status()
+        else:
+            server_parser.print_help()
+
+    elif args.component == "exec":
+        server.execute_command(" ".join(args.cmd))
+
+    elif args.component == "client":
+        if args.action == "start":
+            client.start_client(connect=args.connect, light=args.light, count=args.count, client_path=args.exe, timeout=args.timeout)
+        elif args.action == "stop":
+            client.stop_clients(target_pid=args.pid)
+            signals.collect_signals()
+        elif args.action == "status":
+            client.client_status()
+        else:
+            client_parser.print_help()
+
+    elif args.component == "signals":
+        if args.action == "status":
+            signals.print_status()
+        elif args.action == "wait":
+            wait_flags = {
+                "server_started": args.server_started,
+                "steam_connected": args.steam_connected,
+                "server_ready": args.server_ready,
+                "client_connected": args.client_connected,
+                "client_disconnected": args.client_disconnected,
+            }
+            sys.exit(signals.wait_for(wait_flags, args.count, args.timeout))
+        else:
+            signals_parser.print_help()
+
+    elif args.component == "logs":
+        if args.clean:
+            read_logs.clean_logs()
+        elif args.list:
+            import os
+            print("=== Server Log ===")
+            server_log, s_status = read_logs.get_server_log_path()
+            if server_log and os.path.exists(server_log):
+                print(f"  - {server_log} ({os.path.getsize(server_log)} bytes, status: {s_status})")
+            else:
+                print("  - (Server log does not exist)")
+            print("\n=== Client Logs ===")
+            read_logs.list_client_logs()
+        else:
+            if args.target in ["server", "all"]:
+                server_log, status = read_logs.get_server_log_path()
+                print(f"\n[SERVER LOG] Status: {status}, Path: {server_log}")
+                if server_log:
+                    read_logs.read_log_file(server_log, lines=args.lines, grep_pattern=args.grep)
+            if args.target in ["client", "all"]:
+                client_log, status = read_logs.get_client_log_path()
+                print(f"\n[CLIENT LOG] Status: {status}, Path: {client_log}")
+                if client_log:
+                    read_logs.read_log_file(client_log, lines=args.lines, grep_pattern=args.grep)
+    else:
+        parser.print_help()
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""
+Signal Detection Tool for Nanos World Middleware (Linux / WSL / Windows).
+
+Internal Behaviors & Architecture:
+- Polls the active Nanos World server output log (.logs/server_stdout.log or
+  .logs/NanosWorldCore.log, truncated on every server start) for milestone
+  lines that mark runtime state transitions:
+    * server_started     -> "SUCCESS  Server started!"
+    * steam_connected    -> "SUCCESS  Server successfully connected to Steam!"
+    * client_connected   -> "Player '...' has connected!"
+    * client_disconnected-> "Player '...' has disconnected."
+- Stale-log protection: only current-session logs are inspected and signals are
+  only reported while a NanosWorldServer process is running, so archived logs
+  or leftovers from a previous session never produce false positives.
+- Writes a machine-readable state file (.logs/signals.json) on every check so
+  agents and tooling can inspect the current runtime state without parsing
+  raw logs.
+- Provides a deterministic wait mechanism (`signals wait`) so agents can block
+  until the server is ready and clients are connected instead of guessing
+  arbitrary sleep durations.
+
+Exit codes (wait): 0 when all requested signals are satisfied, 1 on timeout
+or when the server is not running, 2 on usage errors (e.g. no condition given).
+"""
+
+import os
+import sys
+import json
+import time
+import re
+import argparse
+
+SIGNALS_FILE = os.path.join(".logs", "signals.json")
+
+SERVER_STARTED_RE = re.compile(r"SUCCESS\s+Server started!")
+STEAM_CONNECTED_RE = re.compile(r"successfully connected to Steam")
+PLAYER_CONNECTED_RE = re.compile(r"Player '([^']+)'.*has connected!")
+PLAYER_DISCONNECTED_RE = re.compile(r"Player '([^']+)'.*has disconnected")
+TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
+
+def ensure_logs_dir():
+    os.makedirs(".logs", exist_ok=True)
+
+def get_session_log_path():
+    """Returns the current-session server log path, or (None, reason).
+
+    Archived logs (NanosWorldCore_*.log) are never used: they may contain
+    stale milestones from previous sessions.
+    """
+    stdout_log = os.path.abspath(os.path.join(".logs", "server_stdout.log"))
+    if os.path.exists(stdout_log):
+        return stdout_log, "active output"
+    core_log = os.path.abspath(os.path.join(".logs", "NanosWorldCore.log"))
+    if os.path.exists(core_log):
+        return core_log, "active core log"
+    return None, "No current-session server log found."
+
+def is_server_running():
+    try:
+        import server
+        return bool(server.find_running_server_pids())
+    except Exception:
+        return False
+
+def is_offline_mode():
+    """Reads the offline flag from the middleware server state file."""
+    state_file = os.path.abspath(os.path.join(".logs", "server_state.json"))
+    try:
+        if os.path.exists(state_file):
+            with open(state_file, "r", encoding="utf-8") as f:
+                return bool(json.load(f).get("offline"))
+    except Exception:
+        pass
+    return False
+
+def parse_signals(log_path):
+    """Scans the current-session server log for runtime milestone signals.
+
+    Returns a dict with boolean flags, timestamps, and the roster of players
+    currently connected to the server.
+    """
+    started = False
+    started_at = None
+    steam = False
+    steam_at = None
+    connections_total = 0
+    connected_at = None
+    last_connected = None
+    roster = {}
+
+    try:
+        with open(log_path, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                timestamp = None
+                m = TIMESTAMP_RE.match(line)
+                if m:
+                    timestamp = m.group(0)
+                if SERVER_STARTED_RE.search(line):
+                    started = True
+                    started_at = timestamp or started_at
+                elif STEAM_CONNECTED_RE.search(line):
+                    steam = True
+                    steam_at = timestamp or steam_at
+                elif PLAYER_CONNECTED_RE.search(line):
+                    connections_total += 1
+                    connected_at = timestamp or connected_at
+                    player = PLAYER_CONNECTED_RE.search(line).group(1)
+                    last_connected = player
+                    roster[player] = roster.get(player, 0) + 1
+                elif PLAYER_DISCONNECTED_RE.search(line):
+                    player = PLAYER_DISCONNECTED_RE.search(line).group(1)
+                    if roster.get(player, 0) > 0:
+                        roster[player] -= 1
+                        if roster[player] == 0:
+                            del roster[player]
+    except Exception as e:
+        return {
+            "error": f"Failed to read server log: {e}",
+            "log_path": log_path,
+        }
+
+    offline = is_offline_mode()
+    ready = started and (steam or offline)
+
+    return {
+        "log_path": log_path,
+        "offline_mode": offline,
+        "server_started": started,
+        "server_started_at": started_at,
+        "steam_connected": steam,
+        "steam_connected_at": steam_at,
+        "server_ready": ready,
+        "clients_connected": sum(roster.values()),
+        "connections_total": connections_total,
+        "clients_connected_at": connected_at,
+        "last_connected_player": last_connected,
+        "connected_players": list(roster.keys()),
+    }
+
+def collect_signals():
+    """Builds the current signal state, guarding against stale logs and
+    servers that are not running. Writes the state to .logs/signals.json."""
+    signals = {
+        "generated_at": time.time(),
+        "server_running": False,
+        "log_path": None,
+        "offline_mode": False,
+        "server_started": False,
+        "server_started_at": None,
+        "steam_connected": False,
+        "steam_connected_at": None,
+        "server_ready": False,
+        "clients_connected": 0,
+        "connections_total": 0,
+        "clients_connected_at": None,
+        "last_connected_player": None,
+        "connected_players": [],
+    }
+
+    if not is_server_running():
+        signals["log_path"] = "No NanosWorldServer process is running."
+        save_signals(signals)
+        return signals
+
+    log_path, status = get_session_log_path()
+    if not log_path:
+        signals["log_path"] = f"{status} (server process is booting or logs are missing)."
+        signals["server_running"] = True
+        save_signals(signals)
+        return signals
+
+    signals["server_running"] = True
+    signals["log_path"] = f"{log_path} ({status})"
+    signals.update(parse_signals(log_path))
+    save_signals(signals)
+    return signals
+
+def save_signals(signals):
+    try:
+        ensure_logs_dir()
+        with open(SIGNALS_FILE, "w", encoding="utf-8") as f:
+            json.dump(signals, f, indent=2)
+    except Exception:
+        pass
+
+def format_state(signals):
+    lines = ["=== Runtime Signals ==="]
+    if "error" in signals:
+        lines.append(f"Error: {signals['error']}")
+        return "\n".join(lines)
+
+    lines.append(f"Server process: {'RUNNING' if signals['server_running'] else 'STOPPED'}")
+    lines.append(f"Log: {signals.get('log_path')}")
+    lines.append(f"Offline mode: {'ON' if signals.get('offline_mode') else 'OFF'}")
+    started_at = signals.get("server_started_at") or "-"
+    steam_at = signals.get("steam_connected_at") or "-"
+    ready = "YES" if signals.get("server_ready") else "NO"
+    lines.append(f"server_started:      {'YES' if signals.get('server_started') else 'NO'} (at {started_at})")
+    lines.append(f"steam_connected:     {'YES' if signals.get('steam_connected') else 'NO'} (at {steam_at})")
+    lines.append(f"server_ready:        {ready}")
+    clients = signals.get("clients_connected", 0)
+    connected_at = signals.get("clients_connected_at") or "-"
+    players = signals.get("connected_players") or []
+    players_str = f" ({', '.join(players)})" if players else ""
+    lines.append(f"clients_connected:   {clients} (at {connected_at}){players_str}")
+    if signals.get("connections_total"):
+        lines.append(f"connections_total:    {signals['connections_total']}")
+    return "\n".join(lines)
+
+def print_status():
+    signals = collect_signals()
+    print(format_state(signals))
+
+def check_conditions(signals, wait_flags, count):
+    """Returns (satisfied: bool, pending: list of human-readable conditions)."""
+    pending = []
+    if wait_flags.get("server_started") and not signals.get("server_started"):
+        pending.append("server_started")
+    if wait_flags.get("steam_connected") and not signals.get("steam_connected"):
+        pending.append("steam_connected")
+    if wait_flags.get("server_ready") and not signals.get("server_ready"):
+        pending.append("server_ready")
+    if wait_flags.get("client_connected") and signals.get("clients_connected", 0) < count:
+        pending.append(f"client_connected (need {count}, have {signals.get('clients_connected', 0)})")
+    if wait_flags.get("client_disconnected"):
+        if signals.get("clients_connected", 0) > 0:
+            pending.append("client_disconnected")
+        elif signals.get("connections_total", 0) == 0:
+            pending.append("client_disconnected (no client has connected yet this session)")
+    return (not pending), pending
+
+def wait_for(wait_flags, count, timeout):
+    if not any(wait_flags.values()):
+        print("Error: Specify at least one condition to wait for, e.g. --server-ready or --client-connected.")
+        return 2
+
+    if not is_server_running():
+        print("Error: No NanosWorldServer process is running. Start the server first " +
+              "(`runner.py server start`) before waiting for signals.")
+        return 1
+
+    labels = [name for name, enabled in wait_flags.items() if enabled]
+    print(f"Waiting for signals: {', '.join(labels)}" + (f" (count >= {count})" if wait_flags.get("client_connected") else "") + f" [timeout: {timeout}s]...")
+
+    deadline = time.time() + timeout
+    while True:
+        signals = collect_signals()
+        satisfied, pending = check_conditions(signals, wait_flags, count)
+        if satisfied:
+            print(f"Signals satisfied: {', '.join(labels)}")
+            print(format_state(signals))
+            return 0
+        if time.time() >= deadline:
+            print(f"Timeout after {timeout}s. Still waiting for: {', '.join(pending)}")
+            print(format_state(signals))
+            return 1
+        time.sleep(0.5)
+
+def main():
+    parser = argparse.ArgumentParser(description="Nanos World Runtime Signal Detection Tool")
+    subparsers = parser.add_subparsers(dest="command", help="Signal command")
+
+    subparsers.add_parser("status", help="Report current runtime signal state")
+
+    wait_parser = subparsers.add_parser("wait", help="Wait until signals are satisfied")
+    wait_parser.add_argument("--server-started", action="store_true", help="Wait until the server log shows 'Server started!'")
+    wait_parser.add_argument("--steam-connected", action="store_true", help="Wait until the server is connected to Steam")
+    wait_parser.add_argument("--server-ready", action="store_true", help="Wait until the server is ready (started + Steam, or started in offline mode)")
+    wait_parser.add_argument("--client-connected", action="store_true", help="Wait until at least --count clients have connected to the server")
+    wait_parser.add_argument("--client-disconnected", action="store_true", help="Wait until all connected clients have disconnected")
+    wait_parser.add_argument("--count", type=int, default=1, help="Required number of connected clients (default: 1)")
+    wait_parser.add_argument("--timeout", type=int, default=120, help="Timeout in seconds (default: 120)")
+
+    args = parser.parse_args()
+
+    if args.command == "status":
+        print_status()
+        return 0
+    elif args.command == "wait":
+        wait_flags = {
+            "server_started": args.server_started,
+            "steam_connected": args.steam_connected,
+            "server_ready": args.server_ready,
+            "client_connected": args.client_connected,
+            "client_disconnected": args.client_disconnected,
+        }
+        return wait_for(wait_flags, args.count, args.timeout)
+    else:
+        parser.print_help()
+        return 2
+
+if __name__ == "__main__":
+    sys.exit(main())
