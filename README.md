@@ -4,8 +4,6 @@ Python middleware for running the **Nanos World** Server and Client through a si
 
 The middleware lets AI agents and developers control the Nanos World Server and Client processes, execute console commands (`package reload all`, `lua_run`, `client_lua_run`), wait on deterministic runtime signals (instead of guessing sleep durations), spawn lightweight debugging clients, enforce single-instance constraints, and read game logs.
 
-- **Repository**: https://github.com/vugi99/nanos-middleware
-
 ---
 
 ## Overview

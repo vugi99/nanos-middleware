@@ -2,7 +2,6 @@
 
 Python middleware for controlling the Nanos World Server and Client, executing console commands, waiting on deterministic runtime signals, and reading game logs.
 
-- **Repository**: https://github.com/vugi99/nanos-middleware
 - **Entry point**: `nanos-middleware/scripts/runner.py`
 
 > [!NOTE]
