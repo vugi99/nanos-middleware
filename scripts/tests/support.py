@@ -44,6 +44,78 @@ done
 sleep 300
 """
 
+TEST_CONFIG_TOML = """\
+# Test configuration written by the live e2e suites (server_e2e.py /
+# live_e2e.py). Zero packages are loaded on purpose so the middleware is
+# tested against the built-in console commands only (no agent-tools / lua_run).
+[discover]
+    name = "nanos world server (e2e test)"
+    description = ""
+    language = "global"
+    ip = "0.0.0.0"
+    port = 7777
+    query_port = 7778
+    announce = false
+    dedicated_server = true
+
+[general]
+    max_players = 64
+    password = ""
+    token = ""
+    banned_ids = [
+    ]
+
+[game]
+    map = "default-blank-map"
+    game_mode = ""
+    packages = [
+    ]
+    assets = [
+    ]
+    loading_screen = ""
+
+[debug]
+    log_level = 1
+    async_log = false
+    profiling = false
+
+[optimization]
+    max_tick_rate = 30
+    max_sync_rate = 30
+    max_send_rate = 1024
+    max_file_transfer_rate = 1024
+    compression = 1
+    distance_optimization = 4
+"""
+
+
+@contextmanager
+def zero_packages_config_toml():
+    """Context manager: swaps the workspace root Config.toml for a 0-package
+    test configuration and restores the original file on exit.
+
+    The live e2e suites must pass with zero packages loaded (the built-in
+    console commands must not depend on any custom package, e.g. agent-tools'
+    lua_run), so they control Config.toml themselves instead of inheriting the
+    user's packages. The original content is always restored, even on failure.
+    """
+    path = os.path.join(os.getcwd(), "Config.toml")
+    original = None
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as f:
+            original = f.read()
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(TEST_CONFIG_TOML)
+    try:
+        yield
+    finally:
+        if original is None:
+            if os.path.exists(path):
+                os.remove(path)
+        else:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(original)
+
 
 @contextmanager
 def without_env(*names):
