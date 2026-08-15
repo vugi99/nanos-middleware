@@ -80,6 +80,42 @@ def to_wsl_path(path):
 def ensure_logs_dir():
     os.makedirs(".logs", exist_ok=True)
 
+def _server_root_candidates():
+    """Yields candidate server-root directories, best-first.
+
+    The middleware normally runs from the Nanos World Server root, but it must
+    also work when invoked from elsewhere (e.g. from the middleware repo
+    itself). Candidates are: the current working directory, every ancestor of
+    the cwd, and the parent of the middleware repo (the workspace root when the
+    middleware is checked out at <root>/nanos-middleware).
+    """
+    seen = set()
+    cwd = os.getcwd()
+    if cwd not in seen:
+        seen.add(cwd)
+        yield cwd
+    d = cwd
+    while True:
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        if parent not in seen:
+            seen.add(parent)
+            yield parent
+        d = parent
+    mw_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    if mw_root not in seen:
+        yield mw_root
+
+def find_server_binary():
+    """Locates the server executable/script by walking candidate server roots."""
+    for root in _server_root_candidates():
+        for name in (SERVER_SCRIPT_LINUX, SERVER_BIN_LINUX, SERVER_EXE_WIN):
+            candidate = os.path.join(root, name)
+            if os.path.exists(candidate):
+                return os.path.abspath(candidate)
+    return None
+
 SERVER_NAME_TOKENS = (SERVER_BIN_LINUX, SERVER_SCRIPT_LINUX)
 
 def is_server_cmdline(cmd):
@@ -401,21 +437,13 @@ def start_server(timeout=300, offline=False, exe_path=None):
     if exe_path:
         server_path = to_wsl_path(exe_path)
     else:
-        if sys.platform != "win32":
-            if os.path.exists(SERVER_SCRIPT_LINUX):
-                server_path = os.path.abspath(SERVER_SCRIPT_LINUX)
-            elif os.path.exists(SERVER_BIN_LINUX):
-                server_path = os.path.abspath(SERVER_BIN_LINUX)
-            elif os.path.exists(SERVER_EXE_WIN):
-                server_path = os.path.abspath(SERVER_EXE_WIN)
-        else:
-            if os.path.exists(SERVER_EXE_WIN):
-                server_path = os.path.abspath(SERVER_EXE_WIN)
-            elif os.path.exists(SERVER_SCRIPT_LINUX):
-                server_path = os.path.abspath(SERVER_SCRIPT_LINUX)
+        server_path = find_server_binary()
 
     if not server_path or not os.path.exists(server_path):
-        print(f"Error: Server executable not found at '{os.path.abspath(server_path or 'NanosWorldServer.sh')}'")
+        print("Error: Server executable not found.")
+        print("Hints:")
+        print("  - Run the middleware from the Nanos World Server root directory (where NanosWorldServer.sh / NanosWorldServer.exe lives).")
+        print("  - Or pass --exe <path> to point at the server executable/script explicitly.")
         return False
 
     if sys.platform != "win32" and not server_path.endswith(".exe"):
@@ -516,7 +544,11 @@ def server_status():
 
     timeout_info = ""
     if "timeout" in state:
-        timeout_info = f", Timeout: {state['timeout']}s"
+        timeout_val = state["timeout"]
+        timeout_info = f", Timeout: {timeout_val}s"
+        if timeout_val > 0 and "start_time" in state:
+            remaining = max(0, int(timeout_val - (time.time() - state["start_time"])))
+            timeout_info += f", Auto-Stop in: {remaining}s"
 
     offline_info = ""
     if state.get("offline"):

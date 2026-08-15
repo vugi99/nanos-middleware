@@ -54,6 +54,26 @@ class ParseSignalsTests(SandboxTestCase):
         self.assertIn("error", parsed)
         self.assertIn("Failed to read server log", parsed["error"])
 
+    def test_client_ready_roster(self):
+        lines = [
+            "[agent-tools] Player ready: Alice (ID: 1)",
+            "[agent-tools] Player ready: Bob (ID: 2)",
+            "Player 'Alice' has disconnected.",
+        ]
+        parsed = signals.parse_signals(write_server_log(self._sandbox_dir, lines))
+        self.assertEqual(parsed["clients_ready"], 1)  # Bob still ready
+        self.assertEqual(parsed["clients_ready_total"], 2)
+        self.assertEqual(parsed["ready_players"], ["Bob"])
+
+    def test_client_ready_idempotent_per_player(self):
+        lines = [
+            "[agent-tools] Player ready: Alice (ID: 1)",
+            "[agent-tools] Player ready: Alice (ID: 1)",
+        ]
+        parsed = signals.parse_signals(write_server_log(self._sandbox_dir, lines))
+        self.assertEqual(parsed["clients_ready"], 1)
+        self.assertEqual(parsed["clients_ready_total"], 2)
+
 
 class SessionLogPathTests(SandboxTestCase):
     def test_stdout_log_preferred(self):
@@ -142,6 +162,11 @@ class CheckConditionsTests(unittest.TestCase):
         ok, pending = signals.check_conditions(self._base(clients_connected=1), {"client_connected": True}, 2)
         self.assertFalse(ok)
         self.assertIn("client_connected (need 2", pending[0])
+
+    def test_client_ready_count_not_met(self):
+        ok, pending = signals.check_conditions(self._base(clients_ready=1), {"client_ready": True}, 2)
+        self.assertFalse(ok)
+        self.assertIn("client_ready (need 2", pending[0])
 
     def test_client_disconnected_pending_when_connected(self):
         ok, pending = signals.check_conditions(self._base(clients_connected=1), {"client_disconnected": True}, 1)

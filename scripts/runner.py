@@ -77,6 +77,7 @@ def main():
     signals_wait.add_argument("--steam-connected", action="store_true", help="Wait until the server is connected to Steam")
     signals_wait.add_argument("--server-ready", action="store_true", help="Wait until the server is ready (started + Steam, or started in offline mode)")
     signals_wait.add_argument("--client-connected", action="store_true", help="Wait until at least --count clients have connected to the server")
+    signals_wait.add_argument("--client-ready", action="store_true", help="Wait until at least --count clients are ready (packages loaded + local player available)")
     signals_wait.add_argument("--client-disconnected", action="store_true", help="Wait until all connected clients have disconnected")
     signals_wait.add_argument("--count", type=int, default=1, help="Required number of connected clients (default: 1)")
     signals_wait.add_argument("--timeout", type=int, default=120, help="Timeout in seconds (default: 120)")
@@ -86,6 +87,7 @@ def main():
     log_parser.add_argument("--target", choices=["server", "client", "all"], default="server", help="Log target (default: server)")
     log_parser.add_argument("--lines", type=int, default=50, help="Number of lines to read (default: 50)")
     log_parser.add_argument("--grep", type=str, default=None, help="Pattern filter")
+    log_parser.add_argument("--since", type=str, default=None, help="Only show lines at or after a timestamp (YYYY-MM-DD HH:MM:SS or HH:MM:SS)")
     log_parser.add_argument("--list", action="store_true", help="List log files")
     log_parser.add_argument("--clean", action="store_true", help="Clean up stale log files and watcher logs")
 
@@ -127,6 +129,7 @@ def main():
                 "steam_connected": args.steam_connected,
                 "server_ready": args.server_ready,
                 "client_connected": args.client_connected,
+                "client_ready": args.client_ready,
                 "client_disconnected": args.client_disconnected,
             }
             sys.exit(signals.wait_for(wait_flags, args.count, args.timeout))
@@ -151,12 +154,12 @@ def main():
                 server_log, status = read_logs.get_server_log_path()
                 print(f"\n[SERVER LOG] Status: {status}, Path: {server_log}")
                 if server_log:
-                    read_logs.read_log_file(server_log, lines=args.lines, grep_pattern=args.grep)
+                    read_logs.read_log_file(server_log, lines=args.lines, grep_pattern=args.grep, since=args.since)
             if args.target in ["client", "all"]:
                 client_log, status = read_logs.get_client_log_path()
                 print(f"\n[CLIENT LOG] Status: {status}, Path: {client_log}")
                 if client_log:
-                    read_logs.read_log_file(client_log, lines=args.lines, grep_pattern=args.grep)
+                    read_logs.read_log_file(client_log, lines=args.lines, grep_pattern=args.grep, since=args.since)
     else:
         parser.print_help()
 

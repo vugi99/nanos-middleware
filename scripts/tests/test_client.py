@@ -177,6 +177,18 @@ class ClientStatusTests(SandboxTestCase):
         self.assertIn("RUNNING", text)
         self.assertIn("light (-nullrhi -log)", text)
         self.assertIn("uptime: 60s", text)
+        self.assertIn("auto-stop in 240s", text)
+
+    def test_running_auto_stop_clamped_at_zero(self):
+        client.save_clients_state(
+            [{"pid": 7, "spawn_time": 1000, "timeout": 30, "light": True, "connect": "127.0.0.1:7777"}]
+        )
+        with patch("client.find_running_client_pids", return_value=[7]):
+            with patch("client.time.time", return_value=2000):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    self.assertTrue(client.client_status())
+        self.assertIn("auto-stop in 0s", out.getvalue())
 
 
 if __name__ == "__main__":

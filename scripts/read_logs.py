@@ -17,8 +17,11 @@ import os
 import sys
 import glob
 import time
+import re
 import argparse
 import subprocess
+
+TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
 
 def to_wsl_path(path):
     if not path:
@@ -151,7 +154,35 @@ def list_client_logs():
         time_str = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(mtime))
         print(f"  - {os.path.basename(f)} ({size} bytes, modified: {time_str})")
 
-def read_log_file(filepath, lines=50, grep_pattern=None):
+def _line_timestamp(line):
+    m = TIMESTAMP_RE.match(line)
+    return m.group(0) if m else None
+
+def _since_key(since):
+    """Normalizes a --since value for timestamp comparison.
+
+    Accepts "YYYY-MM-DD HH:MM:SS" (full) or "HH:MM:SS" (same-day time only,
+    compared against the time portion of each line's timestamp).
+    """
+    since = (since or "").strip()
+    if not since:
+        return None
+    if len(since) == 8 and since.count(":") == 2:
+        return ("time", since)
+    return ("full", since)
+
+def _line_matches_since(line, since_key):
+    if since_key is None:
+        return True
+    ts = _line_timestamp(line)
+    if ts is None:
+        return True  # continuation lines (stack traces, multiline output)
+    kind, value = since_key
+    if kind == "time":
+        return ts[11:19] >= value
+    return ts >= value
+
+def read_log_file(filepath, lines=50, grep_pattern=None, since=None):
     if not filepath or not os.path.exists(filepath):
         print(f"File not found: {filepath}")
         return
@@ -159,9 +190,14 @@ def read_log_file(filepath, lines=50, grep_pattern=None):
     size = os.path.getsize(filepath)
     print(f"--- Reading Log: {filepath} ({size} bytes) ---")
 
+    since_key = _since_key(since)
+
     try:
         with open(filepath, "r", encoding="utf-8", errors="ignore") as f:
             all_lines = f.readlines()
+
+        if since_key is not None:
+            all_lines = [l for l in all_lines if _line_matches_since(l, since_key)]
 
         if grep_pattern:
             pattern_lower = grep_pattern.lower()
@@ -215,6 +251,7 @@ def main():
     parser.add_argument("--target", choices=["server", "client", "all"], default="server", help="Log target (default: server)")
     parser.add_argument("--lines", type=int, default=50, help="Number of lines to tail (default: 50, 0 for all)")
     parser.add_argument("--grep", type=str, default=None, help="Filter lines by case-insensitive substring match")
+    parser.add_argument("--since", type=str, default=None, help="Only show lines at or after a timestamp (YYYY-MM-DD HH:MM:SS or HH:MM:SS)")
     parser.add_argument("--list", action="store_true", help="List available log files and metadata")
     parser.add_argument("--clean", action="store_true", help="Clean up stale log files and empty watcher logs")
 
@@ -239,13 +276,13 @@ def main():
         server_log, s_status = get_server_log_path()
         print(f"\n[SERVER LOG] Status: {s_status}, Path: {server_log}")
         if server_log:
-            read_log_file(server_log, lines=args.lines, grep_pattern=args.grep)
+            read_log_file(server_log, lines=args.lines, grep_pattern=args.grep, since=args.since)
 
     if args.target in ["client", "all"]:
         client_log, status = get_client_log_path()
         print(f"\n[CLIENT LOG] Status: {status}, Path: {client_log}")
         if client_log:
-            read_log_file(client_log, lines=args.lines, grep_pattern=args.grep)
+            read_log_file(client_log, lines=args.lines, grep_pattern=args.grep, since=args.since)
 
 if __name__ == "__main__":
     main()
