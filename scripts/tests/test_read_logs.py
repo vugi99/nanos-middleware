@@ -242,6 +242,57 @@ class ReadLogFileSinceTests(SandboxTestCase):
         self.assertIn("second", text)
 
 
+class WaitForPatternTests(SandboxTestCase):
+    def _write(self, content):
+        path = os.path.join(self._sandbox_dir, "x.log")
+        with open(path, "wb") as f:
+            f.write(content.encode("utf-8"))
+        return path
+
+    def test_matches_existing_line_from_offset_zero(self):
+        path = self._write("2026-08-15 10:00:00 Summary: 1 passes, 0 errors.\n")
+        matched, line = read_logs.wait_for_pattern("Summary:", 5, log_path=path, start_offset=0)
+        self.assertTrue(matched)
+        self.assertIn("Summary:", line)
+
+    def test_case_insensitive_match(self):
+        path = self._write("INFO the END marker\n")
+        matched, line = read_logs.wait_for_pattern("end marker", 5, log_path=path, start_offset=0)
+        self.assertTrue(matched)
+
+    def test_ignores_lines_before_start_offset(self):
+        path = self._write("pre-existing Summary: old\n")
+        offset = os.path.getsize(path)
+        with open(path, "ab") as f:
+            f.write(b"new line without keyword\n")
+        with patch("read_logs.time.time", side_effect=[100.0, 101.0]):
+            matched, line = read_logs.wait_for_pattern("Summary:", 1, log_path=path, start_offset=offset)
+        self.assertFalse(matched)
+        self.assertIsNone(line)
+
+    def test_timeout_returns_false(self):
+        path = self._write("nothing to see here\n")
+        with patch("read_logs.time.time", side_effect=[100.0, 101.0]):
+            matched, line = read_logs.wait_for_pattern("missing pattern", 1, log_path=path, start_offset=0)
+        self.assertFalse(matched)
+        self.assertIsNone(line)
+
+    def test_empty_pattern_returns_false(self):
+        path = self._write("anything\n")
+        matched, line = read_logs.wait_for_pattern("", 1, log_path=path, start_offset=0)
+        self.assertFalse(matched)
+        self.assertIsNone(line)
+
+    def test_missing_log_returns_false(self):
+        with patch("read_logs.time.time", side_effect=[100.0, 101.0]):
+            with patch("read_logs.time.sleep", lambda s: None):
+                matched, line = read_logs.wait_for_pattern(
+                    "x", 1, log_path=os.path.join(self._sandbox_dir, "nope.log"), start_offset=0
+                )
+        self.assertFalse(matched)
+        self.assertIsNone(line)
+
+
 class CleanLogsTests(SandboxTestCase):
     def test_removes_watcher_and_rotated_logs(self):
         os.makedirs(".logs", exist_ok=True)

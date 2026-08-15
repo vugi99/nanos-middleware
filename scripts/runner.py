@@ -6,17 +6,17 @@ Single command entrypoint for AI Agents and developers to manage Nanos World
 Server, Client instances, Log inspection, and Command execution.
 
 Usage:
-  python runner.py server start [--timeout 300] [--offline] [--exe PATH]
-  python runner.py server stop
-  python runner.py server status
-  python runner.py server exec <command>
-  python runner.py exec <command>
-  python runner.py client start [--count 1] [--light] [--offline] [--connect 127.0.0.1:7777] [--exe PATH]
-  python runner.py client stop [--pid PID]
-  python runner.py client status
-  python runner.py signals status
-  python runner.py signals wait [--server-started] [--steam-connected] [--server-ready] [--client-connected [--count N]] [--client-disconnected] [--timeout S]
-  python runner.py logs [--target server|client|all] [--lines 50] [--grep PATTERN]
+  python3 runner.py server start [--timeout 300] [--offline] [--exe PATH]
+  python3 runner.py server stop
+  python3 runner.py server status
+  python3 runner.py server exec <command> [--wait-for PATTERN] [--timeout S]
+  python3 runner.py exec <command> [--wait-for PATTERN] [--timeout S]
+  python3 runner.py client start [--count 1] [--light] [--offline] [--connect 127.0.0.1:7777] [--exe PATH]
+  python3 runner.py client stop [--pid PID]
+  python3 runner.py client status
+  python3 runner.py signals status
+  python3 runner.py signals wait [--server-started] [--steam-connected] [--server-ready] [--client-connected [--count N]] [--client-disconnected] [--timeout S]
+  python3 runner.py logs [--target server|client|all] [--lines 50] [--grep PATTERN]
 """
 
 import sys
@@ -41,6 +41,8 @@ def main():
 
     server_exec = server_sub.add_parser("exec", help="Execute server console command")
     server_exec.add_argument("cmd", nargs="+", help="Console command to execute")
+    server_exec.add_argument("--wait-for", type=str, default=None, help="After executing, block until a server log line matches this substring")
+    server_exec.add_argument("--timeout", type=int, default=120, help="Timeout in seconds for --wait-for (default: 120)")
 
     server_sub.add_parser("stop", help="Stop NanosWorldServer")
     server_sub.add_parser("status", help="Check NanosWorldServer status")
@@ -48,6 +50,8 @@ def main():
     # --- Direct Exec Shortcut ---
     exec_parser = subparsers.add_parser("exec", help="Execute server console command")
     exec_parser.add_argument("cmd", nargs="+", help="Console command to execute")
+    exec_parser.add_argument("--wait-for", type=str, default=None, help="After executing, block until a server log line matches this substring")
+    exec_parser.add_argument("--timeout", type=int, default=120, help="Timeout in seconds for --wait-for (default: 120)")
 
     # --- Client Subcommands ---
     client_parser = subparsers.add_parser("client", help="Client management")
@@ -58,7 +62,7 @@ def main():
     client_start.add_argument("--light", action="store_true", default=True, help="Enable lightweight mode (-nullrhi -log)")
     client_start.add_argument("--full", action="store_false", dest="light", help="Disable lightweight mode (full graphics)")
     client_start.add_argument("--count", type=int, default=1, help="Number of clients to spawn (default: 1)")
-    client_start.add_argument("--timeout", type=int, default=300, help="Auto-stop timeout in seconds (default: 300)")
+    client_start.add_argument("--timeout", type=int, default=600, help="Auto-stop timeout in seconds (default: 600)")
     client_start.add_argument("--exe", type=str, default=None, help="Custom path to NanosWorld.exe")
 
     client_stop = client_sub.add_parser("stop", help="Stop NanosWorld client(s)")
@@ -97,7 +101,7 @@ def main():
         if args.action == "start":
             server.start_server(timeout=args.timeout, offline=args.offline, exe_path=args.exe)
         elif args.action == "exec":
-            server.execute_command(" ".join(args.cmd))
+            server.execute_command(" ".join(args.cmd), wait_for=args.wait_for, wait_timeout=args.timeout)
         elif args.action == "stop":
             server.stop_server()
             signals.collect_signals()
@@ -107,7 +111,7 @@ def main():
             server_parser.print_help()
 
     elif args.component == "exec":
-        server.execute_command(" ".join(args.cmd))
+        server.execute_command(" ".join(args.cmd), wait_for=args.wait_for, wait_timeout=args.timeout)
 
     elif args.component == "client":
         if args.action == "start":

@@ -3,9 +3,9 @@
 Convenience runner for the Nanos World middleware test suite.
 
 Usage:
-    python nanos-middleware/scripts/tests/run_all.py [-v]
+    python3 nanos-middleware/scripts/tests/run_all.py [-v]
 
-Equivalent to `python -m unittest discover -s nanos-middleware/scripts/tests
+Equivalent to `python3 -m unittest discover -s nanos-middleware/scripts/tests
 -p "test_*.py"` (unit + sandbox tests). The live suites (`server_e2e.py`,
 `live_e2e.py`) are manual only and are never discovered. Returns exit code 0
 on success.

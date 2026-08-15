@@ -7,7 +7,7 @@ server and client. Manual run only - the file name deliberately has no
 Run from the Nanos World Server root directory (the workspace root), where the
 middleware expects to find `.logs/` and the server executable:
 
-    python nanos-middleware/scripts/tests/live_e2e.py
+    python3 nanos-middleware/scripts/tests/live_e2e.py
 
 Client-focused: this suite verifies the client lifecycle (start, connect,
 disconnect, log flush). The server-only lifecycle (IPC commands, marker in

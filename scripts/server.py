@@ -390,8 +390,14 @@ def _log_daemon_error(message):
     except Exception:
         pass
 
-def execute_command(command_str):
-    """Sends a console command to the running server via authenticated IPC socket."""
+def execute_command(command_str, wait_for=None, wait_timeout=120):
+    """Sends a console command to the running server via authenticated IPC socket.
+
+    When `wait_for` is set, after the command's output is captured the middleware
+    additionally polls the server log until a line matches `wait_for`
+    (case-insensitive substring) or `wait_timeout` seconds elapse. Returns True
+    only if the pattern matched (or `wait_for` is None).
+    """
     pids = find_running_server_pids()
     if not pids:
         print("Error: Cannot execute command. Server is not running.")
@@ -423,6 +429,16 @@ def execute_command(command_str):
 
         print(f"=== Command Output ('{command_str}') ===")
         print(response.decode("utf-8", errors="ignore").strip())
+
+        if wait_for:
+            import read_logs
+            log_path, _ = read_logs.get_server_log_path()
+            matched, line = read_logs.wait_for_pattern(wait_for, wait_timeout, log_path=log_path)
+            if matched:
+                print(f"[wait-for] Matched log line: {line}")
+                return True
+            print(f"[wait-for] Timed out after {wait_timeout}s waiting for pattern: {wait_for}")
+            return False
         return True
     except Exception as e:
         print(f"Error executing command via IPC: {e}")
