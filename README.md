@@ -21,7 +21,7 @@ Two setups are supported:
 | `server.py` | Nanos World Server lifecycle: start, stop, status, console command execution via an authenticated IPC daemon (`127.0.0.1:28888`), single-instance enforcement, and auto-stop timeout |
 | `client.py` | Nanos World Client lifecycle: spawn lightweight debugging clients (`-nullrhi -log`), WSL2 networking (`+connect` IP rewriting), real-PID resolution, graceful shutdown |
 | `signals.py` | Deterministic runtime signal detection (`server_started`, `steam_connected`, `server_ready`, `client_connected`, `client_disconnected`) and `signals wait` blocking |
-| `read_logs.py` | Server/client log discovery, tailing, grep filtering, and cleanup with 0-byte/archived-log fallbacks |
+| `read_logs.py` | Server/client log discovery, tailing, grep filtering, `--since` timestamp filtering, and cleanup with 0-byte/archived-log fallbacks |
 
 The middleware is designed to be run from the **Nanos World Server root directory** (the workspace root), where it writes state and logs to `.logs/` and auto-detects the server executable (`NanosWorldServer.sh` / `NanosWorldServer.exe`).
 
@@ -33,6 +33,7 @@ For full operational rules (single-instance constraints, client log flushing, si
 
 - **Python 3.x** on `PATH`. No external pip dependencies required.
 - **Nanos World Server**: server executable in the workspace root (`NanosWorldServer.sh` / `NanosWorldServer` on Linux/WSL, `NanosWorldServer.exe` on Windows).
+- **`agent-tools` package (mandatory for development)**: must be listed in the server's `Config.toml` `[game].packages`. It provides the `lua_run` / `client_lua_run` console commands and the client "ready" handshake that `signals wait --client-ready` relies on.
 - **Nanos World Client (Windows)** — for client management only: installed via Steam at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world\NanosWorld.exe`. When running under WSL, the middleware resolves `/mnt/c/...` paths and rewrites loopback connect targets to the WSL2 VM IP automatically.
 
 ---
@@ -69,13 +70,16 @@ python nanos-middleware/scripts/runner.py client stop
 python nanos-middleware/scripts/runner.py signals status
 python nanos-middleware/scripts/runner.py signals wait --server-ready --timeout 120
 python nanos-middleware/scripts/runner.py signals wait --client-connected --count 1 --timeout 90
+python nanos-middleware/scripts/runner.py signals wait --client-ready --count 1 --timeout 90
 python nanos-middleware/scripts/runner.py signals wait --client-disconnected --timeout 30
 
 # Log inspection
-python nanos-middleware/scripts/runner.py logs --target server [--lines 50] [--grep PATTERN]
-python nanos-middleware/scripts/runner.py client stop
-python nanos-middleware/scripts/runner.py logs --target client [--lines 50] [--grep PATTERN]
+python nanos-middleware/scripts/runner.py logs --target server [--lines 50] [--grep PATTERN] [--since "YYYY-MM-DD HH:MM:SS"]
+python nanos-middleware/scripts/runner.py logs --list
+python nanos-middleware/scripts/runner.py logs --clean
 ```
+
+> **Client logs are unreliable.** `logs --target client` exists but is a last resort: Unreal Engine buffers client log output in memory, files are frequently 0 bytes/incomplete even after `client stop` (graceful stop does not reliably flush, force-kill usually loses output), and reading does not work for multiple clients. Prefer server-side capture (`clogs-bridge`) or `client_lua_run` round-trips (results echo back to the server console).
 
 See [AGENTS.md](AGENTS.md) for the complete command reference and operational rules.
 
@@ -184,7 +188,7 @@ Environment variables fall back into the flags above: `NANOS_TEST_SERVER_EXE`, `
 
 ### Troubleshooting
 
-- **`Server executable not found`** — run from the workspace root, or pass `--server-exe`.
+- **`Server executable not found`** — the server binary is located automatically by walking up from the current directory and from the middleware repo's parent. If it is still not found, pass `--server-exe` with an explicit path.
 - **`Client executable not found`** — install Nanos World on the Windows host via Steam, or pass `--client-exe`.
 - **Live tests abort with "already running"** — stop your instances first with `python nanos-middleware/scripts/runner.py server stop` / `client stop`.
 - **`chat` marker not found in the server log** (`server_e2e.py`) — the built-in `chat` command echoes its message to the server console; if it is missing, the IPC round trip or log capture is broken (verify the server was started via `runner.py server start` so it writes `.logs/server_stdout.log`).
