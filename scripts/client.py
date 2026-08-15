@@ -384,10 +384,12 @@ def clear_client_cache(package_name=None, all_packages=False):
     """Deletes a package's client-side cache directories so a subsequent join
     re-downloads its files.
 
-    The client never drops files deleted (or renamed) on the server — `package
-    reload all` only syncs added/modified files. Clearing the cache is the only
-    reliable way to force the client to pick up deletions. Cache roots are
-    `Saved/Packages/<pkg>` and `Saved/Packages/_1/<pkg>`.
+    Deleted/renamed package files sync to CONNECTED clients via `package
+    reload all` (the server re-scans its Packages/ folders and pushes the
+    updated file list), but a client that was offline at reload time keeps its
+    stale copy. Clearing the cache forces a clean re-download on the next join
+    for those cases. Cache roots are `Saved/Packages/<pkg>` and
+    `Saved/Packages/_1/<pkg>`.
     """
     import read_logs
 
