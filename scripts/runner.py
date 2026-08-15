@@ -70,6 +70,10 @@ def main():
 
     client_sub.add_parser("status", help="Check NanosWorld client status")
 
+    client_cache_clear = client_sub.add_parser("cache-clear", help="Clear a package's client-side cache so deletions sync on next join")
+    client_cache_clear.add_argument("--package", type=str, default=None, help="Package name to clear (e.g. collider)")
+    client_cache_clear.add_argument("--all", action="store_true", help="Clear the entire client package cache")
+
     # --- Signals Subcommand ---
     signals_parser = subparsers.add_parser("signals", help="Inspect and wait for runtime signals")
     signals_sub = signals_parser.add_subparsers(dest="action", help="Signals action")
@@ -121,6 +125,8 @@ def main():
             signals.collect_signals()
         elif args.action == "status":
             client.client_status()
+        elif args.action == "cache-clear":
+            client.clear_client_cache(package_name=args.package, all_packages=args.all)
         else:
             client_parser.print_help()
 

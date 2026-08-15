@@ -70,6 +70,32 @@ python3 nanos-middleware/scripts/runner.py server stop
 ```
 
 > [!NOTE]
+> **`--wait-for` only matches lines logged *after* the command is issued.** The wait is anchored to the server log's size at command-issue time, so a pattern that already exists in the log (e.g. a previous run's `Summary:` line) can never end the wait early and make you misjudge whether the command actually completed.
+
+### Running a Single Test File (fast iteration)
+
+For quick iteration you do **not** need a full `collider ptest` run. Run one test file directly:
+
+**Server-side** (a package's `Server/Tests/` or `Shared/Tests/` file):
+```bash
+python3 nanos-middleware/scripts/runner.py server exec "collider testfile <pkg>/Server/Tests/MyTest.lua"
+```
+The path must be package-qualified (`<pkg>/...` or `Packages/<pkg>/...`) — `collider testfile` loads the file relative to the **collider** package's searcher, so a bare `Server/Tests/MyTest.lua` would resolve to collider's own `Server/Tests/` folder, not the target package's.
+
+**Client-side** (a package's `Client/Tests/` or `Shared/Tests/` file): the middleware only reaches the server console, so dispatch the file through `client_lua_run`:
+```bash
+# First sync the latest files to the client (clients cache package Lua files):
+python3 nanos-middleware/scripts/runner.py server exec "package reload all"
+python3 nanos-middleware/scripts/runner.py signals wait --client-ready --count 1 --timeout 90
+
+python3 nanos-middleware/scripts/runner.py server exec "client_lua_run Collider.RunTestFile('<pkg>/Client/Tests/MyClientTest.lua')"
+```
+The client echoes back a pass/fail boolean; the per-file pass/error counts are logged to the client console (visible server-side via `clogs-bridge`, or `logs --target client` after a graceful `client stop`).
+
+> [!WARNING]
+> **Reload before running client-side test files.** Clients cache a package's Lua files and never drop files deleted/renamed on the server. Always `package reload all` before running a client-side test file (or use `client cache-clear --package <pkg>` to force a full re-download on the next join).
+
+> [!NOTE]
 > **Server root auto-detection**: `server start` locates `NanosWorldServer.sh` / `NanosWorldServer` / `NanosWorldServer.exe` by walking up from the current directory and from the middleware repository's parent (the workspace root). You no longer have to run exactly from the server root — but the server still loads `Config.toml` and packages from the **current working directory**, so start the server from the workspace root (or pass `--exe`) to pick up the right configuration.
 
 ### Runtime Signals (Server Ready & Client Connected)
@@ -140,7 +166,15 @@ python3 nanos-middleware/scripts/runner.py client status
 
 # Stop client(s)
 python3 nanos-middleware/scripts/runner.py client stop [--pid PID]
+
+# Clear a package's client-side cache (deletions/renames never sync to clients,
+# so wipe the cache to force a clean re-download on the next join):
+python3 nanos-middleware/scripts/runner.py client cache-clear --package <package_name>
+python3 nanos-middleware/scripts/runner.py client cache-clear --all
 ```
+
+> [!NOTE]
+> **Client auto-stop is surfaced, not silent.** When a client is killed by its auto-stop timeout (default 600 s), the timeout watcher logs an `[Auto-Stop]` line. `client status` prints these as a `Note:` when no clients are running, and `signals wait --client-connected/--client-ready` surfaces them on timeout — so a "no connected clients" condition caused by an auto-stopped client is not mistaken for a genuine skip.
 
 ### Reading & Cleaning Game Logs
 ```bash

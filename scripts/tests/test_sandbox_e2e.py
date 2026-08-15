@@ -206,6 +206,35 @@ class SandboxE2ETests(SandboxTestCase):
         with redirect_stdout(io.StringIO()):
             server.stop_server()
 
+    def test_wait_for_anchors_to_post_command_lines(self):
+        with redirect_stdout(io.StringIO()):
+            self.assertTrue(server.start_server(timeout=0))
+        with open(server.PID_FILE) as f:
+            pid = int(f.read().strip())
+        self.assertTrue(wait_for_detection(pid))
+
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(signals.wait_for({"server_ready": True}, 1, 30), 0)
+
+        # A marker that already exists in the log MUST NOT satisfy --wait-for:
+        # the wait is anchored to lines logged after the command is issued.
+        log_path = os.path.abspath(os.path.join(".logs", "server_stdout.log"))
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write("Summary: stale-from-previous-run\n")
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            ok = server.execute_command(
+                "lua_run print(1)",
+                wait_for="Summary: stale-from-previous-run",
+                wait_timeout=2,
+            )
+        self.assertFalse(ok)
+        self.assertIn("Timed out", buf.getvalue())
+
+        with redirect_stdout(io.StringIO()):
+            server.stop_server()
+
 
 if __name__ == "__main__":
     unittest.main()

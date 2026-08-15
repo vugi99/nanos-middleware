@@ -66,6 +66,8 @@ python3 nanos-middleware/scripts/runner.py server stop
 python3 nanos-middleware/scripts/runner.py client start [--timeout 600] [--light] [--count N]
 python3 nanos-middleware/scripts/runner.py client status
 python3 nanos-middleware/scripts/runner.py client stop
+python3 nanos-middleware/scripts/runner.py client cache-clear --package <package_name>   # force re-download of one package
+python3 nanos-middleware/scripts/runner.py client cache-clear --all                       # wipe the whole client cache
 
 # Deterministic runtime signals (replace arbitrary sleep/wait times)
 python3 nanos-middleware/scripts/runner.py signals status
