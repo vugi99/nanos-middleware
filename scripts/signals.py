@@ -11,6 +11,11 @@ Internal Behaviors & Architecture:
     * client_connected   -> "Player '...' has connected!"
     * client_ready       -> "[agent-tools] Player ready: ..." (client packages loaded + local player available)
     * client_disconnected-> "Player '...' has disconnected."
+- Connected and ready rosters are counted per player NAME (decremented on
+  disconnect), so multiple clients of the SAME account (e.g. a server started
+  with --offline) each count toward the totals; ready increments are deduped
+  per (name, player id) so a package reload re-emits "ready" without double
+  counting.
 - Stale-log protection: only current-session logs are inspected and signals are
   only reported while a NanosWorldServer process is running, so archived logs
   or leftovers from a previous session never produce false positives.
@@ -37,7 +42,7 @@ SIGNALS_FILE = os.path.join(".logs", "signals.json")
 SERVER_STARTED_RE = re.compile(r"SUCCESS\s+Server started!")
 STEAM_CONNECTED_RE = re.compile(r"successfully connected to Steam")
 PLAYER_CONNECTED_RE = re.compile(r"Player '([^']+)'.*has connected!")
-PLAYER_READY_RE = re.compile(r"\[agent-tools\] Player ready: (.+?) \(ID: \d+\)")
+PLAYER_READY_RE = re.compile(r"\[agent-tools\] Player ready: (.+?) \(ID: (\d+)\)")
 PLAYER_DISCONNECTED_RE = re.compile(r"Player '([^']+)'.*has disconnected")
 TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
 
@@ -91,6 +96,7 @@ def parse_signals(log_path):
     last_connected = None
     roster = {}
     ready_roster = set()
+    ready_by_name = {}
     ready_total = 0
     ready_at = None
 
@@ -116,14 +122,31 @@ def parse_signals(log_path):
                 elif PLAYER_READY_RE.search(line):
                     ready_total += 1
                     ready_at = timestamp or ready_at
-                    ready_roster.add(PLAYER_READY_RE.search(line).group(1))
+                    match = PLAYER_READY_RE.search(line)
+                    name = match.group(1)
+                    pid = int(match.group(2))
+                    # Ready state is tracked per (name, id) player instance with
+                    # a per-name count, mirroring the connected roster: two
+                    # clients of the SAME account (e.g. a server started with
+                    # --offline) log the same name but distinct player IDs, so
+                    # both count as ready. A re-emitted ready line for an
+                    # already-seen instance (package reload) is idempotent.
+                    key = (name, pid)
+                    if key not in ready_roster:
+                        ready_roster.add(key)
+                        ready_by_name[name] = ready_by_name.get(name, 0) + 1
                 elif PLAYER_DISCONNECTED_RE.search(line):
                     player = PLAYER_DISCONNECTED_RE.search(line).group(1)
                     if roster.get(player, 0) > 0:
                         roster[player] -= 1
                         if roster[player] == 0:
                             del roster[player]
-                    ready_roster.discard(player)
+                    # Disconnect lines carry no player ID, so ready state is
+                    # decremented per name (all same-account instances share it).
+                    if ready_by_name.get(player, 0) > 0:
+                        ready_by_name[player] -= 1
+                        if ready_by_name[player] == 0:
+                            del ready_by_name[player]
     except Exception as e:
         return {
             "error": f"Failed to read server log: {e}",
@@ -145,11 +168,13 @@ def parse_signals(log_path):
         "connections_total": connections_total,
         "clients_connected_at": connected_at,
         "last_connected_player": last_connected,
-        "connected_players": list(roster.keys()),
-        "clients_ready": len(ready_roster),
+        # One entry per instance, so same-account clients sharing a name each
+        # appear (e.g. ["Voltaism", "Voltaism"] for two connected clients).
+        "connected_players": sorted(name for name in roster for _ in range(roster[name])),
+        "clients_ready": sum(ready_by_name.values()),
         "clients_ready_total": ready_total,
         "clients_ready_at": ready_at,
-        "ready_players": sorted(ready_roster),
+        "ready_players": sorted(name for name in ready_by_name for _ in range(ready_by_name[name])),
     }
 
 def collect_signals():
