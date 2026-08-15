@@ -74,6 +74,56 @@ class ParseSignalsTests(SandboxTestCase):
         self.assertEqual(parsed["clients_ready"], 1)
         self.assertEqual(parsed["clients_ready_total"], 2)
 
+    def test_same_name_clients_both_count_ready(self):
+        lines = [
+            "[agent-tools] Player ready: Voltaism (ID: 1)",
+            "[agent-tools] Player ready: Voltaism (ID: 2)",
+        ]
+        parsed = signals.parse_signals(write_server_log(self._sandbox_dir, lines))
+        self.assertEqual(parsed["clients_ready"], 2)
+        self.assertEqual(parsed["ready_players"], ["Voltaism", "Voltaism"])
+
+    def test_same_name_clients_ready_survives_partial_disconnect(self):
+        lines = [
+            "[agent-tools] Player ready: Voltaism (ID: 1)",
+            "[agent-tools] Player ready: Voltaism (ID: 2)",
+            "Player 'Voltaism' has disconnected.",
+        ]
+        parsed = signals.parse_signals(write_server_log(self._sandbox_dir, lines))
+        self.assertEqual(parsed["clients_ready"], 1)
+        self.assertEqual(parsed["ready_players"], ["Voltaism"])
+
+    def test_same_name_clients_ready_zeroed_on_full_disconnect(self):
+        lines = [
+            "[agent-tools] Player ready: Voltaism (ID: 1)",
+            "[agent-tools] Player ready: Voltaism (ID: 2)",
+            "Player 'Voltaism' has disconnected.",
+            "Player 'Voltaism' has disconnected.",
+        ]
+        parsed = signals.parse_signals(write_server_log(self._sandbox_dir, lines))
+        self.assertEqual(parsed["clients_ready"], 0)
+        self.assertEqual(parsed["ready_players"], [])
+
+    def test_same_name_ready_idempotent_across_reload(self):
+        lines = [
+            "[agent-tools] Player ready: Voltaism (ID: 1)",
+            "[agent-tools] Player ready: Voltaism (ID: 2)",
+            "[agent-tools] Player ready: Voltaism (ID: 1)",
+            "[agent-tools] Player ready: Voltaism (ID: 2)",
+        ]
+        parsed = signals.parse_signals(write_server_log(self._sandbox_dir, lines))
+        self.assertEqual(parsed["clients_ready"], 2)
+        self.assertEqual(parsed["clients_ready_total"], 4)
+
+    def test_same_name_connected_clients_count_and_list(self):
+        lines = [
+            "Player 'Voltaism' has connected!",
+            "Player 'Voltaism' has connected!",
+        ]
+        parsed = signals.parse_signals(write_server_log(self._sandbox_dir, lines))
+        self.assertEqual(parsed["clients_connected"], 2)
+        self.assertEqual(parsed["connected_players"], ["Voltaism", "Voltaism"])
+
 
 class SessionLogPathTests(SandboxTestCase):
     def test_stdout_log_preferred(self):
