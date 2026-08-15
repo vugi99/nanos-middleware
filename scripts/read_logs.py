@@ -209,6 +209,44 @@ def read_log_file(filepath, lines=50, grep_pattern=None, since=None):
     except Exception as e:
         print(f"Error reading log file: {e}")
 
+def wait_for_pattern(pattern, timeout_seconds, log_path=None, start_offset=0, poll_interval=0.5):
+    """Blocks until a line appended to the server log matches `pattern`.
+
+    Polls the server log for new lines (case-insensitive substring match)
+    starting at `start_offset` (a byte offset into `log_path`). Only lines
+    appended after that offset are considered, so a pattern that is already
+    present in the log before the wait begins is never matched. Returns
+    `(matched, matched_line)`; `matched_line` is None on timeout. When
+    `log_path` is omitted, the active server log is resolved via
+    `get_server_log_path()` (re-resolved each poll if still missing).
+    """
+    if not pattern:
+        return False, None
+    pat = pattern.lower()
+    deadline = time.time() + timeout_seconds
+    offset = start_offset
+    while True:
+        path = log_path
+        if not path:
+            path, _ = get_server_log_path()
+        if path and os.path.exists(path):
+            try:
+                with open(path, "rb") as f:
+                    f.seek(offset)
+                    chunk = f.read()
+                if chunk:
+                    offset += len(chunk)
+                    text = chunk.decode("utf-8", errors="ignore")
+                    for line in text.splitlines():
+                        if pat in line.lower():
+                            return True, line
+            except Exception:
+                pass
+        if time.time() >= deadline:
+            return False, None
+        time.sleep(poll_interval)
+
+
 def clean_logs():
     """Cleans up stale log files, empty watcher logs, and old rotated backups in .logs/."""
     logs_dir = os.path.abspath(".logs")

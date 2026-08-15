@@ -291,7 +291,7 @@ def resolve_real_client_pid(prev_pids):
         time.sleep(0.5)
     return None
 
-def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None, timeout=300):
+def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None, timeout=600):
     """Spawns N client instances with specified options."""
     exe_path = resolve_client_path(client_path)
     if not os.path.exists(exe_path):
@@ -387,7 +387,7 @@ def main():
     start_parser.add_argument("--light", action="store_true", default=True, help="Enable lightweight mode (-nullrhi -log)")
     start_parser.add_argument("--full", action="store_false", dest="light", help="Disable lightweight mode (full graphics)")
     start_parser.add_argument("--count", type=int, default=1, help="Number of clients to spawn (default: 1)")
-    start_parser.add_argument("--timeout", type=int, default=300, help="Auto-stop timeout in seconds (default: 300)")
+    start_parser.add_argument("--timeout", type=int, default=600, help="Auto-stop timeout in seconds (default: 600)")
     start_parser.add_argument("--exe", type=str, default=None, help="Custom path to NanosWorld.exe")
 
     stop_parser = subparsers.add_parser("stop", help="Stop client instance(s)")

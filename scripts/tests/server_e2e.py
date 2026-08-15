@@ -8,7 +8,7 @@ so `unittest discover` never picks it up.
 Run from the Nanos World Server root directory (the workspace root), where the
 middleware expects to find `.logs/` and the server executable:
 
-    python nanos-middleware/scripts/tests/server_e2e.py
+    python3 nanos-middleware/scripts/tests/server_e2e.py
 
 The suite temporarily replaces the workspace Config.toml with a zero-package
 configuration (restored afterwards), so it only exercises the built-in console

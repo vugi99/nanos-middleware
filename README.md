@@ -56,30 +56,31 @@ Run from the Nanos World Server root directory (the workspace root):
 
 ```bash
 # Server lifecycle & command execution
-python nanos-middleware/scripts/runner.py server start [--timeout 300] [--offline]
-python nanos-middleware/scripts/runner.py server status
-python nanos-middleware/scripts/runner.py server exec "<command>"  # e.g. "package reload all", lua_run, client_lua_run
-python nanos-middleware/scripts/runner.py server stop
+python3 nanos-middleware/scripts/runner.py server start [--timeout 300] [--offline]
+python3 nanos-middleware/scripts/runner.py server status
+python3 nanos-middleware/scripts/runner.py server exec "<command>"  # e.g. "package reload all", lua_run, client_lua_run
+python3 nanos-middleware/scripts/runner.py server exec "<command>" --wait-for "Summary:" --timeout 120  # block until a log line matches
+python3 nanos-middleware/scripts/runner.py server stop
 
 # Client lifecycle
-python nanos-middleware/scripts/runner.py client start [--timeout 300] [--light] [--count N]
-python nanos-middleware/scripts/runner.py client status
-python nanos-middleware/scripts/runner.py client stop
+python3 nanos-middleware/scripts/runner.py client start [--timeout 600] [--light] [--count N]
+python3 nanos-middleware/scripts/runner.py client status
+python3 nanos-middleware/scripts/runner.py client stop
 
 # Deterministic runtime signals (replace arbitrary sleep/wait times)
-python nanos-middleware/scripts/runner.py signals status
-python nanos-middleware/scripts/runner.py signals wait --server-ready --timeout 120
-python nanos-middleware/scripts/runner.py signals wait --client-connected --count 1 --timeout 90
-python nanos-middleware/scripts/runner.py signals wait --client-ready --count 1 --timeout 90
-python nanos-middleware/scripts/runner.py signals wait --client-disconnected --timeout 30
+python3 nanos-middleware/scripts/runner.py signals status
+python3 nanos-middleware/scripts/runner.py signals wait --server-ready --timeout 120
+python3 nanos-middleware/scripts/runner.py signals wait --client-connected --count 1 --timeout 90
+python3 nanos-middleware/scripts/runner.py signals wait --client-ready --count 1 --timeout 90
+python3 nanos-middleware/scripts/runner.py signals wait --client-disconnected --timeout 30
 
 # Log inspection
-python nanos-middleware/scripts/runner.py logs --target server [--lines 50] [--grep PATTERN] [--since "YYYY-MM-DD HH:MM:SS"]
-python nanos-middleware/scripts/runner.py logs --list
-python nanos-middleware/scripts/runner.py logs --clean
+python3 nanos-middleware/scripts/runner.py logs --target server [--lines 50] [--grep PATTERN] [--since "YYYY-MM-DD HH:MM:SS"]
+python3 nanos-middleware/scripts/runner.py logs --list
+python3 nanos-middleware/scripts/runner.py logs --clean
 ```
 
-> **Client logs are unreliable.** `logs --target client` exists but is a last resort: Unreal Engine buffers client log output in memory, files are frequently 0 bytes/incomplete even after `client stop` (graceful stop does not reliably flush, force-kill usually loses output), and reading does not work for multiple clients. Prefer server-side capture (`clogs-bridge`) or `client_lua_run` round-trips (results echo back to the server console).
+> **Client logs (single-client only, last resort).** `logs --target client` exists but is a last resort: Unreal Engine buffers client log output in memory, files are frequently 0 bytes/incomplete while a client runs, and reading does not work for multiple clients. A graceful `client stop` forces a flush, so a **single** client's log is usually complete after `client stop` (force-kill still loses output). Prefer server-side capture (`clogs-bridge`) or `client_lua_run` round-trips (results echo back to the server console).
 
 See [AGENTS.md](AGENTS.md) for the complete command reference and operational rules.
 
@@ -108,18 +109,18 @@ Run from the workspace root:
 
 ```bash
 # WSL / Linux
-python -m unittest discover -s nanos-middleware/scripts/tests -p "test_*.py" -v
+python3 -m unittest discover -s nanos-middleware/scripts/tests -p "test_*.py" -v
 ```
 
 ```powershell
 # Windows PowerShell
-python -m unittest discover -s nanos-middleware\scripts\tests -p "test_*.py" -v
+python3 -m unittest discover -s nanos-middleware\scripts\tests -p "test_*.py" -v
 ```
 
 Or use the cross-platform convenience runner (identical behavior on both):
 
 ```bash
-python nanos-middleware/scripts/tests/run_all.py -v
+python3 nanos-middleware/scripts/tests/run_all.py -v
 ```
 
 Unit tests cover log parsing, path translation (`to_wsl_path`, `/mnt/c` fallbacks, WSL2 IP rewriting), process detection, IPC token handling, log discovery fallbacks, and CLI dispatch — all in isolation. The sandbox tier additionally boots a fake `NanosWorldServer.sh` stub inside a temporary directory and drives the real middleware through the full start → signals → authenticated `exec` → stop lifecycle. Both tiers run entirely in temporary directories; **the workspace `.logs/` is never touched**.
@@ -130,10 +131,10 @@ Requires only the **Nanos World Server binary** (`.sh` on Linux/WSL or `.exe` on
 
 ```bash
 # WSL / Linux
-python nanos-middleware/scripts/tests/server_e2e.py
+python3 nanos-middleware/scripts/tests/server_e2e.py
 
 # Windows PowerShell
-python nanos-middleware\scripts\tests\server_e2e.py
+python3 nanos-middleware\scripts\tests\server_e2e.py
 ```
 
 The file name deliberately has no `test_` prefix, so `unittest discover` never picks it up; invoke it explicitly.
@@ -160,10 +161,10 @@ Client-focused: it temporarily replaces the workspace `Config.toml` with a **zer
 
 ```bash
 # WSL / Linux
-python nanos-middleware/scripts/tests/live_e2e.py
+python3 nanos-middleware/scripts/tests/live_e2e.py
 
 # Windows PowerShell
-python nanos-middleware\scripts\tests\live_e2e.py
+python3 nanos-middleware\scripts\tests\live_e2e.py
 ```
 
 The file name deliberately has no `test_` prefix, so `unittest discover` never picks it up; invoke it explicitly.
@@ -190,7 +191,7 @@ Environment variables fall back into the flags above: `NANOS_TEST_SERVER_EXE`, `
 
 - **`Server executable not found`** — the server binary is located automatically by walking up from the current directory and from the middleware repo's parent. If it is still not found, pass `--server-exe` with an explicit path.
 - **`Client executable not found`** — install Nanos World on the Windows host via Steam, or pass `--client-exe`.
-- **Live tests abort with "already running"** — stop your instances first with `python nanos-middleware/scripts/runner.py server stop` / `client stop`.
+- **Live tests abort with "already running"** — stop your instances first with `python3 nanos-middleware/scripts/runner.py server stop` / `client stop`.
 - **`chat` marker not found in the server log** (`server_e2e.py`) — the built-in `chat` command echoes its message to the server console; if it is missing, the IPC round trip or log capture is broken (verify the server was started via `runner.py server start` so it writes `.logs/server_stdout.log`).
 - **`players` reports unexpected output** (`server_e2e.py`) — expected with zero packages loaded: `There is no Player connected.`; the suite replaces `Config.toml` with a zero-package configuration for this.
 - **Sandbox tests skip on Windows** — expected: the stub-server tier needs a POSIX shell; run the live tiers instead (`server_e2e.py` needs no client).

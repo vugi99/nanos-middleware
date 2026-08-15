@@ -34,12 +34,22 @@ class RunnerCliTests(unittest.TestCase):
     def test_server_exec(self):
         with patch("runner.server.execute_command") as m:
             run_cli(["server", "exec", "package", "reload", "all"])
-        m.assert_called_once_with("package reload all")
+        m.assert_called_once_with("package reload all", wait_for=None, wait_timeout=120)
+
+    def test_server_exec_wait_for(self):
+        with patch("runner.server.execute_command") as m:
+            run_cli(["server", "exec", "--wait-for", "Summary:", "--timeout", "30", "collider", "ptest", "x"])
+        m.assert_called_once_with("collider ptest x", wait_for="Summary:", wait_timeout=30)
 
     def test_exec_shortcut(self):
         with patch("runner.server.execute_command") as m:
             run_cli(["exec", "lua_run", "print(1)"])
-        m.assert_called_once_with("lua_run print(1)")
+        m.assert_called_once_with("lua_run print(1)", wait_for=None, wait_timeout=120)
+
+    def test_exec_shortcut_wait_for(self):
+        with patch("runner.server.execute_command") as m:
+            run_cli(["exec", "--wait-for", "ready", "client_lua_run", "print(2)"])
+        m.assert_called_once_with("client_lua_run print(2)", wait_for="ready", wait_timeout=120)
 
     def test_server_stop(self):
         with patch("runner.server.stop_server"):
@@ -53,7 +63,7 @@ class RunnerCliTests(unittest.TestCase):
     def test_client_start(self):
         with patch("runner.client.start_client") as m:
             run_cli(["client", "start", "--count", "2", "--full"])
-        m.assert_called_once_with(connect="127.0.0.1:7777", light=False, count=2, client_path=None, timeout=300)
+        m.assert_called_once_with(connect="127.0.0.1:7777", light=False, count=2, client_path=None, timeout=600)
 
     def test_client_stop(self):
         with patch("runner.client.stop_clients") as m:
