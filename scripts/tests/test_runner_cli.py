@@ -83,6 +83,7 @@ class RunnerCliTests(unittest.TestCase):
                 "steam_connected": False,
                 "server_ready": True,
                 "client_connected": True,
+                "client_ready": False,
                 "client_disconnected": False,
             },
         )
@@ -104,7 +105,13 @@ class RunnerCliTests(unittest.TestCase):
         with patch("runner.read_logs.get_server_log_path", return_value=("/tmp/s.log", "active output")):
             with patch("runner.read_logs.read_log_file") as m:
                 run_cli(["logs", "--target", "server", "--lines", "5", "--grep", "ERROR"])
-        m.assert_called_once_with("/tmp/s.log", lines=5, grep_pattern="ERROR")
+        m.assert_called_once_with("/tmp/s.log", lines=5, grep_pattern="ERROR", since=None)
+
+    def test_logs_since(self):
+        with patch("runner.read_logs.get_server_log_path", return_value=("/tmp/s.log", "active output")):
+            with patch("runner.read_logs.read_log_file") as m:
+                run_cli(["logs", "--target", "server", "--since", "2026-08-13 10:00:05"])
+        m.assert_called_once_with("/tmp/s.log", lines=50, grep_pattern=None, since="2026-08-13 10:00:05")
 
     def test_logs_clean(self):
         with patch("runner.read_logs.clean_logs") as m:

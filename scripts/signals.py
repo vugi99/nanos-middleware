@@ -9,6 +9,7 @@ Internal Behaviors & Architecture:
     * server_started     -> "SUCCESS  Server started!"
     * steam_connected    -> "SUCCESS  Server successfully connected to Steam!"
     * client_connected   -> "Player '...' has connected!"
+    * client_ready       -> "[agent-tools] Player ready: ..." (client packages loaded + local player available)
     * client_disconnected-> "Player '...' has disconnected."
 - Stale-log protection: only current-session logs are inspected and signals are
   only reported while a NanosWorldServer process is running, so archived logs
@@ -36,6 +37,7 @@ SIGNALS_FILE = os.path.join(".logs", "signals.json")
 SERVER_STARTED_RE = re.compile(r"SUCCESS\s+Server started!")
 STEAM_CONNECTED_RE = re.compile(r"successfully connected to Steam")
 PLAYER_CONNECTED_RE = re.compile(r"Player '([^']+)'.*has connected!")
+PLAYER_READY_RE = re.compile(r"\[agent-tools\] Player ready: (.+?) \(ID: \d+\)")
 PLAYER_DISCONNECTED_RE = re.compile(r"Player '([^']+)'.*has disconnected")
 TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
 
@@ -88,6 +90,9 @@ def parse_signals(log_path):
     connected_at = None
     last_connected = None
     roster = {}
+    ready_roster = set()
+    ready_total = 0
+    ready_at = None
 
     try:
         with open(log_path, "r", encoding="utf-8", errors="ignore") as f:
@@ -108,12 +113,17 @@ def parse_signals(log_path):
                     player = PLAYER_CONNECTED_RE.search(line).group(1)
                     last_connected = player
                     roster[player] = roster.get(player, 0) + 1
+                elif PLAYER_READY_RE.search(line):
+                    ready_total += 1
+                    ready_at = timestamp or ready_at
+                    ready_roster.add(PLAYER_READY_RE.search(line).group(1))
                 elif PLAYER_DISCONNECTED_RE.search(line):
                     player = PLAYER_DISCONNECTED_RE.search(line).group(1)
                     if roster.get(player, 0) > 0:
                         roster[player] -= 1
                         if roster[player] == 0:
                             del roster[player]
+                    ready_roster.discard(player)
     except Exception as e:
         return {
             "error": f"Failed to read server log: {e}",
@@ -136,6 +146,10 @@ def parse_signals(log_path):
         "clients_connected_at": connected_at,
         "last_connected_player": last_connected,
         "connected_players": list(roster.keys()),
+        "clients_ready": len(ready_roster),
+        "clients_ready_total": ready_total,
+        "clients_ready_at": ready_at,
+        "ready_players": sorted(ready_roster),
     }
 
 def collect_signals():
@@ -156,6 +170,10 @@ def collect_signals():
         "clients_connected_at": None,
         "last_connected_player": None,
         "connected_players": [],
+        "clients_ready": 0,
+        "clients_ready_total": 0,
+        "clients_ready_at": None,
+        "ready_players": [],
     }
 
     if not is_server_running():
@@ -204,6 +222,11 @@ def format_state(signals):
     players = signals.get("connected_players") or []
     players_str = f" ({', '.join(players)})" if players else ""
     lines.append(f"clients_connected:   {clients} (at {connected_at}){players_str}")
+    ready = signals.get("clients_ready", 0)
+    ready_at = signals.get("clients_ready_at") or "-"
+    ready_players = signals.get("ready_players") or []
+    ready_str = f" ({', '.join(ready_players)})" if ready_players else ""
+    lines.append(f"clients_ready:       {ready} (at {ready_at}){ready_str}")
     if signals.get("connections_total"):
         lines.append(f"connections_total:    {signals['connections_total']}")
     return "\n".join(lines)
@@ -223,6 +246,8 @@ def check_conditions(signals, wait_flags, count):
         pending.append("server_ready")
     if wait_flags.get("client_connected") and signals.get("clients_connected", 0) < count:
         pending.append(f"client_connected (need {count}, have {signals.get('clients_connected', 0)})")
+    if wait_flags.get("client_ready") and signals.get("clients_ready", 0) < count:
+        pending.append(f"client_ready (need {count}, have {signals.get('clients_ready', 0)})")
     if wait_flags.get("client_disconnected"):
         if signals.get("clients_connected", 0) > 0:
             pending.append("client_disconnected")
@@ -241,7 +266,10 @@ def wait_for(wait_flags, count, timeout):
         return 1
 
     labels = [name for name, enabled in wait_flags.items() if enabled]
-    print(f"Waiting for signals: {', '.join(labels)}" + (f" (count >= {count})" if wait_flags.get("client_connected") else "") + f" [timeout: {timeout}s]...")
+    count_hint = (f" (count >= {count})"
+                  if (wait_flags.get("client_connected") or wait_flags.get("client_ready"))
+                  else "")
+    print(f"Waiting for signals: {', '.join(labels)}{count_hint} [timeout: {timeout}s]...")
 
     deadline = time.time() + timeout
     while True:
@@ -268,6 +296,7 @@ def main():
     wait_parser.add_argument("--steam-connected", action="store_true", help="Wait until the server is connected to Steam")
     wait_parser.add_argument("--server-ready", action="store_true", help="Wait until the server is ready (started + Steam, or started in offline mode)")
     wait_parser.add_argument("--client-connected", action="store_true", help="Wait until at least --count clients have connected to the server")
+    wait_parser.add_argument("--client-ready", action="store_true", help="Wait until at least --count clients are ready (packages loaded + local player available)")
     wait_parser.add_argument("--client-disconnected", action="store_true", help="Wait until all connected clients have disconnected")
     wait_parser.add_argument("--count", type=int, default=1, help="Required number of connected clients (default: 1)")
     wait_parser.add_argument("--timeout", type=int, default=120, help="Timeout in seconds (default: 120)")
@@ -283,6 +312,7 @@ def main():
             "steam_connected": args.steam_connected,
             "server_ready": args.server_ready,
             "client_connected": args.client_connected,
+            "client_ready": args.client_ready,
             "client_disconnected": args.client_disconnected,
         }
         return wait_for(wait_flags, args.count, args.timeout)

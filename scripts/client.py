@@ -368,7 +368,11 @@ def client_status():
             elapsed = int(time.time() - c.get("spawn_time", time.time()))
             light_str = "light (-nullrhi -log)" if c.get("light") else "full"
             timeout_val = c.get("timeout")
-            timeout_str = f", timeout: {timeout_val}s" if timeout_val is not None else ""
+            if timeout_val is not None:
+                remaining = max(0, int(timeout_val - elapsed))
+                timeout_str = f", timeout: {timeout_val}s, auto-stop in {remaining}s"
+            else:
+                timeout_str = ""
             print(f"  - PID {c['pid']}: {light_str}, connect: {c.get('connect')}, uptime: {elapsed}s{timeout_str}")
     return True
 

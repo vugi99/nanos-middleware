@@ -172,6 +172,76 @@ class ReadLogFileTests(SandboxTestCase):
         self.assertIn("File not found", buf.getvalue())
 
 
+class SinceKeyTests(unittest.TestCase):
+    def test_empty_and_none_return_none(self):
+        self.assertIsNone(read_logs._since_key(None))
+        self.assertIsNone(read_logs._since_key(""))
+        self.assertIsNone(read_logs._since_key("   "))
+
+    def test_time_only(self):
+        self.assertEqual(read_logs._since_key("10:00:05"), ("time", "10:00:05"))
+
+    def test_full_timestamp(self):
+        self.assertEqual(
+            read_logs._since_key("2026-08-13 10:00:05"),
+            ("full", "2026-08-13 10:00:05"),
+        )
+
+
+class LineMatchesSinceTests(unittest.TestCase):
+    def test_no_key_matches_everything(self):
+        self.assertTrue(read_logs._line_matches_since("anything", None))
+
+    def test_full_timestamp_filter(self):
+        key = ("full", "2026-08-13 10:00:05")
+        self.assertFalse(read_logs._line_matches_since("2026-08-13 10:00:00 INFO x", key))
+        self.assertTrue(read_logs._line_matches_since("2026-08-13 10:00:05 INFO y", key))
+        self.assertTrue(read_logs._line_matches_since("2026-08-13 10:00:10 INFO z", key))
+
+    def test_time_only_filter(self):
+        key = ("time", "10:00:05")
+        self.assertFalse(read_logs._line_matches_since("2026-08-13 10:00:00 INFO x", key))
+        self.assertTrue(read_logs._line_matches_since("2026-08-13 10:00:05 INFO y", key))
+
+    def test_continuation_lines_without_timestamp_are_kept(self):
+        key = ("full", "2026-08-13 10:00:05")
+        self.assertTrue(read_logs._line_matches_since("\tcontinued stack trace", key))
+
+
+class ReadLogFileSinceTests(SandboxTestCase):
+    def test_since_filters_full_timestamp(self):
+        path = os.path.join(self._sandbox_dir, "x.log")
+        lines = [
+            "2026-08-13 10:00:00 INFO first",
+            "2026-08-13 10:00:05 INFO second",
+            "2026-08-13 10:00:10 INFO third",
+        ]
+        with open(path, "w") as f:
+            f.write("\n".join(lines) + "\n")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            read_logs.read_log_file(path, lines=0, since="2026-08-13 10:00:05")
+        text = buf.getvalue()
+        self.assertNotIn("first", text)
+        self.assertIn("second", text)
+        self.assertIn("third", text)
+
+    def test_since_filters_time_only(self):
+        path = os.path.join(self._sandbox_dir, "x.log")
+        lines = [
+            "2026-08-13 10:00:00 INFO first",
+            "2026-08-13 10:00:05 INFO second",
+        ]
+        with open(path, "w") as f:
+            f.write("\n".join(lines) + "\n")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            read_logs.read_log_file(path, lines=0, since="10:00:05")
+        text = buf.getvalue()
+        self.assertNotIn("first", text)
+        self.assertIn("second", text)
+
+
 class CleanLogsTests(SandboxTestCase):
     def test_removes_watcher_and_rotated_logs(self):
         os.makedirs(".logs", exist_ok=True)

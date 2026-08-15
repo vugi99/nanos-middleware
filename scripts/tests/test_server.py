@@ -208,15 +208,60 @@ class ServerStatusTests(SandboxTestCase):
         self.assertIn("RUNNING", text)
         self.assertIn("Uptime: 60s", text)
         self.assertIn("Timeout: 300s", text)
+        self.assertIn("Auto-Stop in: 240s", text)
         self.assertIn("Offline Mode: ON", text)
+
+    def test_auto_stop_remaining_clamped_at_zero(self):
+        write_state_file(self._sandbox_dir, {"pid": 1, "start_time": 1000, "timeout": 30, "offline": False})
+        with patch("server.find_running_server_pids", return_value=[1]):
+            with patch("server.time.time", return_value=2000):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    self.assertTrue(server.server_status())
+        self.assertIn("Auto-Stop in: 0s", out.getvalue())
+
+    def test_no_auto_stop_when_timeout_zero(self):
+        write_state_file(self._sandbox_dir, {"pid": 1, "start_time": 1000, "timeout": 0, "offline": False})
+        with patch("server.find_running_server_pids", return_value=[1]):
+            with patch("server.time.time", return_value=1060):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    self.assertTrue(server.server_status())
+        text = out.getvalue()
+        self.assertIn("Timeout: 0s", text)
+        self.assertNotIn("Auto-Stop in", text)
+
+
+class FindServerBinaryTests(SandboxTestCase):
+    def test_finds_binary_in_cwd(self):
+        with open(os.path.join(self._sandbox_dir, "NanosWorldServer.sh"), "w") as f:
+            f.write("#!/bin/sh\n")
+        path = server.find_server_binary()
+        self.assertIsNotNone(path)
+        self.assertTrue(path.endswith("NanosWorldServer.sh"))
+
+    def test_finds_binary_in_parent_dir(self):
+        with open(os.path.join(self._sandbox_dir, "NanosWorldServer.sh"), "w") as f:
+            f.write("#!/bin/sh\n")
+        sub = os.path.join(self._sandbox_dir, "sub")
+        os.makedirs(sub, exist_ok=True)
+        os.chdir(sub)
+        path = server.find_server_binary()
+        self.assertIsNotNone(path)
+        self.assertTrue(path.endswith("NanosWorldServer.sh"))
+
+    def test_returns_none_when_missing(self):
+        with patch("server._server_root_candidates", return_value=[self._sandbox_dir]):
+            self.assertIsNone(server.find_server_binary())
 
 
 class StartServerTests(SandboxTestCase):
     def test_missing_executable_returns_false(self):
         out = io.StringIO()
-        with patch("server.find_running_server_pids", return_value=[]):
-            with redirect_stdout(out):
-                self.assertFalse(server.start_server(timeout=0))
+        with patch("server.find_server_binary", return_value=None):
+            with patch("server.find_running_server_pids", return_value=[]):
+                with redirect_stdout(out):
+                    self.assertFalse(server.start_server(timeout=0))
         self.assertIn("Server executable not found", out.getvalue())
 
 
