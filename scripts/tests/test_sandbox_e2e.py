@@ -216,6 +216,12 @@ class SandboxE2ETests(SandboxTestCase):
         with redirect_stdout(io.StringIO()):
             self.assertEqual(signals.wait_for({"server_ready": True}, 1, 30), 0)
 
+        # Warm up: ensure the current session's IPC daemon is bound and serving
+        # (a fresh daemon may take a moment; without this the exec below would
+        # fail with "Connection refused" instead of reaching the wait-for path).
+        warm_ok, _ = exec_until_output_contains("lua_run print(0)", "[stub-echo]")
+        self.assertTrue(warm_ok, "current-session IPC daemon never became ready")
+
         # A marker that already exists in the log MUST NOT satisfy --wait-for:
         # the wait is anchored to lines logged after the command is issued.
         log_path = os.path.abspath(os.path.join(".logs", "server_stdout.log"))
