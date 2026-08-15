@@ -61,7 +61,7 @@ python3 nanos-middleware/scripts/runner.py server exec "collider ptest <package>
 # - "package reload all" : Instantly reloads all Lua packages across server and client without restarting the server.
 # - "collider ptest <package_name>" : Starts the collider test session for a package (tests are NOT auto-run on startup).
 # - "lua_run <code>"       : Evaluates server Lua code dynamically.
-# - "client_lua_run [id] <code>" : Evaluates client Lua code via Nanos remote events (results echo back to the server console).
+# - "client_lua_run [id] <code>" : Evaluates client Lua code via Nanos remote events (results echo back to the server console). Player-ID targeting uses a verified `pairs()`-based lookup (`AgentTools.FindPlayerById`); a missing ID prints the connected ID/name list. Player IDs simply increase with each join and are **never reused** — a player who leaves leaves a hole (verified live: after stop+reconnect, the reconnected client got a new, higher ID).
 # - "dump_special <expr>"  : Safe recursive dump of tables, metatables, and Nanos builtin classes (e.g. Character).
 # - "list_players" / "list_entities" / "server_stats" : Diagnostic runtime info.
 
