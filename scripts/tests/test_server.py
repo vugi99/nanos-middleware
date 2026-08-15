@@ -6,7 +6,7 @@ import os
 import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from support import IS_WINDOWS, SandboxTestCase, spawn_stub_process, without_env, write_state_file
 
@@ -182,6 +182,44 @@ class ExecuteCommandTests(SandboxTestCase):
             with redirect_stdout(out):
                 self.assertFalse(server.execute_command("lua_run print(1)"))
         self.assertIn("IPC token not found", out.getvalue())
+
+    def test_wait_for_anchors_to_post_command_offset(self):
+        # A pattern that already exists in the log must NOT satisfy --wait-for;
+        # the wait must only consider lines appended after the command is issued.
+        os.makedirs(".logs", exist_ok=True)
+        log_path = os.path.abspath(".logs/server_stdout.log")
+        with open(log_path, "w", encoding="utf-8") as f:
+            f.write("2026-08-15 10:00:00 Summary: 5 passes, 0 errors.\n")
+        pre_size = os.path.getsize(log_path)
+
+        fake_sock = MagicMock()
+        fake_sock.recv.side_effect = [b"some command output\n", b""]
+
+        with patch("server.find_running_server_pids", return_value=[123]):
+            with patch("server.get_session_token", return_value="tok"):
+                with patch("server.socket.socket", return_value=fake_sock):
+                    with patch("read_logs.get_server_log_path", return_value=(log_path, "active output")):
+                        with patch("read_logs.wait_for_pattern", return_value=(True, "Summary: done")) as wfp:
+                            out = io.StringIO()
+                            with redirect_stdout(out):
+                                self.assertTrue(
+                                    server.execute_command("collider ptest x", wait_for="Summary:", wait_timeout=30)
+                                )
+        wfp.assert_called_once()
+        _, kwargs = wfp.call_args
+        self.assertEqual(kwargs["log_path"], log_path)
+        self.assertEqual(kwargs["start_offset"], pre_size)
+
+    def test_wait_for_without_pattern_skips_anchor(self):
+        fake_sock = MagicMock()
+        fake_sock.recv.side_effect = [b"ok\n", b""]
+        with patch("server.find_running_server_pids", return_value=[123]):
+            with patch("server.get_session_token", return_value="tok"):
+                with patch("server.socket.socket", return_value=fake_sock):
+                    out = io.StringIO()
+                    with redirect_stdout(out):
+                        self.assertTrue(server.execute_command("list_players"))
+        self.assertIn("ok", out.getvalue())
 
 
 class ServerStatusTests(SandboxTestCase):

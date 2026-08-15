@@ -409,6 +409,19 @@ def execute_command(command_str, wait_for=None, wait_timeout=120):
         return False
 
     try:
+        import read_logs
+
+        # Anchor --wait-for to lines logged AFTER this command is issued.
+        # Without this, a pattern that already exists in the log (e.g. a
+        # previous run's "Summary:" line) would end the wait immediately and
+        # make the caller misjudge whether the command actually completed.
+        wait_log_path = None
+        wait_start_offset = 0
+        if wait_for:
+            wait_log_path, _ = read_logs.get_server_log_path()
+            if wait_log_path and os.path.exists(wait_log_path):
+                wait_start_offset = os.path.getsize(wait_log_path)
+
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.settimeout(5.0)
         sock.connect(("127.0.0.1", CMD_PORT))
@@ -431,9 +444,11 @@ def execute_command(command_str, wait_for=None, wait_timeout=120):
         print(response.decode("utf-8", errors="ignore").strip())
 
         if wait_for:
-            import read_logs
-            log_path, _ = read_logs.get_server_log_path()
-            matched, line = read_logs.wait_for_pattern(wait_for, wait_timeout, log_path=log_path)
+            if not wait_log_path:
+                wait_log_path, _ = read_logs.get_server_log_path()
+            matched, line = read_logs.wait_for_pattern(
+                wait_for, wait_timeout, log_path=wait_log_path, start_offset=wait_start_offset
+            )
             if matched:
                 print(f"[wait-for] Matched log line: {line}")
                 return True

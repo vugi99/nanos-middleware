@@ -307,6 +307,17 @@ def wait_for(wait_flags, count, timeout):
         if time.time() >= deadline:
             print(f"Timeout after {timeout}s. Still waiting for: {', '.join(pending)}")
             print(format_state(signals))
+            # A client that auto-stopped (timeout) looks identical to "no
+            # connected clients"; surface the real cause so the agent does not
+            # mistake it for a genuine skip.
+            if wait_flags.get("client_connected") or wait_flags.get("client_ready"):
+                if signals.get("clients_connected", 0) == 0:
+                    try:
+                        import client
+                        for event in client.recent_auto_stops():
+                            print(f"Note: {event}")
+                    except Exception:
+                        pass
             return 1
         time.sleep(0.5)
 

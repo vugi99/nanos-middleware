@@ -142,6 +142,15 @@ class ResolveClientLogDirTests(SandboxTestCase):
         self.assertTrue(result.endswith(r"AppData\Local\NanosWorld\Saved\Logs"))
 
 
+class ResolveClientSavedDirTests(unittest.TestCase):
+    def test_returns_parent_of_log_dir(self):
+        with patch("read_logs.resolve_client_log_dir", return_value="/mnt/c/Users/u/AppData/Local/NanosWorld/Saved/Logs"):
+            self.assertEqual(
+                read_logs.resolve_client_saved_dir(),
+                "/mnt/c/Users/u/AppData/Local/NanosWorld/Saved",
+            )
+
+
 class ReadLogFileTests(SandboxTestCase):
     def _write(self, lines):
         path = os.path.join(self._sandbox_dir, "x.log")

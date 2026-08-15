@@ -81,6 +81,14 @@ def resolve_client_log_dir():
 
     return os.path.expanduser(r"~\AppData\Local\NanosWorld\Saved\Logs")
 
+def resolve_client_saved_dir():
+    """Resolves the client's `Saved/` directory (the parent of the Logs dir).
+
+    Used by `client cache-clear` to locate `Saved/Packages/<pkg>` cache roots;
+    derived from `resolve_client_log_dir()` so the two stay consistent.
+    """
+    return os.path.dirname(resolve_client_log_dir())
+
 def get_server_log_path(fallback_latest=True):
     stdout_log = os.path.abspath(os.path.join(".logs", "server_stdout.log"))
     if os.path.exists(stdout_log) and os.path.getsize(stdout_log) > 0:

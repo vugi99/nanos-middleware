@@ -75,6 +75,16 @@ class RunnerCliTests(unittest.TestCase):
         with patch("runner.client.client_status"):
             run_cli(["client", "status"])
 
+    def test_client_cache_clear_package(self):
+        with patch("runner.client.clear_client_cache") as m:
+            run_cli(["client", "cache-clear", "--package", "collider"])
+        m.assert_called_once_with(package_name="collider", all_packages=False)
+
+    def test_client_cache_clear_all(self):
+        with patch("runner.client.clear_client_cache") as m:
+            run_cli(["client", "cache-clear", "--all"])
+        m.assert_called_once_with(package_name=None, all_packages=True)
+
     def test_signals_wait_exit_code_and_flags(self):
         with patch("runner.signals.wait_for", return_value=0) as m:
             with patch.object(

@@ -156,6 +156,76 @@ class ResolveRealClientPidTests(unittest.TestCase):
                     self.assertIsNone(client.resolve_real_client_pid(prev_pids=[9]))
 
 
+class RecentAutoStopsTests(SandboxTestCase):
+    def test_empty_when_no_logs_dir(self):
+        self.assertEqual(client.recent_auto_stops(), [])
+
+    def test_ignores_non_watcher_logs(self):
+        os.makedirs(".logs", exist_ok=True)
+        with open(".logs/other.log", "w") as f:
+            f.write("[Auto-Stop] bogus\n")
+        self.assertEqual(client.recent_auto_stops(), [])
+
+    def test_collects_auto_stop_lines(self):
+        os.makedirs(".logs", exist_ok=True)
+        with open(".logs/watcher_1.log", "w") as f:
+            f.write("[Auto-Stop] Client PID 1 exceeded timeout of 600s.\n")
+        with open(".logs/watcher_2.log", "w") as f:
+            f.write("some other line\n[Auto-Stop] Client PID 2 exceeded timeout of 600s.\n")
+        events = client.recent_auto_stops()
+        self.assertEqual(len(events), 2)
+        self.assertIn("PID 1", events[0])
+        self.assertIn("PID 2", events[1])
+
+
+class ClearClientCacheTests(SandboxTestCase):
+    def _make_cache(self, pkg="collider"):
+        saved = os.path.join(self._sandbox_dir, "Saved")
+        pkg_dir = os.path.join(saved, "Packages", pkg)
+        alt_dir = os.path.join(saved, "Packages", "_1", pkg)
+        os.makedirs(pkg_dir)
+        os.makedirs(alt_dir)
+        with open(os.path.join(pkg_dir, "Index.lua"), "w") as f:
+            f.write("-- cache")
+        with open(os.path.join(alt_dir, "Index.lua"), "w") as f:
+            f.write("-- cache")
+        return saved
+
+    def test_requires_target(self):
+        out = io.StringIO()
+        with patch("client.find_running_client_pids", return_value=[]):
+            with patch("read_logs.resolve_client_saved_dir", return_value=os.path.join(self._sandbox_dir, "Saved")):
+                with redirect_stdout(out):
+                    self.assertFalse(client.clear_client_cache())
+        self.assertIn("specify --package", out.getvalue())
+
+    def test_clears_both_roots_for_package(self):
+        saved = self._make_cache("collider")
+        with patch("client.find_running_client_pids", return_value=[]):
+            with patch("read_logs.resolve_client_saved_dir", return_value=saved):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    self.assertTrue(client.clear_client_cache(package_name="collider"))
+        self.assertFalse(os.path.exists(os.path.join(saved, "Packages", "collider")))
+        self.assertFalse(os.path.exists(os.path.join(saved, "Packages", "_1", "collider")))
+        self.assertIn("Removed client cache", out.getvalue())
+
+    def test_clear_all_removes_whole_packages_dir(self):
+        saved = self._make_cache("collider")
+        with patch("client.find_running_client_pids", return_value=[]):
+            with patch("read_logs.resolve_client_saved_dir", return_value=saved):
+                with redirect_stdout(io.StringIO()):
+                    self.assertTrue(client.clear_client_cache(all_packages=True))
+        self.assertFalse(os.path.exists(os.path.join(saved, "Packages")))
+
+    def test_missing_cache_dir_reports(self):
+        out = io.StringIO()
+        with patch("read_logs.resolve_client_saved_dir", return_value=os.path.join(self._sandbox_dir, "Saved")):
+            with redirect_stdout(out):
+                self.assertFalse(client.clear_client_cache(package_name="nope"))
+        self.assertIn("not found", out.getvalue())
+
+
 class ClientStatusTests(SandboxTestCase):
     def test_stopped(self):
         with patch("client.find_running_client_pids", return_value=[]):
@@ -163,6 +233,16 @@ class ClientStatusTests(SandboxTestCase):
             with redirect_stdout(out):
                 self.assertFalse(client.client_status())
         self.assertIn("STOPPED", out.getvalue())
+
+    def test_stopped_surfaces_auto_stop(self):
+        os.makedirs(".logs", exist_ok=True)
+        with open(".logs/watcher_42.log", "w", encoding="utf-8") as f:
+            f.write("[Auto-Stop] Client PID 42 exceeded timeout of 600s. Shutting down...\n")
+        with patch("client.find_running_client_pids", return_value=[]):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertFalse(client.client_status())
+        self.assertIn("Note: [Auto-Stop] Client PID 42", out.getvalue())
 
     def test_running(self):
         client.save_clients_state(

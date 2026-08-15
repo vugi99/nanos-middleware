@@ -29,6 +29,7 @@ import time
 import json
 import csv
 import io
+import shutil
 import argparse
 import subprocess
 
@@ -351,6 +352,86 @@ def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None
     print("Note: Clients take 5-15 seconds to connect to the server.")
     return True
 
+def recent_auto_stops(logs_dir=".logs"):
+    """Scans `.logs/watcher_*.log` for `[Auto-Stop]` lines emitted by the client
+    timeout watcher, returning a list of human-readable descriptions.
+
+    A client that silently auto-stopped (timeout) is otherwise indistinguishable
+    from "no connected clients", which made live test runs look like a bug. This
+    lets `client status` and `signals wait` surface the real cause.
+    """
+    events = []
+    if not logs_dir or not os.path.isdir(logs_dir):
+        return events
+    try:
+        for fname in sorted(os.listdir(logs_dir)):
+            if not (fname.startswith("watcher_") and fname.endswith(".log")):
+                continue
+            path = os.path.join(logs_dir, fname)
+            try:
+                with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                    for line in f:
+                        stripped = line.strip()
+                        if "[Auto-Stop]" in stripped:
+                            events.append(stripped)
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return events
+
+def clear_client_cache(package_name=None, all_packages=False):
+    """Deletes a package's client-side cache directories so a subsequent join
+    re-downloads its files.
+
+    The client never drops files deleted (or renamed) on the server — `package
+    reload all` only syncs added/modified files. Clearing the cache is the only
+    reliable way to force the client to pick up deletions. Cache roots are
+    `Saved/Packages/<pkg>` and `Saved/Packages/_1/<pkg>`.
+    """
+    import read_logs
+
+    if not package_name and not all_packages:
+        print("Error: specify --package <name> (clear one package) or --all (clear the whole cache).")
+        return False
+
+    saved_dir = read_logs.resolve_client_saved_dir()
+    packages_dir = os.path.join(saved_dir, "Packages")
+
+    if not os.path.isdir(packages_dir):
+        print(f"Client package cache not found at: {packages_dir}")
+        print("Note: the client must have been run at least once on this machine.")
+        return False
+
+    running = find_running_client_pids()
+    if running:
+        print("Warning: the following client processes are running and may re-lock or rewrite the cache:")
+        for pid in running:
+            print(f"  - PID {pid}")
+        print("Prefer `runner.py client stop` before clearing the cache.")
+
+    targets = []
+    if all_packages:
+        targets.append(packages_dir)
+    else:
+        targets.append(os.path.join(packages_dir, package_name))
+        targets.append(os.path.join(packages_dir, "_1", package_name))
+
+    removed = []
+    for target in targets:
+        if os.path.isdir(target):
+            shutil.rmtree(target, ignore_errors=True)
+            removed.append(target)
+
+    if not removed:
+        print(f"Nothing to clear (no matching client cache found for {package_name or 'all packages'}).")
+        return True
+
+    for target in removed:
+        print(f"Removed client cache: {target}")
+    print("On the next join (after `package reload all`) the client will re-download the package files.")
+    return True
+
 def client_status():
     pids = find_running_client_pids()
     state = load_clients_state()
@@ -360,6 +441,8 @@ def client_status():
 
     if not pids:
         print("Status: STOPPED (No running NanosWorld client processes found)")
+        for event in recent_auto_stops():
+            print(f"Note: {event}")
         return False
 
     print(f"Status: RUNNING ({len(pids)} active client process(es): {pids})")
@@ -395,6 +478,10 @@ def main():
 
     subparsers.add_parser("status", help="Check client status")
 
+    cache_clear_parser = subparsers.add_parser("cache-clear", help="Clear a package's client-side cache so deletions sync on next join")
+    cache_clear_parser.add_argument("--package", type=str, default=None, help="Package name to clear (e.g. collider)")
+    cache_clear_parser.add_argument("--all", action="store_true", help="Clear the entire client package cache")
+
     args = parser.parse_args()
 
     if args.watcher:
@@ -412,6 +499,8 @@ def main():
         stop_clients(target_pid=args.pid)
     elif args.command == "status":
         client_status()
+    elif args.command == "cache-clear":
+        clear_client_cache(package_name=args.package, all_packages=args.all)
     else:
         parser.print_help()
 
