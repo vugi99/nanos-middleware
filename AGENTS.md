@@ -10,12 +10,12 @@ Python middleware for controlling the Nanos World Server and Client, executing c
 ## Operational Rules
 - **Never Use Random Wait Times**: Do **NOT** guess arbitrary sleep/wait durations after starting the server or clients. Always block on deterministic runtime signals via `runner.py signals wait` (see [Signal-Based Waiting](#signal-based-waiting-replaces-random-waits)). Signals are detected from the server log by the middleware, not by timing guesses.
 - **Client Boot Time**: Clients take 5-15 seconds to boot and connect to the server. Wait for the `client_connected` signal (`signals wait --client-connected`) instead of a fixed sleep before checking server logs or performing tests.
-- **Client Log Buffering & Flushing**: Unreal Engine buffers client-side log writes in memory. Active client logs are written to `%LOCALAPPDATA%\NanosWorld\Saved\Logs\NanosWorldCore.log` (or `/mnt/c/Users/<user>/AppData/Local/NanosWorld/Saved/Logs/` under WSL). While the client process is running, `NanosWorldCore.log` may be 0 bytes or incomplete. **You MUST run `python nanos-middleware/scripts/runner.py client stop` before pulling client logs** to force Unreal Engine to flush all pending Lua `Console.Log` and error output to disk.
+- **Client Log Reading Is Unreliable (last resort only)**: Unreal Engine buffers client-side log writes in memory, and client log files are frequently **0 bytes or incomplete** even after `client stop` (a graceful stop does not reliably flush; a force-kill usually loses buffered output). The `runner.py logs --target client` command is therefore **not reliable**, and reading client logs does **not** work for multiple concurrent clients at all. **Prefer server-side log capture** (`clogs-bridge`) or `client_lua_run` round-trips (which echo results back to the server console) for client diagnostics; use `logs --target client` only as a last resort and treat its output as incomplete.
 - **Single Server Instance & Targeted Stopping**: Only one server instance can run at a time. Spawning a new server automatically terminates any existing server instance. `runner.py server stop` targets tracked server PIDs.
-- **Auto-Stop Timeout**: Server and client instances auto-stop after the specified timeout (default: 300s).
+- **Auto-Stop Timeout**: Server and client instances auto-stop after the specified timeout (default: 300s). Check the remaining time with `server status` / `client status`, which report `Auto-Stop in: <n>s` so a client does not silently die mid-test.
 - **Session IPC Authentication**: The local server command daemon (`127.0.0.1:28888`) enforces random session token authentication generated per server run. `runner.py` automatically manages authentication.
 - **Server Configuration (`Config.toml`)**: The server is launched with parameters set in `Config.toml` (the middleware does not pass package names or configuration settings via CLI). Make sure `Config.toml` is correctly configured (e.g. correct loaded packages and settings) before launching the server or using the middleware. **Do not confuse this with `nanos-agent-tools/Config.md`** — the latter is the agent-tools configuration file (rule precedence, `<project-docs-dir>`), not a server setting.
-- **Development & Testing Only**: Dynamic Lua evaluation commands (`lua_run`, `client_lua_run`) grant arbitrary execution privileges and are strictly intended for development and testing environments. Do not enable `agent-tools` on production game servers.
+- **`agent-tools` Is Mandatory (development)**: The `agent-tools` package **MUST** be present in the server's `Config.toml` `[game].packages` list. It provides the `lua_run` / `client_lua_run` console commands and the client "ready" handshake that `signals wait --client-ready` depends on — without it, those commands do not exist and `--client-ready` can never be satisfied. Dynamic Lua evaluation commands (`lua_run`, `client_lua_run`) grant arbitrary execution privileges and are strictly intended for development and testing environments — do **not** enable `agent-tools` on production game servers.
 
 ## Agent Behavior & Error Handling
 
@@ -56,13 +56,16 @@ python nanos-middleware/scripts/runner.py exec "<command>"
 # - "package reload all" : Instantly reloads all Lua packages across server and client without restarting the server.
 # - "collider ptest <package_name>" : Starts the collider test session for a package (tests are NOT auto-run on startup).
 # - "lua_run <code>"       : Evaluates server Lua code dynamically.
-# - "client_lua_run [id] <code>" : Evaluates client Lua code via Nanos remote events.
+# - "client_lua_run [id] <code>" : Evaluates client Lua code via Nanos remote events (results echo back to the server console).
 # - "dump_special <expr>"  : Safe recursive dump of tables, metatables, and Nanos builtin classes (e.g. Character).
 # - "list_players" / "list_entities" / "server_stats" : Diagnostic runtime info.
 
 # Stop server
 python nanos-middleware/scripts/runner.py server stop
 ```
+
+> [!NOTE]
+> **Server root auto-detection**: `server start` locates `NanosWorldServer.sh` / `NanosWorldServer` / `NanosWorldServer.exe` by walking up from the current directory and from the middleware repository's parent (the workspace root). You no longer have to run exactly from the server root — but the server still loads `Config.toml` and packages from the **current working directory**, so start the server from the workspace root (or pass `--exe`) to pick up the right configuration.
 
 ### Runtime Signals (Server Ready & Client Connected)
 Signals are deterministic runtime milestones detected by the middleware from the current-session server log. **Always use `signals wait` instead of arbitrary sleeps** after starting the server or spawning clients.
@@ -77,6 +80,9 @@ python nanos-middleware/scripts/runner.py signals wait --server-ready --timeout 
 # Wait until at least N clients have connected to the server
 python nanos-middleware/scripts/runner.py signals wait --client-connected --count 1 --timeout 90
 
+# Wait until at least N clients are ready (packages loaded + local player available)
+python nanos-middleware/scripts/runner.py signals wait --client-ready --count 1 --timeout 90
+
 # Wait until all connected clients have left the server
 python nanos-middleware/scripts/runner.py signals wait --client-disconnected --timeout 30
 ```
@@ -89,6 +95,7 @@ Signal reference:
 | `steam_connected` | Steam connectivity established | Log shows `successfully connected to Steam` |
 | `server_ready` | Server fully started & ready for clients/commands | `server_started` AND (`steam_connected` OR offline mode) |
 | `client_connected` | Client(s) joined the server | Log shows `Player '...' has connected!` (`--count N` requires N currently-connected clients) |
+| `client_ready` | Client(s) ready to run client code | Log shows `[agent-tools] Player ready: ...` (`--count N` requires N currently-ready clients) |
 | `client_disconnected` | All clients left the server | Log shows `Player '...' has disconnected` and no players remain connected |
 
 Exit codes: `0` = all requested signals satisfied, `1` = timeout or no server process running, `2` = usage error. The machine-readable state is written to `.logs/signals.json` on every `status`/`wait` check (and after `server stop`/`client stop`).
@@ -103,11 +110,16 @@ python nanos-middleware/scripts/runner.py signals wait --server-ready --timeout 
 python nanos-middleware/scripts/runner.py client start --count 1 --timeout 300
 python nanos-middleware/scripts/runner.py signals wait --client-connected --count 1 --timeout 90
 
-# 3. Now it is safe to execute commands and run tests
+# 3. Wait until the client is READY before dispatching client-side work.
+#    client_connected fires before the client has downloaded/loaded its packages;
+#    dispatching client_lua_run / client tests right after it can lose events.
+python nanos-middleware/scripts/runner.py signals wait --client-ready --count 1 --timeout 90
+
+# 4. Now it is safe to execute commands and run tests
 python nanos-middleware/scripts/runner.py server exec "list_players"
 python nanos-middleware/scripts/runner.py server exec "collider ptest <package_name>"  # start collider tests explicitly
 
-# 4. When done, stop clients (flushes their logs to disk), then stop the server
+# 5. When done, stop clients, then stop the server
 python nanos-middleware/scripts/runner.py client stop
 python nanos-middleware/scripts/runner.py server stop
 ```
@@ -128,11 +140,7 @@ python nanos-middleware/scripts/runner.py client stop [--pid PID]
 ### Reading & Cleaning Game Logs
 ```bash
 # Read server log
-python nanos-middleware/scripts/runner.py logs --target server [--lines 50] [--grep PATTERN]
-
-# Read client log (Stop client first to ensure Unreal Engine flushes memory buffers to disk!)
-python nanos-middleware/scripts/runner.py client stop
-python nanos-middleware/scripts/runner.py logs --target client [--lines 50] [--grep PATTERN]
+python nanos-middleware/scripts/runner.py logs --target server [--lines 50] [--grep PATTERN] [--since "YYYY-MM-DD HH:MM:SS"]
 
 # List log files
 python nanos-middleware/scripts/runner.py logs --list
@@ -141,11 +149,19 @@ python nanos-middleware/scripts/runner.py logs --list
 python nanos-middleware/scripts/runner.py logs --clean
 ```
 
+> [!WARNING]
+> **Do not rely on `logs --target client`.** Client logs are buffered in Unreal Engine memory, are frequently 0 bytes or incomplete even after `client stop` (graceful stop does not reliably flush; force-kill usually loses output), and reading them does not work for multiple concurrent clients. The `--target client` option is retained in the Python scripts for completeness but should be treated as a **last resort**. For client diagnostics, prefer server-side log capture via `clogs-bridge` (in development) or `client_lua_run` round-trips, whose results are echoed back to the server console.
+
 #### Server Log Sources (logs vs signals divergence)
 `runner.py logs --target server` reads the most recent non-empty server log (`.logs/server_stdout.log`, `.logs/NanosWorldCore.log`, or the workspace root `NanosWorldCore.log`, falling back to archived `NanosWorldCore_*.log` files). `signals status`/`wait`, however, deliberately inspect **only** current-session logs (`.logs/server_stdout.log` / `.logs/NanosWorldCore.log`) while a server process is running, to protect against stale logs. Consequently, if a server writes only to the root `NanosWorldCore.log`, `logs` may show it while `signals wait` reports "No current-session server log" and times out — start the server via `runner.py server start` (which writes `.logs/server_stdout.log`) to keep both tools consistent.
 
-#### Client Log Pulling Workflow:
-1. Client logs are stored in `%LOCALAPPDATA%\NanosWorld\Saved\Logs\` (or WSL equivalent `/mnt/c/Users/<user>/AppData/Local/NanosWorld/Saved/Logs/`).
-2. While `NanosWorld.exe` is running, Unreal Engine buffers logs in memory, so `NanosWorldCore.log` on disk might be empty or incomplete.
-3. **Always run `python nanos-middleware/scripts/runner.py client stop` before reading client logs**. Stopping the process gracefully signals Unreal Engine to flush all in-memory `Console.Log` and Lua error output to `NanosWorldCore.log`.
-4. If `NanosWorldCore.log` is empty or missing, `read_logs.py` automatically falls back to reading the latest non-empty timestamped log file (`NanosWorldCore_YYYY.MM.DD_HH.MM.SS.log`) in the client log directory.
+#### `--lines` / `--since` semantics
+- `--lines N` tails the last `N` lines (`--lines 0` returns the whole file). When combined with `--grep`/`--since`, filtering is applied **before** the tail.
+- `--since "<time>"` keeps only lines at or after a timestamp. Accepts a full `YYYY-MM-DD HH:MM:SS` timestamp or a same-day `HH:MM:SS` time; continuation lines (stack traces, multiline output) without a timestamp are always kept.
+
+#### Client-Ready Signal (`--client-ready`)
+`client_connected` fires as soon as a player's connection is established, **before** the client has downloaded and loaded its packages. Dispatching remote events or client tests immediately after `client_connected` can lose events (the client-side handler is not yet subscribed).
+
+`--client-ready` solves this: the client's **mandatory `agent-tools`** package sends a "ready" handshake to the server once its scripts are loaded and the local player is available — on a first join this is deferred until `SpawnLocalPlayer` fires, and on `package reload all` it is re-sent when the reload completes. The server logs `[agent-tools] Player ready: ...`, which the middleware detects. Always wait for `--client-ready` before dispatching `client_lua_run` or client tests, and again after `package reload all` (the client re-emits "ready" when its reload finishes).
+
+> **Note:** `--client-ready` depends on `agent-tools` being loaded (it is mandatory for the middleware, see the operational rules). It reports a per-player **ready state** (idempotent per player), not a raw count of ready events.
