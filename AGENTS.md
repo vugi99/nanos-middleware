@@ -93,7 +93,7 @@ python3 nanos-middleware/scripts/runner.py server exec "client_lua_run Collider.
 The client echoes back a pass/fail boolean; the per-file pass/error counts are logged to the client console (visible server-side via `clogs-bridge`, or `logs --target client` after a graceful `client stop`).
 
 > [!WARNING]
-> **Reload before running client-side test files.** Clients cache a package's Lua files and never drop files deleted/renamed on the server. Always `package reload all` before running a client-side test file (or use `client cache-clear --package <pkg>` to force a full re-download on the next join).
+> **Reload before running client-side test files, and after deleting/renaming files.** Clients cache a package's Lua files; editing them does not push changes to a connected client. Always `package reload all` before running a client-side test file. Deleting (or renaming) a package file server-side also requires `package reload all` afterwards: the reload makes the server re-scan its `Packages/` folders and pushes the updated file list to clients, so connected clients drop the stale copies of removed files (verified live 2026-08-15: a deleted fixture kept running on the client until a reload after the deletion; the reload removed it). `client cache-clear --package <pkg>` remains the fallback when the reload does not propagate (e.g. the client was offline at reload time) — it forces a full re-download on the next join.
 
 > [!NOTE]
 > **Server root auto-detection**: `server start` locates `NanosWorldServer.sh` / `NanosWorldServer` / `NanosWorldServer.exe` by walking up from the current directory and from the middleware repository's parent (the workspace root). You no longer have to run exactly from the server root — but the server still loads `Config.toml` and packages from the **current working directory**, so start the server from the workspace root (or pass `--exe`) to pick up the right configuration.
@@ -167,8 +167,10 @@ python3 nanos-middleware/scripts/runner.py client status
 # Stop client(s)
 python3 nanos-middleware/scripts/runner.py client stop [--pid PID]
 
-# Clear a package's client-side cache (deletions/renames never sync to clients,
-# so wipe the cache to force a clean re-download on the next join):
+# Clear a package's client-side cache (deletions/renames sync to connected
+# clients via `package reload all`, but a client that was offline at reload
+# time keeps its stale copy — wipe the cache to force a clean re-download on
+# the next join):
 python3 nanos-middleware/scripts/runner.py client cache-clear --package <package_name>
 python3 nanos-middleware/scripts/runner.py client cache-clear --all
 ```
