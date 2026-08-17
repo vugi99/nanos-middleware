@@ -56,14 +56,14 @@ Run from the Nanos World Server root directory (the workspace root):
 
 ```bash
 # Server lifecycle & command execution
-python3 nanos-middleware/scripts/runner.py server start [--timeout 300] [--offline]
+python3 nanos-middleware/scripts/runner.py server start [--timeout 300] [--offline] [--exe PATH] [--port PORT] [--custom-settings "SETTINGS"] [--extra-args "ARGS"]
 python3 nanos-middleware/scripts/runner.py server status
 python3 nanos-middleware/scripts/runner.py server exec "<command>"  # e.g. "package reload all", lua_run, client_lua_run
 python3 nanos-middleware/scripts/runner.py server exec "<command>" --wait-for "Summary:" --timeout 120  # block until a log line matches
 python3 nanos-middleware/scripts/runner.py server stop
 
 # Client lifecycle
-python3 nanos-middleware/scripts/runner.py client start [--timeout 600] [--light] [--count N]
+python3 nanos-middleware/scripts/runner.py client start [--timeout 600] [--light] [--count N] [--connect 127.0.0.1:7777] [--extra-args "ARGS"]
 python3 nanos-middleware/scripts/runner.py client status
 python3 nanos-middleware/scripts/runner.py client stop
 python3 nanos-middleware/scripts/runner.py client cache-clear --package <package_name>   # force re-download of one package

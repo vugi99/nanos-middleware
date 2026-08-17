@@ -42,8 +42,8 @@ If the Nanos World Server fails to start, crashes, exits prematurely, or fails c
 
 ### Server Management & Command Execution
 ```bash
-# Start server (loads configuration & packages from Config.toml)
-python3 nanos-middleware/scripts/runner.py server start [--timeout 300] [--offline]
+# Start server (loads configuration & packages from Config.toml, passes optional port/custom_settings/extra CLI flags)
+python3 nanos-middleware/scripts/runner.py server start [--timeout 300] [--offline] [--port 7020] [--custom-settings "dev_mode=true"] [--extra-args "--enable_unsafe_libs"]
 
 # Check server status
 python3 nanos-middleware/scripts/runner.py server status
@@ -158,8 +158,8 @@ If `signals wait` exits `1`, it prints the timeout reason and the current signal
 
 ### Client Management
 ```bash
-# Start lightweight debugging client(s)
-python3 nanos-middleware/scripts/runner.py client start [--timeout 600] [--light] [--count N] [--connect 127.0.0.1:7777]
+# Start lightweight debugging client(s) with optional extra Unreal Engine arguments
+python3 nanos-middleware/scripts/runner.py client start [--timeout 600] [--light] [--count N] [--connect 127.0.0.1:7777] [--extra-args "-windowed -ResX=1280 -nosound"]
 
 # Check client status
 python3 nanos-middleware/scripts/runner.py client status

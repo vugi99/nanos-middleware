@@ -6,12 +6,12 @@ Single command entrypoint for AI Agents and developers to manage Nanos World
 Server, Client instances, Log inspection, and Command execution.
 
 Usage:
-  python3 runner.py server start [--timeout 300] [--offline] [--exe PATH]
+  python3 runner.py server start [--timeout 300] [--offline] [--exe PATH] [--port PORT] [--custom-settings SETTINGS] [--extra-args ARGS]
   python3 runner.py server stop
   python3 runner.py server status
   python3 runner.py server exec <command> [--wait-for PATTERN] [--timeout S]
   python3 runner.py exec <command> [--wait-for PATTERN] [--timeout S]
-  python3 runner.py client start [--count 1] [--light] [--offline] [--connect 127.0.0.1:7777] [--exe PATH]
+  python3 runner.py client start [--count 1] [--light] [--offline] [--connect 127.0.0.1:7777] [--exe PATH] [--extra-args ARGS]
   python3 runner.py client stop [--pid PID]
   python3 runner.py client status
   python3 runner.py signals status
@@ -26,7 +26,22 @@ import client
 import read_logs
 import signals
 
-def main():
+def _normalize_argv(argv=None):
+    if argv is None:
+        argv = sys.argv[1:]
+    normalized = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg in ("--extra-args", "--custom-settings", "--custom_settings") and i + 1 < len(argv):
+            normalized.append(f"{arg}={argv[i+1]}")
+            i += 2
+        else:
+            normalized.append(arg)
+            i += 1
+    return normalized
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description="Unified Nanos World Middleware Tooling")
     subparsers = parser.add_subparsers(dest="component", help="Component tool to run")
 
@@ -38,6 +53,9 @@ def main():
     server_start.add_argument("--timeout", type=int, default=300, help="Auto-stop timeout in seconds (default: 300)")
     server_start.add_argument("--offline", action="store_true", help="Enable offline mode (--offline)")
     server_start.add_argument("--exe", type=str, default=None, help="Custom path to server executable or script (NanosWorldServer.sh or NanosWorldServer.exe)")
+    server_start.add_argument("--port", "-p", type=int, default=None, help="Server UDP port override (e.g. 7020, passes '--port <port>' to NanosWorldServer)")
+    server_start.add_argument("--custom-settings", "--custom_settings", dest="custom_settings", type=str, default=None, help="Custom settings TOML string passed to NanosWorldServer (e.g. 'dev_mode=true, benchmark=true')")
+    server_start.add_argument("--extra-args", type=str, default="", help="Extra arbitrary CLI arguments to pass to NanosWorldServer (e.g. '--enable_unsafe_libs --map \"my-map\"')")
 
     server_exec = server_sub.add_parser("exec", help="Execute server console command")
     server_exec.add_argument("cmd", nargs="+", help="Console command to execute")
@@ -64,6 +82,7 @@ def main():
     client_start.add_argument("--count", type=int, default=1, help="Number of clients to spawn (default: 1)")
     client_start.add_argument("--timeout", type=int, default=600, help="Auto-stop timeout in seconds (default: 600)")
     client_start.add_argument("--exe", type=str, default=None, help="Custom path to NanosWorld.exe")
+    client_start.add_argument("--extra-args", type=str, default="", help="Extra CLI arguments to pass to NanosWorld client(s) (e.g. '-windowed -ResX=1280 -ResY=720 -nosound')")
 
     client_stop = client_sub.add_parser("stop", help="Stop NanosWorld client(s)")
     client_stop.add_argument("--pid", type=int, default=None, help="Specific PID to stop (default: all)")
@@ -99,11 +118,18 @@ def main():
     log_parser.add_argument("--list", action="store_true", help="List log files")
     log_parser.add_argument("--clean", action="store_true", help="Clean up stale log files and watcher logs")
 
-    args = parser.parse_args()
+    args = parser.parse_args(_normalize_argv(argv))
 
     if args.component == "server":
         if args.action == "start":
-            server.start_server(timeout=args.timeout, offline=args.offline, exe_path=args.exe)
+            server.start_server(
+                timeout=args.timeout,
+                offline=args.offline,
+                exe_path=args.exe,
+                port=args.port,
+                custom_settings=args.custom_settings,
+                extra_args=args.extra_args,
+            )
         elif args.action == "exec":
             server.execute_command(" ".join(args.cmd), wait_for=args.wait_for, wait_timeout=args.timeout)
         elif args.action == "stop":
@@ -119,7 +145,14 @@ def main():
 
     elif args.component == "client":
         if args.action == "start":
-            client.start_client(connect=args.connect, light=args.light, count=args.count, client_path=args.exe, timeout=args.timeout)
+            client.start_client(
+                connect=args.connect,
+                light=args.light,
+                count=args.count,
+                client_path=args.exe,
+                timeout=args.timeout,
+                extra_args=args.extra_args,
+            )
         elif args.action == "stop":
             client.stop_clients(target_pid=args.pid)
             signals.collect_signals()
