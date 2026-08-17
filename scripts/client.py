@@ -293,6 +293,30 @@ def resolve_real_client_pid(prev_pids):
         time.sleep(0.5)
     return None
 
+def split_windows_args(args_str):
+    """Splits a Windows command-line string into a list of arguments according to Windows rules.
+    Preserves Windows backslashes in paths (e.g. C:\path\to\file) and handles double-quoted arguments with spaces.
+    """
+    if not args_str:
+        return []
+    if isinstance(args_str, (list, tuple)):
+        return list(args_str)
+    tokens = []
+    current = []
+    in_quotes = False
+    for c in args_str:
+        if c == '"':
+            in_quotes = not in_quotes
+        elif c in (' ', '\t') and not in_quotes:
+            if current:
+                tokens.append(''.join(current))
+                current = []
+        else:
+            current.append(c)
+    if current:
+        tokens.append(''.join(current))
+    return tokens
+
 def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None, timeout=600, extra_args=""):
     """Spawns N client instances with specified options and optional extra Unreal Engine arguments."""
     exe_path = resolve_client_path(client_path)
@@ -315,7 +339,7 @@ def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None
             cmd.extend(['-nullrhi', '-log'])
 
         if extra_args:
-            parsed_extra = shlex.split(extra_args) if isinstance(extra_args, str) else list(extra_args)
+            parsed_extra = split_windows_args(extra_args)
             cmd.extend(parsed_extra)
 
         print(f"Spawning client #{i+1}: {' '.join(cmd)}" + (f" (Timeout: {timeout}s)" if timeout > 0 else ""))
