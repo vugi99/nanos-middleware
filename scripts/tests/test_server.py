@@ -269,6 +269,29 @@ class ServerStatusTests(SandboxTestCase):
         self.assertIn("Timeout: 0s", text)
         self.assertNotIn("Auto-Stop in", text)
 
+    def test_running_reports_port_custom_settings_extra_args(self):
+        write_state_file(
+            self._sandbox_dir,
+            {
+                "pid": 1,
+                "start_time": 1000,
+                "timeout": 300,
+                "offline": True,
+                "port": 7020,
+                "custom_settings": "dev_mode=true",
+                "extra_args": "--enable_unsafe_libs",
+            },
+        )
+        with patch("server.find_running_server_pids", return_value=[1]):
+            with patch("server.time.time", return_value=1060):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    self.assertTrue(server.server_status())
+        text = out.getvalue()
+        self.assertIn("Port: 7020", text)
+        self.assertIn("Custom Settings: 'dev_mode=true'", text)
+        self.assertIn("Extra Args: '--enable_unsafe_libs'", text)
+
 
 class FindServerBinaryTests(SandboxTestCase):
     def test_finds_binary_in_cwd(self):
@@ -301,6 +324,49 @@ class StartServerTests(SandboxTestCase):
                 with redirect_stdout(out):
                     self.assertFalse(server.start_server(timeout=0))
         self.assertIn("Server executable not found", out.getvalue())
+
+    def test_start_server_appends_port_and_custom_settings_and_extra_args(self):
+        srv_file = os.path.join(self._sandbox_dir, "NanosWorldServer.sh")
+        with open(srv_file, "w") as f:
+            f.write("#!/bin/sh\n")
+        with patch("server.find_server_binary", return_value=srv_file):
+            with patch("server.find_running_server_pids", return_value=[]):
+                with patch("server.subprocess.Popen") as mock_popen:
+                    mock_proc = MagicMock(pid=12345, stdin=MagicMock())
+                    mock_popen.return_value = mock_proc
+                    res = server.start_server(
+                        timeout=0,
+                        port=7020,
+                        custom_settings="dev_mode=true",
+                        extra_args="--enable_unsafe_libs --map 'my map'",
+                    )
+                    self.assertTrue(res)
+
+                    call_args = mock_popen.call_args_list[0][0][0]
+                    self.assertIn("--port", call_args)
+                    self.assertIn("7020", call_args)
+                    self.assertIn("--custom_settings", call_args)
+                    self.assertIn("dev_mode=true", call_args)
+                    self.assertIn("--enable_unsafe_libs", call_args)
+                    self.assertIn("--map", call_args)
+                    self.assertIn("my map", call_args)
+
+    def test_start_server_empty_extra_args_not_appended(self):
+        srv_file = os.path.join(self._sandbox_dir, "NanosWorldServer.sh")
+        with open(srv_file, "w") as f:
+            f.write("#!/bin/sh\n")
+        with patch("server.find_server_binary", return_value=srv_file):
+            with patch("server.find_running_server_pids", return_value=[]):
+                with patch("server.subprocess.Popen") as mock_popen:
+                    mock_proc = MagicMock(pid=12345, stdin=MagicMock())
+                    mock_popen.return_value = mock_proc
+                    res = server.start_server(timeout=0, extra_args="")
+                    self.assertTrue(res)
+
+                    call_args = mock_popen.call_args_list[0][0][0]
+                    self.assertNotIn("", call_args[1:])
+                    self.assertNotIn("--port", call_args)
+                    self.assertNotIn("--custom_settings", call_args)
 
 
 @unittest.skipIf(IS_WINDOWS, "POSIX-only: /proc process scanning")

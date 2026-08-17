@@ -259,6 +259,27 @@ class ClientStatusTests(SandboxTestCase):
         self.assertIn("uptime: 60s", text)
         self.assertIn("auto-stop in 240s", text)
 
+    def test_running_reports_extra_args(self):
+        client.save_clients_state(
+            [
+                {
+                    "pid": 7,
+                    "spawn_time": 1000,
+                    "timeout": 300,
+                    "light": True,
+                    "connect": "127.0.0.1:7777",
+                    "extra_args": "-windowed -ResX=1280 -nosound",
+                }
+            ]
+        )
+        with patch("client.find_running_client_pids", return_value=[7]):
+            with patch("client.time.time", return_value=1060):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    self.assertTrue(client.client_status())
+        text = out.getvalue()
+        self.assertIn("extra_args: '-windowed -ResX=1280 -nosound'", text)
+
     def test_running_auto_stop_clamped_at_zero(self):
         client.save_clients_state(
             [{"pid": 7, "spawn_time": 1000, "timeout": 30, "light": True, "connect": "127.0.0.1:7777"}]
@@ -269,6 +290,55 @@ class ClientStatusTests(SandboxTestCase):
                 with redirect_stdout(out):
                     self.assertTrue(client.client_status())
         self.assertIn("auto-stop in 0s", out.getvalue())
+
+
+class StartClientTests(SandboxTestCase):
+    def test_start_client_appends_extra_args(self):
+        with patch("client.resolve_client_path", return_value="/tmp/NanosWorld.exe"):
+            with patch("client.get_wsl_ip", return_value=None):
+                with patch("client.find_running_client_pids", return_value=[]):
+                    with patch("os.path.exists", return_value=True):
+                        with patch("client.resolve_real_client_pid", return_value=11111):
+                            with patch("client.subprocess.Popen") as mock_popen:
+                                mock_proc = unittest.mock.MagicMock(pid=11111)
+                                mock_popen.return_value = mock_proc
+                                res = client.start_client(
+                                    connect="127.0.0.1:7777",
+                                    light=True,
+                                    count=1,
+                                    timeout=0,
+                                    extra_args="-windowed -ResX=1280 -nosound",
+                                )
+                                self.assertTrue(res)
+
+                                cmd = mock_popen.call_args_list[0][0][0]
+                                self.assertIn("-windowed", cmd)
+                                self.assertIn("-ResX=1280", cmd)
+                                self.assertIn("-nosound", cmd)
+
+                                state = client.load_clients_state()
+                                self.assertEqual(len(state), 1)
+                                self.assertEqual(state[0]["extra_args"], "-windowed -ResX=1280 -nosound")
+
+    def test_start_client_without_extra_args(self):
+        with patch("client.resolve_client_path", return_value="/tmp/NanosWorld.exe"):
+            with patch("client.get_wsl_ip", return_value=None):
+                with patch("client.find_running_client_pids", return_value=[]):
+                    with patch("os.path.exists", return_value=True):
+                        with patch("client.resolve_real_client_pid", return_value=22222):
+                            with patch("client.subprocess.Popen") as mock_popen:
+                                mock_proc = unittest.mock.MagicMock(pid=22222)
+                                mock_popen.return_value = mock_proc
+                                res = client.start_client(
+                                    connect="127.0.0.1:7777",
+                                    light=True,
+                                    count=1,
+                                    timeout=0,
+                                )
+                                self.assertTrue(res)
+
+                                cmd = mock_popen.call_args_list[0][0][0]
+                                self.assertEqual(cmd, ["/tmp/NanosWorld.exe", "+connect", "127.0.0.1:7777", "-nullrhi", "-log"])
 
 
 if __name__ == "__main__":

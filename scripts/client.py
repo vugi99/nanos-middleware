@@ -29,6 +29,7 @@ import time
 import json
 import csv
 import io
+import shlex
 import shutil
 import argparse
 import subprocess
@@ -292,8 +293,8 @@ def resolve_real_client_pid(prev_pids):
         time.sleep(0.5)
     return None
 
-def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None, timeout=600):
-    """Spawns N client instances with specified options."""
+def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None, timeout=600, extra_args=""):
+    """Spawns N client instances with specified options and optional extra Unreal Engine arguments."""
     exe_path = resolve_client_path(client_path)
     if not os.path.exists(exe_path):
         print(f"Error: Client executable not found at '{os.path.abspath(exe_path)}'")
@@ -313,6 +314,10 @@ def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None
         if light:
             cmd.extend(['-nullrhi', '-log'])
 
+        if extra_args:
+            parsed_extra = shlex.split(extra_args) if isinstance(extra_args, str) else list(extra_args)
+            cmd.extend(parsed_extra)
+
         print(f"Spawning client #{i+1}: {' '.join(cmd)}" + (f" (Timeout: {timeout}s)" if timeout > 0 else ""))
         # Detach stdio: the Windows exe (via WSL interop) inherits and holds the
         # parent's stdout/stderr pipes, which would hang the caller until exit.
@@ -329,7 +334,8 @@ def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None
             "spawn_time": time.time(),
             "timeout": timeout,
             "connect": resolved_connect,
-            "light": light
+            "light": light,
+            "extra_args": extra_args if isinstance(extra_args, str) else " ".join(extra_args)
         }
         clients_state.append(client_info)
         spawned.append(client_pid)
@@ -458,10 +464,26 @@ def client_status():
                 timeout_str = f", timeout: {timeout_val}s, auto-stop in {remaining}s"
             else:
                 timeout_str = ""
-            print(f"  - PID {c['pid']}: {light_str}, connect: {c.get('connect')}, uptime: {elapsed}s{timeout_str}")
+            extra_str = f", extra_args: '{c['extra_args']}'" if c.get("extra_args") else ""
+            print(f"  - PID {c['pid']}: {light_str}, connect: {c.get('connect')}, uptime: {elapsed}s{timeout_str}{extra_str}")
     return True
 
-def main():
+def _normalize_argv(argv=None):
+    if argv is None:
+        argv = sys.argv[1:]
+    normalized = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--extra-args" and i + 1 < len(argv):
+            normalized.append(f"{arg}={argv[i+1]}")
+            i += 2
+        else:
+            normalized.append(arg)
+            i += 1
+    return normalized
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description="Nanos World Client Management Tool")
     parser.add_argument("--watcher", nargs=2, metavar=("PID", "TIMEOUT"), help=argparse.SUPPRESS)
 
@@ -474,6 +496,7 @@ def main():
     start_parser.add_argument("--count", type=int, default=1, help="Number of clients to spawn (default: 1)")
     start_parser.add_argument("--timeout", type=int, default=600, help="Auto-stop timeout in seconds (default: 600)")
     start_parser.add_argument("--exe", type=str, default=None, help="Custom path to NanosWorld.exe")
+    start_parser.add_argument("--extra-args", type=str, default="", help="Extra CLI arguments to pass to NanosWorld client(s)")
 
     stop_parser = subparsers.add_parser("stop", help="Stop client instance(s)")
     stop_parser.add_argument("--pid", type=int, default=None, help="Specific PID to stop (default: all)")
@@ -484,7 +507,7 @@ def main():
     cache_clear_parser.add_argument("--package", type=str, default=None, help="Package name to clear (e.g. collider)")
     cache_clear_parser.add_argument("--all", action="store_true", help="Clear the entire client package cache")
 
-    args = parser.parse_args()
+    args = parser.parse_args(_normalize_argv(argv))
 
     if args.watcher:
         try:
@@ -496,7 +519,14 @@ def main():
         return
 
     if args.command == "start":
-        start_client(connect=args.connect, light=args.light, count=args.count, client_path=args.exe, timeout=args.timeout)
+        start_client(
+            connect=args.connect,
+            light=args.light,
+            count=args.count,
+            client_path=args.exe,
+            timeout=args.timeout,
+            extra_args=args.extra_args,
+        )
     elif args.command == "stop":
         stop_clients(target_pid=args.pid)
     elif args.command == "status":

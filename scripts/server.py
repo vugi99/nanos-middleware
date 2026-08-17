@@ -17,6 +17,7 @@ import time
 import json
 import csv
 import io
+import shlex
 import signal
 import socket
 import secrets
@@ -459,8 +460,8 @@ def execute_command(command_str, wait_for=None, wait_timeout=120):
         print(f"Error executing command via IPC: {e}")
         return False
 
-def start_server(timeout=300, offline=False, exe_path=None):
-    """Enforces single instance, starts NanosWorldServer with IPC stdin daemon."""
+def start_server(timeout=300, offline=False, exe_path=None, port=None, custom_settings=None, extra_args=""):
+    """Enforces single instance, starts NanosWorldServer with IPC stdin daemon and optional port/settings/extra arguments."""
     ensure_logs_dir()
     stop_server()
 
@@ -495,6 +496,16 @@ def start_server(timeout=300, offline=False, exe_path=None):
 
     if offline:
         args.append("--offline")
+
+    if port is not None:
+        args.extend(["--port", str(port)])
+
+    if custom_settings is not None:
+        args.extend(["--custom_settings", str(custom_settings)])
+
+    if extra_args:
+        parsed_extra = shlex.split(extra_args) if isinstance(extra_args, str) else list(extra_args)
+        args.extend(parsed_extra)
 
     print(f"Starting server: {' '.join(args)} (Timeout: {timeout}s)...")
     
@@ -534,6 +545,9 @@ def start_server(timeout=300, offline=False, exe_path=None):
         "start_time": time.time(),
         "timeout": timeout,
         "offline": offline,
+        "port": port,
+        "custom_settings": custom_settings,
+        "extra_args": extra_args if isinstance(extra_args, str) else " ".join(extra_args),
         "cmd": args,
         "token": token
     }
@@ -585,10 +599,37 @@ def server_status():
     if state.get("offline"):
         offline_info = ", Offline Mode: ON"
 
-    print(f"Status: RUNNING (PIDs: {pids}{uptime}{timeout_info}{offline_info})")
+    port_info = ""
+    if state.get("port") is not None:
+        port_info = f", Port: {state['port']}"
+
+    settings_info = ""
+    if state.get("custom_settings") is not None:
+        settings_info = f", Custom Settings: '{state['custom_settings']}'"
+
+    extra_info = ""
+    if state.get("extra_args"):
+        extra_info = f", Extra Args: '{state['extra_args']}'"
+
+    print(f"Status: RUNNING (PIDs: {pids}{uptime}{timeout_info}{offline_info}{port_info}{settings_info}{extra_info})")
     return True
 
-def main():
+def _normalize_argv(argv=None):
+    if argv is None:
+        argv = sys.argv[1:]
+    normalized = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg in ("--extra-args", "--custom-settings", "--custom_settings") and i + 1 < len(argv):
+            normalized.append(f"{arg}={argv[i+1]}")
+            i += 2
+        else:
+            normalized.append(arg)
+            i += 1
+    return normalized
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description="Nanos World Server Management Tool")
     parser.add_argument("--daemon", type=str, default=None, help=argparse.SUPPRESS)
 
@@ -598,6 +639,9 @@ def main():
     start_parser.add_argument("--timeout", type=int, default=300, help="Auto-stop timeout in seconds (default: 300)")
     start_parser.add_argument("--offline", action="store_true", help="Enable offline mode (--offline)")
     start_parser.add_argument("--exe", type=str, default=None, help="Custom path to server executable or script")
+    start_parser.add_argument("--port", "-p", type=int, default=None, help="Server UDP port override (e.g. 7020)")
+    start_parser.add_argument("--custom-settings", "--custom_settings", dest="custom_settings", type=str, default=None, help="Custom settings TOML string")
+    start_parser.add_argument("--extra-args", type=str, default="", help="Extra CLI arguments to pass to NanosWorldServer")
 
     exec_parser = subparsers.add_parser("exec", help="Execute server console command")
     exec_parser.add_argument("cmd", nargs="+", help="Command string to execute")
@@ -605,14 +649,21 @@ def main():
     subparsers.add_parser("stop", help="Stop the server")
     subparsers.add_parser("status", help="Check server status")
 
-    args = parser.parse_args()
+    args = parser.parse_args(_normalize_argv(argv))
 
     if args.daemon:
         run_command_daemon(args.daemon)
         return
 
     if args.command == "start":
-        start_server(timeout=args.timeout, offline=args.offline, exe_path=args.exe)
+        start_server(
+            timeout=args.timeout,
+            offline=args.offline,
+            exe_path=args.exe,
+            port=args.port,
+            custom_settings=args.custom_settings,
+            extra_args=args.extra_args,
+        )
     elif args.command == "exec":
         execute_command(" ".join(args.cmd))
     elif args.command == "stop":
