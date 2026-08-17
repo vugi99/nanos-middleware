@@ -13,6 +13,33 @@ from support import SandboxTestCase
 import client
 
 
+class SplitWindowsArgsTests(unittest.TestCase):
+    def test_empty_and_none(self):
+        self.assertEqual(client.split_windows_args(""), [])
+        self.assertEqual(client.split_windows_args(None), [])
+
+    def test_list_passthrough(self):
+        self.assertEqual(client.split_windows_args(["-a", "-b"]), ["-a", "-b"])
+
+    def test_standard_flags(self):
+        self.assertEqual(
+            client.split_windows_args("-windowed -ResX=1280 -ResY=720 -nosound"),
+            ["-windowed", "-ResX=1280", "-ResY=720", "-nosound"],
+        )
+
+    def test_preserves_windows_backslashes_in_paths(self):
+        self.assertEqual(
+            client.split_windows_args(r'-logfile="C:\Program Files\nanos\log.txt" -windowed'),
+            [r"-logfile=C:\Program Files\nanos\log.txt", "-windowed"],
+        )
+
+    def test_quoted_values_with_spaces(self):
+        self.assertEqual(
+            client.split_windows_args('-custom_flag="value with spaces" -d3d11'),
+            ["-custom_flag=value with spaces", "-d3d11"],
+        )
+
+
 class ResolveClientPathTests(unittest.TestCase):
     def test_explicit_existing_path(self):
         with patch("client.os.path.exists", return_value=True):
