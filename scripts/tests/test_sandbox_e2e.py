@@ -127,8 +127,8 @@ class SandboxE2ETests(SandboxTestCase):
         self.assertTrue(state["server_ready"])
 
         # Console command round trip through the authenticated IPC daemon.
-        ok, output = exec_until_ok("lua_run print(42)")
-        self.assertTrue(ok)
+        ok, output = exec_until_output_contains("lua_run print(42)", "[stub-echo]")
+        self.assertTrue(ok, "current-session IPC daemon never became ready")
         self.assertIn("[stub-echo] lua_run print(42)", output)
 
         # Status reports RUNNING with state metadata.
@@ -237,6 +237,46 @@ class SandboxE2ETests(SandboxTestCase):
             )
         self.assertFalse(ok)
         self.assertIn("Timed out", buf.getvalue())
+
+        with redirect_stdout(io.StringIO()):
+            server.stop_server()
+
+    def test_extra_args_and_custom_settings_and_port(self):
+        with redirect_stdout(io.StringIO()):
+            self.assertTrue(
+                server.start_server(
+                    timeout=0,
+                    port=7020,
+                    custom_settings="dev_mode=true",
+                    extra_args="--enable_unsafe_libs --map 'test map'",
+                )
+            )
+        with open(server.PID_FILE) as f:
+            pid = int(f.read().strip())
+        self.assertTrue(wait_for_detection(pid))
+
+        # Check server_state.json persistence
+        with open(server.STATE_FILE, encoding="utf-8") as f:
+            state = json.load(f)
+        self.assertEqual(state.get("port"), 7020)
+        self.assertEqual(state.get("custom_settings"), "dev_mode=true")
+        self.assertEqual(state.get("extra_args"), "--enable_unsafe_libs --map 'test map'")
+        self.assertIn("--port", state.get("cmd", []))
+        self.assertIn("7020", state.get("cmd", []))
+        self.assertIn("--custom_settings", state.get("cmd", []))
+        self.assertIn("dev_mode=true", state.get("cmd", []))
+        self.assertIn("--enable_unsafe_libs", state.get("cmd", []))
+        self.assertIn("--map", state.get("cmd", []))
+        self.assertIn("test map", state.get("cmd", []))
+
+        # Status output includes port, custom settings, and extra args
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.assertTrue(server.server_status())
+        status_text = buf.getvalue()
+        self.assertIn("Port: 7020", status_text)
+        self.assertIn("Custom Settings: 'dev_mode=true'", status_text)
+        self.assertIn("Extra Args: '--enable_unsafe_libs --map 'test map''", status_text)
 
         with redirect_stdout(io.StringIO()):
             server.stop_server()

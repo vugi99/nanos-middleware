@@ -59,6 +59,22 @@ def cleanup():
         client.stop_clients()
 
 
+def _normalize_argv(argv=None):
+    if argv is None:
+        argv = sys.argv[1:]
+    normalized = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg in ("--server-extra-args", "--client-extra-args", "--server-custom-settings") and i + 1 < len(argv):
+            normalized.append(f"{arg}={argv[i+1]}")
+            i += 2
+        else:
+            normalized.append(arg)
+            i += 1
+    return normalized
+
+
 def main():
     parser = argparse.ArgumentParser(description="Live end-to-end middleware test (real server + client)")
     parser.add_argument("--offline", dest="offline", action="store_true", default=True, help="Start the server in offline mode (default: on)")
@@ -67,7 +83,11 @@ def main():
     parser.add_argument("--client-exe", default=os.environ.get("NANOS_TEST_CLIENT_EXE"), help="Path to NanosWorld.exe (default: Steam install path)")
     parser.add_argument("--connect", default="127.0.0.1:7777", help="Server address for the client (default: 127.0.0.1:7777)")
     parser.add_argument("--timeout", type=int, default=int(os.environ.get("NANOS_TEST_LIVE_TIMEOUT", "300")), help="Process auto-stop timeout in seconds (default: 300)")
-    args = parser.parse_args()
+    parser.add_argument("--server-port", type=int, default=None, help="Optional server UDP port override")
+    parser.add_argument("--server-custom-settings", default=None, help="Optional server custom settings string")
+    parser.add_argument("--server-extra-args", default="", help="Optional server extra CLI arguments")
+    parser.add_argument("--client-extra-args", default="", help="Optional client extra CLI arguments")
+    args = parser.parse_args(_normalize_argv())
 
     print("=== Live E2E: Nanos World Middleware ===")
     print(f"Platform: {sys.platform}")
@@ -83,7 +103,14 @@ def main():
         with zero_packages_config_toml():
             print("\n[1/5] Starting server (zero packages loaded)...")
             with redirect_stdout(io.StringIO()):
-                ok = server.start_server(timeout=args.timeout, offline=args.offline, exe_path=args.server_exe)
+                ok = server.start_server(
+                    timeout=args.timeout,
+                    offline=args.offline,
+                    exe_path=args.server_exe,
+                    port=args.server_port,
+                    custom_settings=args.server_custom_settings,
+                    extra_args=args.server_extra_args,
+                )
             if not check("server start", ok):
                 return 1
 
@@ -96,10 +123,20 @@ def main():
             print("[3/5] Starting light client...")
             with redirect_stdout(io.StringIO()):
                 ok = client.start_client(
-                    connect=args.connect, light=True, count=1, client_path=args.client_exe, timeout=args.timeout
+                    connect=args.connect,
+                    light=True,
+                    count=1,
+                    client_path=args.client_exe,
+                    timeout=args.timeout,
+                    extra_args=args.client_extra_args,
                 )
             if not check("client start", ok):
                 return 1
+
+            if args.client_extra_args:
+                clients_state = client.load_clients_state()
+                if clients_state:
+                    check("clients.json records extra_args", clients_state[0].get("extra_args") == args.client_extra_args)
 
             print("[4/5] Waiting for client_connected signal...")
             with redirect_stdout(io.StringIO()):

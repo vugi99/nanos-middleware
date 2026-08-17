@@ -69,13 +69,32 @@ def exec_command(command_str):
     return ok, buf.getvalue()
 
 
+def _normalize_argv(argv=None):
+    if argv is None:
+        argv = sys.argv[1:]
+    normalized = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg in ("--extra-args", "--custom-settings") and i + 1 < len(argv):
+            normalized.append(f"{arg}={argv[i+1]}")
+            i += 2
+        else:
+            normalized.append(arg)
+            i += 1
+    return normalized
+
+
 def main():
     parser = argparse.ArgumentParser(description="Live server-only end-to-end middleware test (real server, no client)")
     parser.add_argument("--offline", dest="offline", action="store_true", default=True, help="Start the server in offline mode (default: on)")
     parser.add_argument("--online", dest="offline", action="store_false", help="Start the server with Steam mode enabled")
     parser.add_argument("--server-exe", default=os.environ.get("NANOS_TEST_SERVER_EXE"), help="Path to NanosWorldServer.sh/.exe (default: auto-detect in workspace root)")
     parser.add_argument("--timeout", type=int, default=int(os.environ.get("NANOS_TEST_SERVER_TIMEOUT", "300")), help="Process auto-stop timeout in seconds (default: 300)")
-    args = parser.parse_args()
+    parser.add_argument("--port", type=int, default=None, help="Optional server UDP port override")
+    parser.add_argument("--custom-settings", dest="custom_settings", default=None, help="Optional custom settings string")
+    parser.add_argument("--extra-args", default="", help="Optional extra CLI arguments")
+    args = parser.parse_args(_normalize_argv())
 
     print("=== Server E2E: Nanos World Middleware (server only) ===")
     print(f"Platform: {sys.platform}")
@@ -90,7 +109,14 @@ def main():
         with zero_packages_config_toml():
             print("\n[1/6] Starting server (zero packages loaded)...")
             with redirect_stdout(io.StringIO()):
-                ok = server.start_server(timeout=args.timeout, offline=args.offline, exe_path=args.server_exe)
+                ok = server.start_server(
+                    timeout=args.timeout,
+                    offline=args.offline,
+                    exe_path=args.server_exe,
+                    port=args.port,
+                    custom_settings=args.custom_settings,
+                    extra_args=args.extra_args,
+                )
             if not check("server start", ok):
                 return 1
 
@@ -109,6 +135,16 @@ def main():
                 check("signals.json reports server running", state.get("server_running") is True)
                 check("signals.json reports server_ready", state.get("server_ready") is True)
 
+            if os.path.exists(server.STATE_FILE):
+                with open(server.STATE_FILE, encoding="utf-8") as f:
+                    srv_state = json.load(f)
+                if args.port is not None:
+                    check("server_state.json records port", srv_state.get("port") == args.port)
+                if args.custom_settings is not None:
+                    check("server_state.json records custom_settings", srv_state.get("custom_settings") == args.custom_settings)
+                if args.extra_args:
+                    check("server_state.json records extra_args", srv_state.get("extra_args") == args.extra_args)
+
             print("[4/6] Checking server status...")
             buf = io.StringIO()
             with redirect_stdout(buf):
@@ -118,6 +154,12 @@ def main():
             with open(server.PID_FILE) as f:
                 pid = f.read().strip()
             check("server status shows PID", pid in status_output, f"pid {pid}")
+            if args.port is not None:
+                check("server status shows port", f"Port: {args.port}" in status_output)
+            if args.custom_settings is not None:
+                check("server status shows custom settings", f"Custom Settings: '{args.custom_settings}'" in status_output)
+            if args.extra_args:
+                check("server status shows extra args", f"Extra Args: '{args.extra_args}'" in status_output)
 
             print("[5/6] Executing built-in console commands via IPC...")
             ok, output = exec_command("players")
