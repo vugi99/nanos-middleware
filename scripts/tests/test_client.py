@@ -63,6 +63,19 @@ class ResolveClientPathTests(unittest.TestCase):
             with patch("client.os.path.exists", side_effect=lambda p: p == expected):
                 self.assertEqual(client.resolve_client_path(), expected)
 
+    def test_regular_install_is_preferred_over_playtest_install(self):
+        regular = "/mnt/d/Program Files (x86)/Steam/steamapps/common/nanos-world/NanosWorld.exe"
+        playtest = client.PLAYTEST_CLIENT_PATH_WSL
+        with patch("client.sys.platform", "linux"):
+            with patch("client.os.path.exists", side_effect=lambda p: p in {regular, playtest}):
+                self.assertEqual(client.resolve_client_path(), regular)
+
+    def test_playtest_install_used_when_regular_install_is_missing(self):
+        expected = client.PLAYTEST_CLIENT_PATH_WSL
+        with patch("client.sys.platform", "linux"):
+            with patch("client.os.path.exists", side_effect=lambda p: p == expected):
+                self.assertEqual(client.resolve_client_path(), expected)
+
     def test_default_windows_path(self):
         with patch("client.sys.platform", "win32"):
             self.assertEqual(client.resolve_client_path(), client.DEFAULT_CLIENT_PATH_WIN)
@@ -365,7 +378,10 @@ class StartClientTests(SandboxTestCase):
                                 self.assertTrue(res)
 
                                 cmd = mock_popen.call_args_list[0][0][0]
-                                self.assertEqual(cmd, ["/tmp/NanosWorld.exe", "+connect", "127.0.0.1:7777", "-nullrhi", "-log"])
+                                self.assertEqual(
+                                    cmd,
+                                    ["/tmp/NanosWorld.exe", "-playtest", "+connect", "127.0.0.1:7777", "-nullrhi", "-log"],
+                                )
 
 
 if __name__ == "__main__":
