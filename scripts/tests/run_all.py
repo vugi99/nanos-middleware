@@ -19,7 +19,7 @@ TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 if TESTS_DIR not in sys.path:
     sys.path.insert(0, TESTS_DIR)
 
-import support  # noqa: F401  (bootstraps sys.path for the middleware modules)
+import support  # noqa: E402, F401  (bootstraps sys.path for the middleware modules)
 
 
 def main():

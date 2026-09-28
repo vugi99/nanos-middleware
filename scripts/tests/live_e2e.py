@@ -35,12 +35,11 @@ from contextlib import redirect_stdout
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import support  # noqa: F401  (bootstraps sys.path for the middleware modules)
-from support import zero_packages_config_toml
-
 import client
 import read_logs
 import server
 import signals
+from support import zero_packages_config_toml
 
 FAILURES = []
 

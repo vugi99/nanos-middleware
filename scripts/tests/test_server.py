@@ -8,9 +8,15 @@ from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from support import IS_WINDOWS, SandboxTestCase, spawn_stub_process, without_env, write_state_file
-
+import support  # noqa: F401  (adds scripts/ to sys.path)
 import server
+from support import (
+    IS_WINDOWS,
+    SandboxTestCase,
+    spawn_stub_process,
+    without_env,
+    write_state_file,
+)
 
 
 class IsWslTests(unittest.TestCase):

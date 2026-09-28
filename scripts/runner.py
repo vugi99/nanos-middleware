@@ -19,12 +19,14 @@ Usage:
   python3 runner.py logs [--target server|client|all] [--lines 50] [--grep PATTERN]
 """
 
-import sys
 import argparse
-import server
+import sys
+
 import client
 import read_logs
+import server
 import signals
+
 
 def _normalize_argv(argv=None):
     if argv is None:

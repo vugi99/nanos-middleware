@@ -13,13 +13,13 @@ Internal Behaviors & Architecture:
 - Features: Line count limiting (--lines N), case-insensitive substring filtering (--grep PATTERN), and file listing (--list).
 """
 
-import os
-import sys
-import glob
-import time
-import re
 import argparse
+import glob
+import os
+import re
 import subprocess
+import sys
+import time
 
 TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
 
@@ -205,15 +205,15 @@ def read_log_file(filepath, lines=50, grep_pattern=None, since=None):
             all_lines = f.readlines()
 
         if since_key is not None:
-            all_lines = [l for l in all_lines if _line_matches_since(l, since_key)]
+            all_lines = [line for line in all_lines if _line_matches_since(line, since_key)]
 
         if grep_pattern:
             pattern_lower = grep_pattern.lower()
-            all_lines = [l for l in all_lines if pattern_lower in l.lower()]
+            all_lines = [line for line in all_lines if pattern_lower in line.lower()]
 
         output_lines = all_lines[-lines:] if lines > 0 else all_lines
-        for l in output_lines:
-            sys.stdout.write(l)
+        for line in output_lines:
+            sys.stdout.write(line)
     except Exception as e:
         print(f"Error reading log file: {e}")
 

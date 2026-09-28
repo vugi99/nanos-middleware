@@ -19,16 +19,16 @@ import unittest
 import warnings
 from contextlib import redirect_stdout
 
+import support  # noqa: F401  (adds scripts/ to sys.path)
+import server
+import signals
+from support import IS_WINDOWS, SandboxTestCase, make_stub_server
+
 # start_server() intentionally leaves the server stdout file and the detached
 # IPC daemon subprocess handles unclosed (the daemon keeps writing to the log
 # after the spawning Python process exits - see server.start_server). Silence
 # the resulting interpreter-level ResourceWarnings in this tier.
 warnings.filterwarnings("ignore", category=ResourceWarning)
-
-from support import IS_WINDOWS, SandboxTestCase, make_stub_server
-
-import server
-import signals
 
 
 def wait_for_detection(pid, attempts=50, delay=0.1):

@@ -8,9 +8,9 @@ from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from support import SandboxTestCase, without_env
-
+import support  # noqa: F401  (adds scripts/ to sys.path)
 import read_logs
+from support import SandboxTestCase, without_env
 
 
 def _touch(path, content="x"):
