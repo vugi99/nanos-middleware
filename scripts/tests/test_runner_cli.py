@@ -9,9 +9,9 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
-from support import SCRIPTS_DIR
-
+import support  # noqa: F401  (adds scripts/ to sys.path)
 import runner
+from support import SCRIPTS_DIR
 
 
 def run_cli(argv):

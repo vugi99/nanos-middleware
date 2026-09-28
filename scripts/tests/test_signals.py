@@ -8,9 +8,14 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
-from support import SandboxTestCase, sample_log_lines, write_server_log, write_state_file
-
+import support  # noqa: F401  (adds scripts/ to sys.path)
 import signals
+from support import (
+    SandboxTestCase,
+    sample_log_lines,
+    write_server_log,
+    write_state_file,
+)
 
 
 class ParseSignalsTests(SandboxTestCase):

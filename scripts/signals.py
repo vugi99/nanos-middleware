@@ -30,12 +30,12 @@ Exit codes (wait): 0 when all requested signals are satisfied, 1 on timeout
 or when the server is not running, 2 on usage errors (e.g. no condition given).
 """
 
-import os
-import sys
-import json
-import time
-import re
 import argparse
+import json
+import os
+import re
+import sys
+import time
 
 SIGNALS_FILE = os.path.join(".logs", "signals.json")
 

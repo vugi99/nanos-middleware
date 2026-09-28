@@ -1,0 +1,36 @@
+name: Ruff
+
+on:
+  push:
+    paths:
+      - "scripts/**"
+      - "pyproject.toml"
+      - ".github/workflows/ruff.yml"
+  pull_request:
+    paths:
+      - "scripts/**"
+      - "pyproject.toml"
+      - ".github/workflows/ruff.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Python lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.x"
+
+      - name: Install Ruff
+        run: python -m pip install ruff==0.16.9
+
+      - name: Run Ruff
+        run: ruff check --output-format=github scripts

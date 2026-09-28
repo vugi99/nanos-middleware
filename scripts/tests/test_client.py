@@ -8,9 +8,9 @@ from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from support import SandboxTestCase
-
+import support  # noqa: F401  (adds scripts/ to sys.path)
 import client
+from support import SandboxTestCase
 
 
 class SplitWindowsArgsTests(unittest.TestCase):
