@@ -34,7 +34,7 @@ For full operational rules (single-instance constraints, client log flushing, si
 - **Python 3.x** on `PATH`. No external pip dependencies required.
 - **Nanos World Server**: server executable in the workspace root (`NanosWorldServer.sh` / `NanosWorldServer` on Linux/WSL, `NanosWorldServer.exe` on Windows).
 - **`agent-tools` package (mandatory for development)**: must be listed in the server's `Config.toml` `[game].packages`. It provides the `lua_run` / `client_lua_run` console commands and the client "ready" handshake that `signals wait --client-ready` relies on.
-- **Nanos World Client (Windows)** — for client management only: installed via Steam at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world\NanosWorld.exe`. When running under WSL, the middleware resolves `/mnt/c/...` paths and rewrites loopback connect targets to the WSL2 VM IP automatically.
+- **Nanos World Client (Windows)** — for client management only: installed via Steam at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world\NanosWorld.exe`, or at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world-playtest\NanosWorld.exe` for playtest-only accounts. The middleware prefers the regular install and falls back to the playtest install. Client launches include `-playtest`. When running under WSL, the middleware resolves `/mnt/c/...` paths and rewrites loopback connect targets to the WSL2 VM IP automatically.
 
 ---
 
@@ -84,6 +84,14 @@ python3 nanos-middleware/scripts/runner.py logs --clean
 
 > **Client logs (single-client only, last resort).** `logs --target client` exists but is a last resort: Unreal Engine buffers client log output in memory, files are frequently 0 bytes/incomplete while a client runs, and reading does not work for multiple clients. A graceful `client stop` forces a flush, so a **single** client's log is usually complete after `client stop` (force-kill still loses output). Prefer server-side capture (`clogs-bridge`) or `client_lua_run` round-trips (results echo back to the server console).
 
+The server uses the Playtest App ID by default. To start it with the normal game App ID, pass the server option through `--extra-args`:
+
+```bash
+python3 nanos-middleware/scripts/runner.py server start --extra-args '--steam_app "game"'
+```
+
+Steam launch options can add `-playtest` outside the middleware, so check the account's configured options when diagnosing App ID behavior.
+
 See [AGENTS.md](AGENTS.md) for the complete command reference and operational rules.
 
 ---
@@ -103,7 +111,7 @@ The middleware ships with a cross-platform test suite built exclusively on the P
 
 - **Python 3.x** on `PATH` in both environments (WSL and Windows PowerShell).
 - **Nanos World Server**: server executable in the workspace root (`NanosWorldServer.sh` / `NanosWorldServer` on Linux/WSL, `NanosWorldServer.exe` on Windows). Required for the live tiers (`server_e2e.py`, `live_e2e.py`).
-- **Nanos World Client (Windows)**: installed via Steam at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world\NanosWorld.exe`. Required for the `live_e2e.py` tier only — even when running the tests from WSL, the client process runs on the **Windows host**; the middleware resolves `/mnt/c/...` paths and rewrites loopback connects to the WSL2 VM IP automatically.
+- **Nanos World Client (Windows)**: installed via Steam at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world\NanosWorld.exe`, or at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world-playtest\NanosWorld.exe` for playtest-only accounts. Required for the `live_e2e.py` tier only — even when running the tests from WSL, the client process runs on the **Windows host**; the middleware resolves `/mnt/c/...` paths and rewrites loopback connects to the WSL2 VM IP automatically.
 
 ### Quick Start — Unit & Sandbox Tests (no server needed)
 

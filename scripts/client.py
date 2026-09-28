@@ -3,8 +3,9 @@
 Client Management Tool for Nanos World Client (WSL & Windows Bridge).
 
 Internal Behaviors & Architecture:
-- Spawns NanosWorld.exe (default: C:\\Program Files (x86)\\Steam\\steamapps\\common\\nanos-world\\NanosWorld.exe
-  or /mnt/c/Program Files (x86)/Steam/steamapps/common/nanos-world/NanosWorld.exe in WSL).
+- Spawns NanosWorld.exe from the regular Steam install, falling back to the
+  nanos-world-playtest install for playtest-only accounts.
+- Adds -playtest to client launches by default.
 - Supports lightweight debugging clients using -nullrhi -log (disables rendering pipeline).
 - WSL2 Networking:
   - Nanos World game traffic runs over UDP. WSL2 `localhost` forwarding relays
@@ -35,7 +36,9 @@ import argparse
 import subprocess
 
 DEFAULT_CLIENT_PATH_WIN = r"C:\Program Files (x86)\Steam\steamapps\common\nanos-world\NanosWorld.exe"
+PLAYTEST_CLIENT_PATH_WIN = r"C:\Program Files (x86)\Steam\steamapps\common\nanos-world-playtest\NanosWorld.exe"
 DEFAULT_CLIENT_PATH_WSL = r"/mnt/c/Program Files (x86)/Steam/steamapps/common/nanos-world/NanosWorld.exe"
+PLAYTEST_CLIENT_PATH_WSL = r"/mnt/c/Program Files (x86)/Steam/steamapps/common/nanos-world-playtest/NanosWorld.exe"
 CLIENTS_STATE_FILE = os.path.join(".logs", "clients.json")
 
 WM_CLOSE = 0x0010
@@ -77,17 +80,21 @@ def resolve_client_path(client_path=None):
             return resolved
         return client_path
 
-    if sys.platform != "win32":
-        if os.path.exists(DEFAULT_CLIENT_PATH_WSL):
-            return DEFAULT_CLIENT_PATH_WSL
-        # Fallback check on drive letters
-        for drive in ['c', 'd', 'e']:
-            alt = f"/mnt/{drive}/Program Files (x86)/Steam/steamapps/common/nanos-world/NanosWorld.exe"
-            if os.path.exists(alt):
-                return alt
-        return DEFAULT_CLIENT_PATH_WSL
-    else:
+    if sys.platform == "win32":
+        if os.path.exists(DEFAULT_CLIENT_PATH_WIN):
+            return DEFAULT_CLIENT_PATH_WIN
+        if os.path.exists(PLAYTEST_CLIENT_PATH_WIN):
+            return PLAYTEST_CLIENT_PATH_WIN
         return DEFAULT_CLIENT_PATH_WIN
+
+    # Prefer a regular game install on any mounted Steam drive. Accounts with
+    # access only to the playtest install use its separate Steam library path.
+    for game_dir in ("nanos-world", "nanos-world-playtest"):
+        for drive in ("c", "d", "e"):
+            candidate = f"/mnt/{drive}/Program Files (x86)/Steam/steamapps/common/{game_dir}/NanosWorld.exe"
+            if os.path.exists(candidate):
+                return candidate
+    return DEFAULT_CLIENT_PATH_WSL
 
 def ensure_logs_dir():
     os.makedirs(".logs", exist_ok=True)
@@ -334,12 +341,15 @@ def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None
     spawned = []
 
     for i in range(count):
-        cmd = [exe_path, "+connect", resolved_connect]
+        parsed_extra = split_windows_args(extra_args) if extra_args else []
+        cmd = [exe_path]
+        if not any(arg.casefold() == "-playtest" for arg in parsed_extra):
+            cmd.append("-playtest")
+        cmd.extend(["+connect", resolved_connect])
         if light:
             cmd.extend(['-nullrhi', '-log'])
 
-        if extra_args:
-            parsed_extra = split_windows_args(extra_args)
+        if parsed_extra:
             cmd.extend(parsed_extra)
 
         print(f"Spawning client #{i+1}: {' '.join(cmd)}" + (f" (Timeout: {timeout}s)" if timeout > 0 else ""))
