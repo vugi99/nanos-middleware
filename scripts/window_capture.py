@@ -1,0 +1,114 @@
+"""Scoped native game/CEF window screenshots on Windows and WSL.
+
+WSL needs a Windows Python interpreter (NAT_WINDOWS_PYTHON may name it).
+Only windows owned by tracked client launchers or their descendants are exposed.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import client
+
+
+class CaptureError(RuntimeError):
+    """A native window operation could not be completed."""
+
+
+def _positive_int(value, name):
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise CaptureError(f"{name} must be a positive integer")
+    return value
+
+
+def _tracked_pids(client_pid):
+    tracked = {entry.get("pid") for entry in client.load_clients_state()
+               if isinstance(entry, dict) and isinstance(entry.get("pid"), int)
+               and not isinstance(entry.get("pid"), bool) and entry["pid"] > 0}
+    if client_pid is not None:
+        _positive_int(client_pid, "client PID")
+        if client_pid not in tracked:
+            raise CaptureError(f"Client PID {client_pid} is not tracked by middleware")
+        return [client_pid]
+    if not tracked:
+        raise CaptureError("No tracked clients; start a client through middleware first")
+    return sorted(tracked)
+
+
+def _windows_path(path):
+    if sys.platform == "win32":
+        return str(path)
+    try:
+        result = subprocess.run(["wslpath", "-w", str(path)], capture_output=True,
+                                text=True, timeout=5, check=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise CaptureError("Native screenshots require Windows or WSL with wslpath") from exc
+    return result.stdout.strip()
+
+
+def _python_command(python_exe=None):
+    if sys.platform == "win32":
+        return [python_exe or os.environ.get("NAT_WINDOWS_PYTHON") or sys.executable]
+    configured = python_exe or os.environ.get("NAT_WINDOWS_PYTHON")
+    if configured:
+        return [client.to_wsl_path(configured)]
+    found = shutil.which("python.exe")
+    if found:
+        return [found]
+    # Common standalone installation paths; no dependency on a specific version.
+    candidates = sorted(Path("/mnt/c").glob("Python*/python.exe"), reverse=True)
+    if candidates:
+        return [str(candidates[0])]
+    raise CaptureError("Windows Python is required for screenshots; set NAT_WINDOWS_PYTHON to python.exe")
+
+
+def _call_host(request, timeout, python_exe):
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= 120:
+        raise CaptureError("Timeout must be between 0 and 120 seconds")
+    request = {**request, "timeout": max(0.1, timeout - 2)}
+    script = Path(__file__).resolve().with_name("windows_capture_host.py")
+    command = _python_command(python_exe) + [_windows_path(script)]
+    try:
+        result = subprocess.run(command, input=json.dumps(request), capture_output=True,
+                                text=True, timeout=timeout, encoding="utf-8")
+    except subprocess.TimeoutExpired as exc:
+        raise CaptureError("Native window operation timed out; the target may be unresponsive") from exc
+    except OSError as exc:
+        raise CaptureError(f"Could not run Windows Python: {exc}") from exc
+    try:
+        reply = json.loads(result.stdout)
+    except (TypeError, ValueError) as exc:
+        raise CaptureError(f"Windows capture helper failed: {result.stderr.strip()[:1000]}") from exc
+    if result.returncode or not isinstance(reply, dict) or not reply.get("ok"):
+        reason = reply.get("error", "invalid response") if isinstance(reply, dict) else "invalid response"
+        raise CaptureError(f"Windows capture helper: {reason}")
+    return reply["result"]
+
+
+def list_windows(client_pid=None, timeout=15, python_exe=None):
+    """Return visible native windows scoped to tracked clients and their children."""
+    return _call_host({"action": "list", "roots": _tracked_pids(client_pid)}, timeout, python_exe)
+
+
+def capture_window(output, client_pid=None, hwnd=None, kind="game", timeout=15, python_exe=None):
+    """Capture one native window with PrintWindow, refusing ambiguous selection.
+
+    kind is game, devtools, or any; an explicit hwnd overrides kind selection.
+    Output includes native borders. Minimized windows must be restored manually.
+    """
+    roots = _tracked_pids(client_pid)
+    if hwnd is not None:
+        _positive_int(hwnd, "window handle")
+    if kind not in ("game", "devtools", "any"):
+        raise CaptureError("Window kind must be game, devtools, or any")
+    path = Path(output).expanduser().resolve()
+    if path.suffix.lower() != ".png":
+        raise CaptureError("Screenshot output must use the .png extension")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    result = _call_host({"action": "capture", "roots": roots, "hwnd": hwnd,
+                         "kind": kind, "output": _windows_path(path)}, timeout, python_exe)
+    result["output"] = str(path)
+    return result

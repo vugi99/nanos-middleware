@@ -2,7 +2,7 @@
 
 Python middleware for running the **Nanos World** Server and Client through a single command-line interface.
 
-The middleware lets AI agents and developers control the Nanos World Server and Client processes, execute console commands (`package reload all`, `lua_run`, `client_lua_run`), wait on deterministic runtime signals (instead of guessing sleep durations), spawn lightweight debugging clients, enforce single-instance constraints, and read game logs.
+The middleware lets AI agents and developers control the Nanos World Server and Client processes, execute console commands (`package reload all`, `lua_run`, `client_lua_run`), wait on deterministic runtime signals (instead of guessing sleep durations), spawn lightweight debugging clients, enforce single-instance constraints, inspect WebUIs, capture Windows client windows, and read game logs.
 
 Two setups are supported:
 
@@ -17,10 +17,12 @@ Two setups are supported:
 
 | Module | Responsibility |
 |--------|----------------|
-| `runner.py` | Unified CLI entry point (server / client / signals / logs subcommands) |
+| `runner.py` | Unified CLI entry point (server / client / signals / logs / webui / windows subcommands) |
 | `server.py` | Nanos World Server lifecycle: start, stop, status, console command execution via an authenticated IPC daemon (`127.0.0.1:28888`), single-instance enforcement, and auto-stop timeout |
 | `client.py` | Nanos World Client lifecycle: spawn lightweight debugging clients (`-nullrhi -log`), WSL2 networking (`+connect` IP rewriting), real-PID resolution, graceful shutdown |
-| `signals.py` | Deterministic runtime signal detection (`server_started`, `steam_connected`, `server_ready`, `client_connected`, `client_disconnected`) and `signals wait` blocking |
+| `signals.py` | Deterministic runtime signal detection (`server_started`, `steam_connected`, `server_ready`, `client_connected`, `client_ready`, `client_disconnected`) and `signals wait` blocking |
+| `webui.py` | Requests to the runtime package for WebUI listing, DOM inspection, JavaScript expression evaluation, and DevTools windows |
+| `window_capture.py` / `windows_capture_host.py` | Windows client window discovery and PNG screenshots, with process ownership checks |
 | `read_logs.py` | Server/client log discovery, tailing, grep filtering, `--since` timestamp filtering, and cleanup with 0-byte/archived-log fallbacks |
 
 The middleware is designed to be run from the **Nanos World Server root directory** (the workspace root), where it writes state and logs to `.logs/` and auto-detects the server executable (`NanosWorldServer.sh` / `NanosWorldServer.exe`).
@@ -33,7 +35,8 @@ For full operational rules (single-instance constraints, client log flushing, si
 
 - **Python 3.x** on `PATH`. No external pip dependencies required.
 - **Nanos World Server**: server executable in the workspace root (`NanosWorldServer.sh` / `NanosWorldServer` on Linux/WSL, `NanosWorldServer.exe` on Windows).
-- **`agent-tools` package (mandatory for development)**: must be listed in the server's `Config.toml` `[game].packages`. It provides the `lua_run` / `client_lua_run` console commands and the client "ready" handshake that `signals wait --client-ready` relies on.
+- **`middleware` runtime package (mandatory for NAT runtime work)**: install in `Packages/middleware/` and list it in server `Config.toml` `[game].packages`. It provides the client readiness handshake and the WebUI inspection bridge.
+- **`agent-tools` package (optional, highly recommended)**: load it for `lua_run` / `client_lua_run` diagnostics. Readiness and WebUI inspection work without it.
 - **Nanos World Client (Windows)** — for client management only: installed via Steam at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world\NanosWorld.exe`, or at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world-playtest\NanosWorld.exe` for playtest-only accounts. The middleware prefers the regular install and falls back to the playtest install. Client launches include `-playtest`. When running under WSL, the middleware resolves `/mnt/c/...` paths and rewrites loopback connect targets to the WSL2 VM IP automatically.
 
 ---
@@ -46,7 +49,7 @@ Clone the repository into your Nanos World Server root directory:
 git clone https://github.com/vugi99/nanos-middleware.git <NanosServer>/nanos-middleware
 ```
 
-No other setup is required — the middleware is a self-contained Python package with no pip dependencies.
+The Python runner has no pip dependencies. Install the companion runtime package in `Packages/middleware/` and add `"middleware"` to `Config.toml` `[game].packages` before using client readiness or WebUI inspection.
 
 ---
 
@@ -63,7 +66,7 @@ python3 nanos-middleware/scripts/runner.py server exec "<command>" --wait-for "S
 python3 nanos-middleware/scripts/runner.py server stop
 
 # Client lifecycle
-python3 nanos-middleware/scripts/runner.py client start [--timeout 600] [--light] [--count N] [--connect 127.0.0.1:7777] [--extra-args "ARGS"]
+python3 nanos-middleware/scripts/runner.py client start [--timeout 600] [--light | --full] [--count N] [--connect 127.0.0.1:7777] [--extra-args "ARGS"]
 python3 nanos-middleware/scripts/runner.py client status
 python3 nanos-middleware/scripts/runner.py client stop
 python3 nanos-middleware/scripts/runner.py client cache-clear --package <package_name>   # force re-download of one package
@@ -93,6 +96,32 @@ python3 nanos-middleware/scripts/runner.py server start --extra-args '--steam_ap
 Steam launch options can add `-playtest` outside the middleware, so check the account's configured options when diagnosing App ID behavior.
 
 See [AGENTS.md](AGENTS.md) for the complete command reference and operational rules.
+
+---
+
+## WebUI Inspection and Native Window Capture
+
+The mandatory `middleware` runtime package supplies the WebUI bridge. Wait for `signals wait --client-ready` before requests. Use `exec "players"` to find a player ID and `webui list` to find that player's UI IDs. These are distinct from Windows process IDs and window handles.
+
+```bash
+python3 nanos-middleware/scripts/runner.py webui list --player 1
+python3 nanos-middleware/scripts/runner.py webui inspect --player 1 --ui 7
+python3 nanos-middleware/scripts/runner.py webui eval --player 1 --ui 7 --expression 'document.title'
+python3 nanos-middleware/scripts/runner.py webui open-devtools --player 1 --ui 7
+python3 nanos-middleware/scripts/runner.py webui close-devtools --player 1 --ui 7
+
+# Use the launcher PID from client status; select an HWND from windows list.
+python3 nanos-middleware/scripts/runner.py windows list --pid 1234
+python3 nanos-middleware/scripts/runner.py windows screenshot --pid 1234 --hwnd 5678 --output /tmp/client.png
+# Alternatively select an unambiguous window by kind.
+python3 nanos-middleware/scripts/runner.py windows screenshot --pid 1234 --kind game --output /tmp/game.png
+```
+
+- WebUI requests support bounded JSON results and errors, including Promise expressions for `eval`; use `--timeout` to bound waiting. Keep expressions and results small. Run evaluation only on trusted development servers.
+- Light clients run CEF, so DOM inspection and native DevTools windows work without game rendering. They cannot produce a game screenshot, and auto-resizing UI dimensions may be tiny. Use `client start --full` for layout and game-rendering checks. `--client-ready` does not guarantee that every UI has reached its final layout.
+- Window capture is available for Windows clients, natively or through WSL. It uses Windows Python 3 and the standard library; set `NAT_WINDOWS_PYTHON` to the Windows interpreter path if discovery fails. Capture resolves child processes from the launcher PID and validates the selected window belongs to that client.
+- A screenshot needs an unambiguous window: select an HWND from `windows list` or a unique `--kind game|devtools` match. Inspect the PNG to verify visible content.
+- Native DevTools opening and screenshots do not imply remote CDP support. No remote CDP endpoint has been verified for the tested client flags.
 
 ---
 

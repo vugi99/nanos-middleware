@@ -391,7 +391,7 @@ def _log_daemon_error(message):
     except Exception:
         pass
 
-def execute_command(command_str, wait_for=None, wait_timeout=120):
+def execute_command(command_str, wait_for=None, wait_timeout=120, ipc_timeout=5.0):
     """Sends a console command to the running server via authenticated IPC socket.
 
     When `wait_for` is set, after the command's output is captured the middleware
@@ -409,6 +409,7 @@ def execute_command(command_str, wait_for=None, wait_timeout=120):
         print("Error: Server IPC token not found. Please restart the server.")
         return False
 
+    sock = None
     try:
         import read_logs
 
@@ -424,7 +425,8 @@ def execute_command(command_str, wait_for=None, wait_timeout=120):
                 wait_start_offset = os.path.getsize(wait_log_path)
 
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.settimeout(5.0)
+        ipc_deadline = time.monotonic() + ipc_timeout
+        sock.settimeout(ipc_timeout)
         sock.connect(("127.0.0.1", CMD_PORT))
         
         payload = f"{token}\n{command_str}"
@@ -435,11 +437,14 @@ def execute_command(command_str, wait_for=None, wait_timeout=120):
         # Receive until EOF so large command outputs are not truncated.
         response = b""
         while True:
+            remaining = ipc_deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Server command IPC timed out")
+            sock.settimeout(remaining)
             chunk = sock.recv(65536)
             if not chunk:
                 break
             response += chunk
-        sock.close()
 
         print(f"=== Command Output ('{command_str}') ===")
         print(response.decode("utf-8", errors="ignore").strip())
@@ -459,6 +464,9 @@ def execute_command(command_str, wait_for=None, wait_timeout=120):
     except Exception as e:
         print(f"Error executing command via IPC: {e}")
         return False
+    finally:
+        if sock is not None:
+            sock.close()
 
 def start_server(timeout=300, offline=False, exe_path=None, port=None, custom_settings=None, extra_args=""):
     """Enforces single instance, starts NanosWorldServer with IPC stdin daemon and optional port/settings/extra arguments."""
