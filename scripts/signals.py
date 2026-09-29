@@ -9,7 +9,7 @@ Internal Behaviors & Architecture:
     * server_started     -> "SUCCESS  Server started!"
     * steam_connected    -> "SUCCESS  Server successfully connected to Steam!"
     * client_connected   -> "Player '...' has connected!"
-    * client_ready       -> "[agent-tools] Player ready: ..." (client packages loaded + local player available)
+    * client_ready       -> "[middleware] Player ready: ..." (client packages loaded + local player available)
     * client_disconnected-> "Player '...' has disconnected."
 - Connected and ready rosters are counted per player NAME (decremented on
   disconnect), so multiple clients of the SAME account (e.g. a server started
@@ -42,7 +42,7 @@ SIGNALS_FILE = os.path.join(".logs", "signals.json")
 SERVER_STARTED_RE = re.compile(r"SUCCESS\s+Server started!")
 STEAM_CONNECTED_RE = re.compile(r"successfully connected to Steam")
 PLAYER_CONNECTED_RE = re.compile(r"Player '([^']+)'.*has connected!")
-PLAYER_READY_RE = re.compile(r"\[agent-tools\] Player ready: (.+?) \(ID: (\d+)\)")
+PLAYER_READY_RE = re.compile(r"\[middleware\] Player ready: (.+?) \(ID: (\d+)\)")
 PLAYER_DISCONNECTED_RE = re.compile(r"Player '([^']+)'.*has disconnected")
 TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
 
@@ -119,6 +119,9 @@ def parse_signals(log_path):
                     player = PLAYER_CONNECTED_RE.search(line).group(1)
                     last_connected = player
                     roster[player] = roster.get(player, 0) + 1
+                elif "[middleware] Readiness reset" in line:
+                    ready_roster.clear()
+                    ready_by_name.clear()
                 elif PLAYER_READY_RE.search(line):
                     ready_total += 1
                     ready_at = timestamp or ready_at

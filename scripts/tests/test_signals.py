@@ -61,8 +61,8 @@ class ParseSignalsTests(SandboxTestCase):
 
     def test_client_ready_roster(self):
         lines = [
-            "[agent-tools] Player ready: Alice (ID: 1)",
-            "[agent-tools] Player ready: Bob (ID: 2)",
+            "[middleware] Player ready: Alice (ID: 1)",
+            "[middleware] Player ready: Bob (ID: 2)",
             "Player 'Alice' has disconnected.",
         ]
         parsed = signals.parse_signals(write_server_log(self._sandbox_dir, lines))
@@ -72,8 +72,8 @@ class ParseSignalsTests(SandboxTestCase):
 
     def test_client_ready_idempotent_per_player(self):
         lines = [
-            "[agent-tools] Player ready: Alice (ID: 1)",
-            "[agent-tools] Player ready: Alice (ID: 1)",
+            "[middleware] Player ready: Alice (ID: 1)",
+            "[middleware] Player ready: Alice (ID: 1)",
         ]
         parsed = signals.parse_signals(write_server_log(self._sandbox_dir, lines))
         self.assertEqual(parsed["clients_ready"], 1)
@@ -81,8 +81,8 @@ class ParseSignalsTests(SandboxTestCase):
 
     def test_same_name_clients_both_count_ready(self):
         lines = [
-            "[agent-tools] Player ready: Voltaism (ID: 1)",
-            "[agent-tools] Player ready: Voltaism (ID: 2)",
+            "[middleware] Player ready: Voltaism (ID: 1)",
+            "[middleware] Player ready: Voltaism (ID: 2)",
         ]
         parsed = signals.parse_signals(write_server_log(self._sandbox_dir, lines))
         self.assertEqual(parsed["clients_ready"], 2)
@@ -90,8 +90,8 @@ class ParseSignalsTests(SandboxTestCase):
 
     def test_same_name_clients_ready_survives_partial_disconnect(self):
         lines = [
-            "[agent-tools] Player ready: Voltaism (ID: 1)",
-            "[agent-tools] Player ready: Voltaism (ID: 2)",
+            "[middleware] Player ready: Voltaism (ID: 1)",
+            "[middleware] Player ready: Voltaism (ID: 2)",
             "Player 'Voltaism' has disconnected.",
         ]
         parsed = signals.parse_signals(write_server_log(self._sandbox_dir, lines))
@@ -100,8 +100,8 @@ class ParseSignalsTests(SandboxTestCase):
 
     def test_same_name_clients_ready_zeroed_on_full_disconnect(self):
         lines = [
-            "[agent-tools] Player ready: Voltaism (ID: 1)",
-            "[agent-tools] Player ready: Voltaism (ID: 2)",
+            "[middleware] Player ready: Voltaism (ID: 1)",
+            "[middleware] Player ready: Voltaism (ID: 2)",
             "Player 'Voltaism' has disconnected.",
             "Player 'Voltaism' has disconnected.",
         ]
@@ -111,10 +111,10 @@ class ParseSignalsTests(SandboxTestCase):
 
     def test_same_name_ready_idempotent_across_reload(self):
         lines = [
-            "[agent-tools] Player ready: Voltaism (ID: 1)",
-            "[agent-tools] Player ready: Voltaism (ID: 2)",
-            "[agent-tools] Player ready: Voltaism (ID: 1)",
-            "[agent-tools] Player ready: Voltaism (ID: 2)",
+            "[middleware] Player ready: Voltaism (ID: 1)",
+            "[middleware] Player ready: Voltaism (ID: 2)",
+            "[middleware] Player ready: Voltaism (ID: 1)",
+            "[middleware] Player ready: Voltaism (ID: 2)",
         ]
         parsed = signals.parse_signals(write_server_log(self._sandbox_dir, lines))
         self.assertEqual(parsed["clients_ready"], 2)
@@ -315,3 +315,19 @@ class FormatStateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ReadinessMigrationTests(SandboxTestCase):
+    def test_reload_reset_requires_new_handshake(self):
+        path = write_server_log(self._sandbox_dir, [
+            "Player 'Alice' has connected!",
+            "[middleware] Player ready: Alice (ID: 1)",
+            "[middleware] Readiness reset",
+        ])
+        self.assertEqual(signals.parse_signals(path)['clients_ready'], 0)
+        with open(path, 'a') as log:
+            log.write('[middleware] Player ready: Alice (ID: 1)\n')
+        self.assertEqual(signals.parse_signals(path)['clients_ready'], 1)
+
+    def test_agent_tools_does_not_provide_readiness(self):
+        path = write_server_log(self._sandbox_dir, ["[agent-tools] Player ready: Alice (ID: 1)"])
+        self.assertEqual(signals.parse_signals(path)['clients_ready'], 0)

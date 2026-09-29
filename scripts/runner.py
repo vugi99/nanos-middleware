@@ -20,12 +20,15 @@ Usage:
 """
 
 import argparse
+import json
 import sys
 
 import client
 import read_logs
 import server
 import signals
+import webui
+import window_capture
 
 
 def _normalize_argv(argv=None):
@@ -120,7 +123,46 @@ def main(argv=None):
     log_parser.add_argument("--list", action="store_true", help="List log files")
     log_parser.add_argument("--clean", action="store_true", help="Clean up stale log files and watcher logs")
 
+    webui_parser = subparsers.add_parser("webui", help="Inspect client WebUIs (middleware package required)")
+    webui_sub = webui_parser.add_subparsers(dest="action", required=True)
+    for action in sorted(webui.ACTIONS):
+        action_parser = webui_sub.add_parser(action)
+        action_parser.add_argument("--player", type=int, required=True, help="Server player ID")
+        if action != "list":
+            action_parser.add_argument("--ui", type=int, required=True, help="WebUI instance ID")
+        if action == "eval":
+            action_parser.add_argument("--expression", required=True, help="JavaScript expression; promises are awaited")
+        action_parser.add_argument("--timeout", type=float, default=15)
+
+    windows_parser = subparsers.add_parser("windows", help="Inspect/capture tracked Windows client windows")
+    windows_sub = windows_parser.add_subparsers(dest="action", required=True)
+    for action in ("list", "screenshot"):
+        action_parser = windows_sub.add_parser(action)
+        action_parser.add_argument("--pid", type=int, help="Tracked client launcher PID")
+        action_parser.add_argument("--timeout", type=float, default=15)
+        if action == "screenshot":
+            action_parser.add_argument("--hwnd", type=lambda value: int(value, 0), help="Window handle from windows list")
+            action_parser.add_argument("--kind", choices=["game", "devtools"], default="game")
+            action_parser.add_argument("--output", required=True, help="PNG file path")
+
     args = parser.parse_args(_normalize_argv(argv))
+
+    if args.component in ("webui", "windows"):
+        try:
+            if args.component == "webui":
+                reply = webui.request(args.action, args.player, getattr(args, "ui", None),
+                                      getattr(args, "expression", ""), args.timeout)
+            elif args.action == "list":
+                reply = {"ok": True, "result": window_capture.list_windows(args.pid, args.timeout)}
+            else:
+                reply = {"ok": True, "result": window_capture.capture_window(
+                    args.output, args.pid, args.hwnd, args.kind, args.timeout)}
+        except (ValueError, RuntimeError, OSError) as exc:
+            reply = {"ok": False, "error": str(exc)}
+        print(json.dumps(reply, ensure_ascii=False))
+        if not reply.get("ok"):
+            sys.exit(1)
+        return
 
     if args.component == "server":
         if args.action == "start":

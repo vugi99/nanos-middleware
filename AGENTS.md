@@ -1,6 +1,6 @@
 # nanos-middleware — Agent Guidelines
 
-Python middleware for controlling the Nanos World Server and Client, executing console commands, waiting on deterministic runtime signals, and reading game logs.
+Python middleware for controlling the Nanos World Server and Client, executing console commands, inspecting WebUIs, capturing client windows, waiting on deterministic runtime signals, and reading game logs.
 
 - **Entry point**: `nanos-middleware/scripts/runner.py`
 
@@ -21,7 +21,8 @@ Python middleware for controlling the Nanos World Server and Client, executing c
   python3 nanos-middleware/scripts/runner.py server start --extra-args '--steam_app "game"'
   ```
   Steam launch options can also add `-playtest` outside the middleware, so account for configured launch options when diagnosing app ID behavior.
-- **`agent-tools` Is Mandatory (development)**: The `agent-tools` package **MUST** be present in the server's `Config.toml` `[game].packages` list. It provides the `lua_run` / `client_lua_run` console commands and the client "ready" handshake that `signals wait --client-ready` depends on — without it, those commands do not exist and `--client-ready` can never be satisfied. Dynamic Lua evaluation commands (`lua_run`, `client_lua_run`) grant arbitrary execution privileges and are strictly intended for development and testing environments — do **not** enable `agent-tools` on production game servers.
+- **`middleware` Is Mandatory for NAT Runtime Work**: Load `Packages/middleware/` in the server's `Config.toml` `[game].packages`. It supplies the client readiness handshake used by `signals wait --client-ready` and the agent WebUI inspection bridge.
+- **`agent-tools` Is Optional, Highly Recommended**: Load it for its `lua_run` / `client_lua_run` diagnostics. Client readiness and WebUI commands work without it. Dynamic Lua and JavaScript evaluation grant arbitrary execution privileges; use these development packages only on trusted development and testing servers.
 
 ## Agent Behavior & Error Handling
 
@@ -131,7 +132,7 @@ Signal reference:
 | `steam_connected` | Steam connectivity established | Log shows `successfully connected to Steam` |
 | `server_ready` | Server fully started & ready for clients/commands | `server_started` AND (`steam_connected` OR offline mode) |
 | `client_connected` | Client(s) joined the server | Log shows `Player '...' has connected!` (`--count N` requires N currently-connected clients) |
-| `client_ready` | Client(s) ready to run client code | Log shows `[agent-tools] Player ready: ...` (`--count N` requires N currently-ready clients) |
+| `client_ready` | Client(s) ready to run client code | Log shows `[middleware] Player ready: ...` (`--count N` requires N currently-ready clients) |
 | `client_disconnected` | All clients left the server | Log shows `Player '...' has disconnected` and no players remain connected |
 
 Exit codes: `0` = all requested signals satisfied, `1` = timeout or no server process running, `2` = usage error. The machine-readable state is written to `.logs/signals.json` on every `status`/`wait` check (and after `server stop`/`client stop`).
@@ -164,7 +165,7 @@ If `signals wait` exits `1`, it prints the timeout reason and the current signal
 ### Client Management
 ```bash
 # Start lightweight debugging client(s) with optional extra Unreal Engine arguments
-python3 nanos-middleware/scripts/runner.py client start [--timeout 600] [--light] [--count N] [--connect 127.0.0.1:7777] [--extra-args "-windowed -ResX=1280 -nosound"]
+python3 nanos-middleware/scripts/runner.py client start [--timeout 600] [--light | --full] [--count N] [--connect 127.0.0.1:7777] [--extra-args "-windowed -ResX=1280 -nosound"]
 
 # Check client status
 python3 nanos-middleware/scripts/runner.py client status
@@ -182,6 +183,30 @@ python3 nanos-middleware/scripts/runner.py client cache-clear --all
 
 > [!NOTE]
 > **Client auto-stop is surfaced, not silent.** When a client is killed by its auto-stop timeout (default 600 s), the timeout watcher logs an `[Auto-Stop]` line. `client status` prints these as a `Note:` when no clients are running, and `signals wait --client-connected/--client-ready` surfaces them on timeout — so a "no connected clients" condition caused by an auto-stopped client is not mistaken for a genuine skip.
+
+### WebUI Inspection and Native Window Capture
+
+The mandatory `middleware` runtime package supplies the WebUI bridge. Wait for `signals wait --client-ready` before requests. Use `exec "players"` to find a player ID and `webui list` to find that player's UI IDs. These are distinct from Windows process IDs and window handles.
+
+```bash
+python3 nanos-middleware/scripts/runner.py webui list --player 1
+python3 nanos-middleware/scripts/runner.py webui inspect --player 1 --ui 7
+python3 nanos-middleware/scripts/runner.py webui eval --player 1 --ui 7 --expression 'document.title'
+python3 nanos-middleware/scripts/runner.py webui open-devtools --player 1 --ui 7
+python3 nanos-middleware/scripts/runner.py webui close-devtools --player 1 --ui 7
+
+# Use the launcher PID from client status; select an HWND from windows list.
+python3 nanos-middleware/scripts/runner.py windows list --pid 1234
+python3 nanos-middleware/scripts/runner.py windows screenshot --pid 1234 --hwnd 5678 --output /tmp/client.png
+# Alternatively select an unambiguous window by kind.
+python3 nanos-middleware/scripts/runner.py windows screenshot --pid 1234 --kind game --output /tmp/game.png
+```
+
+- WebUI requests support bounded JSON results and errors, including Promise expressions for `eval`; use `--timeout` to bound waiting. Keep expressions and results small. Run evaluation only on trusted development servers.
+- Light clients run CEF, so DOM inspection and native DevTools windows work without game rendering. They cannot produce a game screenshot, and auto-resizing UI dimensions may be tiny. Use `client start --full` for layout and game-rendering checks. `--client-ready` does not guarantee that every UI has reached its final layout.
+- Window capture is available for Windows clients, natively or through WSL. It uses Windows Python 3 and the standard library; set `NAT_WINDOWS_PYTHON` to the Windows interpreter path if discovery fails. Capture resolves child processes from the launcher PID and validates the selected window belongs to that client.
+- A screenshot needs an unambiguous window: select an HWND from `windows list` or a unique `--kind game|devtools` match. Inspect the PNG to verify visible content.
+- Native DevTools opening and screenshots do not imply remote CDP support. No remote CDP endpoint has been verified for the tested client flags.
 
 ### Reading & Cleaning Game Logs
 ```bash
@@ -208,6 +233,6 @@ python3 nanos-middleware/scripts/runner.py logs --clean
 #### Client-Ready Signal (`--client-ready`)
 `client_connected` fires as soon as a player's connection is established, **before** the client has downloaded and loaded its packages. Dispatching remote events or client tests immediately after `client_connected` can lose events (the client-side handler is not yet subscribed).
 
-`--client-ready` solves this: the client's **mandatory `agent-tools`** package sends a "ready" handshake to the server once its scripts are loaded and the local player is available — on a first join this is deferred until `SpawnLocalPlayer` fires, and on `package reload all` it is re-sent when the reload completes. The server logs `[agent-tools] Player ready: ...`, which the middleware detects. Always wait for `--client-ready` before dispatching `client_lua_run` or client tests, and again after `package reload all` (the client re-emits "ready" when its reload finishes).
+`--client-ready` solves this: the client's **mandatory `middleware`** package sends a "ready" handshake to the server once its scripts are loaded and the local player is available — on a first join this is deferred until `SpawnLocalPlayer` fires, and on `package reload all` it is re-sent when the reload completes. The server logs `[middleware] Player ready: ...`, which the middleware detects. Always wait for `--client-ready` before dispatching WebUI requests, `client_lua_run` (with `agent-tools` loaded), or client tests, and again after `package reload all` (the client re-emits "ready" when its reload finishes).
 
-> **Note:** `--client-ready` depends on `agent-tools` being loaded (it is mandatory for the middleware, see the operational rules). It reports a per-player **ready state** (idempotent per player), not a raw count of ready events.
+> **Note:** `--client-ready` depends on the `middleware` package being loaded. `agent-tools` is optional. It reports a per-player **ready state** (idempotent per player), not a raw count of ready events.
