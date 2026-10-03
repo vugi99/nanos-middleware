@@ -154,12 +154,14 @@ for line in sys.stdin:
         calls = []
         def ps(script):
             calls.append(script)
-            if "Stop-Process" in script or "CloseMainWindow" in script:
+            if "$action='close'" in script or "$action='terminate'" in script:
                 alive.clear()
             return ""
-        with patch("nanos_middleware.runtime._windows_identity", side_effect=lambda pid: alive.get(pid)), patch("nanos_middleware.runtime._windows_children", return_value=[]), patch("nanos_middleware.runtime._powershell", side_effect=ps):
+        with patch("nanos_middleware.runtime._windows_identity", side_effect=lambda pid: alive.get(pid)), patch("nanos_middleware.runtime._windows_snapshot", side_effect=lambda pids=None: dict(alive)), patch("nanos_middleware.runtime._powershell", side_effect=ps):
             a.stop_clients([record])
-            self.assertIn("ProcessId=123", calls[0])
+            self.assertIn("OpenProcess", calls[0])
+            self.assertIn("CreationDate", calls[0])
+            self.assertLess(calls[0].index("::OpenProcess("), calls[0].index("$p=Get-CimInstance"))
             self.assertNotIn("/IM", "".join(calls))
         with self.assertRaises(RuntimeError):
             b.stop_clients([record])
@@ -250,16 +252,22 @@ for line in sys.stdin:
         _write(a.clients_path, [record])
         alive = {101: shipping, 102: cef, 103: old, 900: unrelated}
         killed = []
-        def children(pid):
-            return [cef, old] if pid == 101 else []
         def ps(script):
-            if "Stop-Process" in script:
+            if "$action='terminate'" in script:
                 import re
-                pid = int(re.search(r"ProcessId=(\d+)", script)[1])
-                killed.append(pid)
-                alive.pop(pid, None)
+                if "ConvertFrom-Json" in script:
+                    values = json.loads(re.search(r"ConvertFrom-Json '(.+?)';", script)[1])
+                else:
+                    values = [{"pid": int(re.search(r"ProcessId=(\d+)", script)[1])}]
+                proof = []
+                for value in values:
+                    if value["pid"] in alive:
+                        killed.append(value["pid"])
+                        alive.pop(value["pid"], None)
+                        proof.append({"pid": value["pid"], "verified_at": time.time()})
+                return json.dumps(proof)
             return ""
-        with patch("nanos_middleware.runtime._windows_identity", side_effect=lambda pid: alive.get(pid)), patch("nanos_middleware.runtime._windows_children", side_effect=children), patch("nanos_middleware.runtime._powershell", side_effect=ps):
+        with patch("nanos_middleware.runtime._windows_identity", side_effect=lambda pid: alive.get(pid)), patch("nanos_middleware.runtime._windows_snapshot", side_effect=lambda pids=None: {pid: dict(node) for pid, node in alive.items()}), patch("nanos_middleware.runtime._powershell", side_effect=ps):
             refreshed = a.owned_clients()[0]
             self.assertEqual(a.process_status(refreshed), "alive")
             self.assertEqual({node["pid"] for node in refreshed["processes"]}, {100, 101, 102})
@@ -272,6 +280,26 @@ for line in sys.stdin:
             history = json.loads(a.client_history_path.read_text())
             self.assertEqual(history[0]["stop_status"], "dead")
             self.assertEqual({node["pid"] for node in history[0]["processes"]}, {100, 101, 102})
+
+    def test_windows_batch_refresh_parent_exit_keeps_known_descendant(self):
+        from nanos_middleware.runtime import _shipping_path
+        a = self.runtimes[0]
+        launcher = "C:\\game\\NanosWorld.exe"
+        shipping = {"pid": 301, "identity": "2026-10-03T10:00:00+00:00", "executable": _shipping_path(launcher)}
+        cef = {"pid": 302, "parent": 301, "parent_identity": shipping["identity"],
+               "identity": "2026-10-03T10:00:01+00:00", "executable": "C:\\game\\NanosWorldWebUIHelper.exe"}
+        record = {"kind": "client", "platform": "windows", "run_id": "exit-race", "pid": 301,
+                  "identity": shipping["identity"], "context": str(a.context.state_dir), "root": str(a.context.root),
+                  "connect": "127.0.0.1:7001", "executable": launcher, "verified_tree": True,
+                  "processes": [shipping, cef]}
+        _write(a.clients_path, [record])
+        with patch("nanos_middleware.runtime._windows_snapshot", side_effect=[{301: shipping, 302: cef}, {302: cef}]) as snapshots:
+            refreshed = a.owned_clients()[0]
+            self.assertFalse(refreshed["tree_uncertain"])
+            self.assertEqual(snapshots.call_count, 2)
+        with patch("nanos_middleware.runtime._windows_snapshot", return_value={302: cef}) as statuses:
+            self.assertEqual(a.process_status(refreshed), "alive")
+            self.assertEqual(statuses.call_count, 1)
 
     def test_windows_shipping_recovery_after_launcher_exit(self):
         from nanos_middleware.runtime import _shipping_path
@@ -358,7 +386,7 @@ for line in sys.stdin:
         candidate["command"] = "NanosWorld.exe +connect 127.0.0.1:7001 -nanos-session-abcd"
         with patch("nanos_middleware.runtime._powershell", return_value=json.dumps([candidate, candidate])):
             self.assertTrue(a.recover_clients()[0]["ownership_uncertain"])
-        with patch("nanos_middleware.runtime._powershell", return_value=json.dumps([candidate])), patch("nanos_middleware.runtime._windows_identity", return_value=candidate), patch("nanos_middleware.runtime._windows_children", return_value=[]):
+        with patch("nanos_middleware.runtime._powershell", return_value=json.dumps([candidate])), patch("nanos_middleware.runtime._windows_snapshot", return_value={candidate["pid"]: candidate}):
             recovered = a.recover_clients()[0]
             self.assertFalse(recovered["ownership_uncertain"])
             self.assertEqual(recovered["pid"], 456)

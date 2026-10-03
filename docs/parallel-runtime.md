@@ -20,8 +20,8 @@ clients = runtime.start_clients(count=1, game_port=7020, light=True, timeout=600
 runtime.wait('client_ready', count=1, timeout=90)
 cursor = runtime.execute('package reload all')
 runtime.wait('client_ready', count=1, cursor=cursor, timeout=90)
-cursor = runtime.execute('client_lua_run print("round-trip")')
-runtime.wait('pattern', pattern='round-trip', cursor=cursor, timeout=30)
+cursor = runtime.execute('client_lua_run return "round-" .. "trip:" .. tostring(Client.GetLocalPlayer():GetID())')
+runtime.wait('pattern', pattern='round-trip:', cursor=cursor, timeout=30)
 print(runtime.logs(cursor))
 runtime.stop_clients(clients)
 runtime.stop_server(server)
@@ -82,6 +82,17 @@ diagnostics are decoded safely using an explicit UTF-8 output configuration.
 Only verified selected PIDs are stopped; no process-name termination is used.
 Stop sends CloseMainWindow to the verified Shipping game, refreshes its descendant
 graph, and force-stops remaining exact identities in leaf-before-parent order.
+Tree refresh uses two batched process snapshots to verify parent identities before
+and after discovery; status uses one batch for the recorded PIDs. Graceful parent
+exit preserves already verified descendants. A final graph audit catches late
+children created while a recorded parent was provably alive. An untracked child
+born after the last parent proof remains uncertain: stop reports failure and
+retains ownership instead of claiming a complete shutdown or killing an unproven
+process. Avoid packages that create new Windows subprocesses during shutdown.
+Both graceful close and force termination retain a native OpenProcess handle
+across exact CIM CreationDate verification and the action. Force uses
+TerminateProcess on that same handle and waits for process exit, closing the
+handle afterwards; numeric PID reuse cannot redirect the operation.
 The operation verifies the complete recorded tree is absent before removing active
 ownership. `runtime_clients_history.json` retains stopped process-tree diagnostics.
 `owned_clients()` refreshes known live graphs, and status remains alive if any
@@ -92,7 +103,10 @@ unknown and retains reservations.
 and `stop_clients(records)` return True only after verified absence. Errors are
 raised as `nanos_middleware.RuntimeError`, invalid arguments as ValueError, and
 expired waits as TimeoutError. Waits fail immediately on server exit or uncertain
-ownership. Timeout helpers operate on their captured identity, never a future run.
+ownership. Timeout helpers operate on their captured run identity, never a future run.
+The client watcher refreshes its context-owned graph before each status/timeout
+check, so launcher exit does not abandon a still-running game or known late CEF
+helper.
 A server launch failure retains logs and available ownership state for diagnosis.
 
 `execute(command)` returns the checkpoint captured immediately before writing
@@ -152,8 +166,8 @@ cache clear remains available when clients are stopped.
 Independent user sessions require no supervising agent or child-agent delegation.
 NAT's `parallel_agents` setting concerns coexistence and editable worktrees;
 optional delegation is a separate choice. See the
-[NAT guide](https://github.com/vugi99/nanos-agent-tools/blob/main/AGENTS.md),
-[manager guide](https://github.com/vugi99/nanos-session-manager/blob/main/README.md)
+[NAT guide](https://github.com/vugi99/nanos-agent-tools/blob/master/AGENTS.md),
+[manager guide](https://github.com/vugi99/nanos-session-manager/blob/master/README.md)
 and manager's operator guide for source selection, synchronization and targeted
 build verification through its implemented session API.
 
