@@ -252,9 +252,9 @@ class Runtime:
             raise ValueError("Unexpected process identity response")
         expected = _shipping_path(record["executable"])
         verified = [candidate for candidate in candidates
-                    if candidate.get("identity") and candidate.get("executable", "").casefold() == expected.casefold()
-                    and re.search(r"(?:^|\s)" + re.escape(marker) + r"(?:\s|$)", candidate.get("command", ""))
-                    and re.search(r"(?:^|\s)\+connect\s+\"?" + re.escape(record["connect"]) + r"(?:\"?\s|\"?$)", candidate.get("command", ""))]
+                    if candidate.get("identity") and (candidate.get("executable") or "").casefold() == expected.casefold()
+                    and re.search(r"(?:^|\s)" + re.escape(marker) + r"(?:\s|$)", (candidate.get("command") or ""))
+                    and re.search(r"(?:^|\s)\+connect\s+\"?" + re.escape(record["connect"]) + r"(?:\"?\s|\"?$)", (candidate.get("command") or ""))]
         return verified[0] if len(verified) == 1 else None
 
     def _refresh_client_tree(self, record, recover=False, snapshots=None):
@@ -332,7 +332,7 @@ class Runtime:
                 nodes[child_pid] = child
                 queue.append(child)
         expected = _shipping_path(record["executable"]).casefold()
-        shipping = [node for node in nodes.values() if node.get("executable", "").casefold() == expected and int(node["pid"]) in live_ids]
+        shipping = [node for node in nodes.values() if (node.get("executable") or "").casefold() == expected and int(node["pid"]) in live_ids]
         if len(shipping) == 1:
             record.update(pid=int(shipping[0]["pid"]), identity=shipping[0]["identity"], verified_tree=True, ownership_uncertain=False)
         record["processes"] = list(nodes.values())
@@ -729,9 +729,9 @@ class Runtime:
                 uncertain["pid"] = pid
                 _write(self.clients_path, records)
                 identity = _windows_identity(pid)
-                if (identity and identity.get("identity") and identity.get("executable", "").casefold() == windows_exe.casefold()
-                        and re.search(r"(?:^|\s)-nanos-session-" + re.escape(uncertain["run_id"]) + r"(?:\s|$)", identity.get("command", ""))
-                        and re.search(r"(?:^|\s)\+connect\s+\"?" + re.escape(address) + r"(?:\"?\s|\"?$)", identity.get("command", ""))):
+                if (identity and identity.get("identity") and (identity.get("executable") or "").casefold() == windows_exe.casefold()
+                        and re.search(r"(?:^|\s)-nanos-session-" + re.escape(uncertain["run_id"]) + r"(?:\s|$)", (identity.get("command") or ""))
+                        and re.search(r"(?:^|\s)\+connect\s+\"?" + re.escape(address) + r"(?:\"?\s|\"?$)", (identity.get("command") or ""))):
                     uncertain["launcher"] = dict(identity, pid=pid)
                     uncertain["processes"] = [dict(identity, pid=pid)]
                     uncertain["identity"] = identity["identity"]

@@ -386,7 +386,8 @@ for line in sys.stdin:
         candidate["command"] = "NanosWorld.exe +connect 127.0.0.1:7001 -nanos-session-abcd"
         with patch("nanos_middleware.runtime._powershell", return_value=json.dumps([candidate, candidate])):
             self.assertTrue(a.recover_clients()[0]["ownership_uncertain"])
-        with patch("nanos_middleware.runtime._powershell", return_value=json.dumps([candidate])), patch("nanos_middleware.runtime._windows_snapshot", return_value={candidate["pid"]: candidate}):
+        unreadable = {"pid": 4, "identity": "2026-10-03T09:00:00+00:00", "executable": None, "command": None}
+        with patch("nanos_middleware.runtime._powershell", return_value=json.dumps([unreadable, candidate])), patch("nanos_middleware.runtime._windows_snapshot", return_value={4: unreadable, candidate["pid"]: candidate}):
             recovered = a.recover_clients()[0]
             self.assertFalse(recovered["ownership_uncertain"])
             self.assertEqual(recovered["pid"], 456)
