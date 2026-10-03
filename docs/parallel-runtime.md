@@ -51,7 +51,11 @@ helper cannot spawn a child until its identity and pending launch have been
 persisted. `owned_server()` and `owned_clients()` support restart recovery.
 
 Records contain PID, process identity, platform, context, root and run identity.
-Linux identity combines boot ID and /proc start time; Windows uses CIM CreationDate.
+Linux identity combines boot ID and /proc start time; Windows uses CIM CreationDate. Client launch records retain the launcher and
+verified Shipping game/CEF descendant identities. The Shipping game is the primary
+client PID; launcher exit alone never establishes that the client stopped. Child
+discovery follows only a verified parent identity and requires a strictly later
+CreationDate; no process-name kill or broad process adoption is used.
 `process_status(record)` returns `alive`, `dead` or `unknown`. Missing identity,
 foreign context, or unavailable Windows inspection returns unknown and termination
 is refused. Managers must retain capacity for uncertain records. Windows launch
@@ -68,6 +72,13 @@ reservations; ambiguous matches also retain unknown capacity. Recovery only
 inspects tagged launches and cannot stop or claim an untagged client. Localized PowerShell
 diagnostics are decoded safely using an explicit UTF-8 output configuration.
 Only verified selected PIDs are stopped; no process-name termination is used.
+Stop sends CloseMainWindow to the verified Shipping game, refreshes its descendant
+graph, and force-stops remaining exact identities in leaf-before-parent order.
+The operation verifies the complete recorded tree is absent before removing active
+ownership. `runtime_clients_history.json` retains stopped process-tree diagnostics.
+`owned_clients()` refreshes known live graphs, and status remains alive if any
+verified owned descendant remains; incomplete or unavailable attribution remains
+unknown and retains reservations.
 
 `start_server` refuses an existing live or uncertain run. `stop_server(record)`
 and `stop_clients(records)` return True only after verified absence. Errors are
@@ -127,7 +138,7 @@ using divergent contents of one canonical package have an explicit unverified
 cache limitation. The safe fallback is server-only parallel testing or serial
 client verification after other clients have stopped. Do not rename packages to
 hide this matrix or clear another active session's cache. `client cache-clear`
-refuses deletion while any Windows game client is detected running. Standalone
+refuses deletion while any Windows Nanos game or WebUI helper process is detected running. Standalone
 cache clear remains available when clients are stopped.
 
 Independent user sessions require no supervising agent or child-agent delegation.

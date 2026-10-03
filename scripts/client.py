@@ -117,7 +117,7 @@ def find_running_client_pids():
     pids = []
     tasklist_cmd = "tasklist.exe" if sys.platform != "win32" else "tasklist"
     try:
-        cmd = [tasklist_cmd, '/FI', 'IMAGENAME eq NanosWorld.exe', '/FO', 'CSV', '/NH']
+        cmd = [tasklist_cmd, '/FI', 'IMAGENAME eq NanosWorld*.exe', '/FO', 'CSV', '/NH']
         res = subprocess.run(cmd, capture_output=True, errors='ignore')
         if res.returncode == 0 and res.stdout:
             for row in csv.reader(io.StringIO(res.stdout.strip())):
@@ -357,7 +357,7 @@ def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None
         print(f"Spawning client #{i+1}: {' '.join(cmd)}" + (f" (Timeout: {timeout}s)" if timeout > 0 else ""))
         # Detach stdio: the Windows exe (via WSL interop) inherits and holds the
         # parent's stdout/stderr pipes, which would hang the caller until exit.
-        proc = subprocess.Popen(cmd, start_new_session=True,
+        subprocess.Popen(cmd, start_new_session=True,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         client_pid = resolve_real_client_pid(known_pids)
         if client_pid is None:
@@ -433,6 +433,9 @@ def clear_client_cache(package_name=None, all_packages=False):
     for those cases. Cache roots are `Saved/Packages/<pkg>` and
     `Saved/Packages/_1/<pkg>`.
     """
+    if package_name is not None and (package_name in ("", ".", "..") or any(c in package_name for c in "/\\\0:")):
+        print("Error: package must be one canonical package name, not a path.")
+        return False
     import read_logs
 
     if not package_name and not all_packages:
