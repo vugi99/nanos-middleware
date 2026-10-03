@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+import ntpath
 import os
 import re
 import secrets
@@ -15,6 +16,7 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 
@@ -76,8 +78,29 @@ def _windows_identity(pid):
     raw = _powershell(
         f"$p=Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}'; "
         "if($p){@{identity=$p.CreationDate.ToUniversalTime().ToString('o'); "
-        "executable=$p.ExecutablePath; command=$p.CommandLine}|ConvertTo-Json -Compress}")
+        "pid=$p.ProcessId; parent=$p.ParentProcessId; executable=$p.ExecutablePath; command=$p.CommandLine}|ConvertTo-Json -Compress}")
     return json.loads(raw) if raw else None
+
+
+def _windows_children(pid):
+    raw = _powershell(
+        f"@(Get-CimInstance Win32_Process -Filter 'ParentProcessId={int(pid)}' | "
+        "ForEach-Object {@{pid=$_.ProcessId; parent=$_.ParentProcessId; "
+        "identity=$_.CreationDate.ToUniversalTime().ToString('o'); "
+        "executable=$_.ExecutablePath; command=$_.CommandLine}}) | ConvertTo-Json -Compress")
+    value = json.loads(raw) if raw else []
+    return [value] if isinstance(value, dict) else value
+
+
+def _child_born_after(child, parent):
+    try:
+        return datetime.fromisoformat(child["identity"]) > datetime.fromisoformat(parent["identity"])
+    except (TypeError, ValueError, KeyError):
+        return False
+
+
+def _shipping_path(executable):
+    return ntpath.join(ntpath.dirname(executable), "NanosWorld", "Binaries", "Win64", "NanosWorld-Win64-Shipping.exe")
 
 
 def _linux_identity(pid):
@@ -96,12 +119,13 @@ class Runtime:
         context.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.state_path = context.state_dir / "runtime_server.json"
         self.clients_path = context.state_dir / "runtime_clients.json"
+        self.client_history_path = context.state_dir / "runtime_clients_history.json"
 
     def _owned(self, record):
         return bool(isinstance(record, dict) and record.get("context") == str(self.context.state_dir)
                     and record.get("root") == str(self.context.root) and record.get("identity"))
 
-    def process_status(self, record):
+    def _single_process_status(self, record):
         if not self._owned(record):
             return "unknown"
         try:
@@ -114,6 +138,117 @@ class Runtime:
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
             return "unknown"
 
+    def process_status(self, record):
+        if isinstance(record, dict) and record.get("kind") == "client" and record.get("platform") == "windows":
+            if record.get("context") != str(self.context.state_dir) or record.get("root") != str(self.context.root):
+                return "unknown"
+            if not record.get("processes"):
+                # Legacy launcher-only identities cannot prove the game exited.
+                return "alive" if self._single_process_status(record) == "alive" else "unknown"
+            statuses = [self._single_process_status(dict(node, context=record["context"], root=record["root"], platform="windows"))
+                        for node in record["processes"]]
+            if "alive" in statuses:
+                return "alive"
+            if "unknown" in statuses or record.get("tree_uncertain") or not record.get("verified_tree"):
+                return "unknown"
+            return "dead"
+        return self._single_process_status(record)
+
+    def _persist_client(self, record):
+        records = _read(self.clients_path, [])
+        for index, stored in enumerate(records):
+            if stored.get("run_id") == record.get("run_id"):
+                records[index] = record
+                _write(self.clients_path, records)
+                return
+
+    def _tagged_shipping(self, record):
+        marker = "-nanos-session-" + record["run_id"]
+        script = ("@(Get-CimInstance Win32_Process -Filter " +
+                  _psquote("CommandLine LIKE '%" + marker + "%'") +
+                  " | ForEach-Object {@{pid=$_.ProcessId; parent=$_.ParentProcessId; "
+                  "identity=$_.CreationDate.ToUniversalTime().ToString('o'); "
+                  "executable=$_.ExecutablePath; command=$_.CommandLine}}) | ConvertTo-Json -Compress")
+        raw = _powershell(script)
+        candidates = json.loads(raw) if raw else []
+        if isinstance(candidates, dict):
+            candidates = [candidates]
+        if not isinstance(candidates, list) or any(not isinstance(candidate, dict) for candidate in candidates):
+            raise ValueError("Unexpected process identity response")
+        expected = _shipping_path(record["executable"])
+        verified = [candidate for candidate in candidates
+                    if candidate.get("identity") and candidate.get("executable", "").casefold() == expected.casefold()
+                    and re.search(r"(?:^|\s)" + re.escape(marker) + r"(?:\s|$)", candidate.get("command", ""))
+                    and re.search(r"(?:^|\s)\+connect\s+\"?" + re.escape(record["connect"]) + r"(?:\"?\s|\"?$)", candidate.get("command", ""))]
+        return verified[0] if len(verified) == 1 else None
+
+    def _refresh_client_tree(self, record, recover=False):
+        """Discover only verified parent graphs and unique tagged game processes."""
+        if record.get("context") != str(self.context.state_dir) or record.get("root") != str(self.context.root):
+            raise RuntimeError("Client record belongs to another context")
+        nodes = {int(node["pid"]): dict(node) for node in record.get("processes", [])}
+        if record.get("identity") and record.get("pid") not in nodes:
+            nodes[int(record["pid"])] = {key: record[key] for key in ("pid", "identity", "executable") if key in record}
+        uncertain = False
+        if recover or not record.get("verified_tree"):
+            try:
+                shipping = self._tagged_shipping(record)
+                if shipping:
+                    nodes[int(shipping["pid"])] = shipping
+                    record.update(pid=int(shipping["pid"]), identity=shipping["identity"],
+                                  verified_tree=True, ownership_uncertain=False)
+            except (OSError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError):
+                uncertain = True
+        queue = list(nodes.values())
+        visited = set()
+        live_ids = set()
+        while queue:
+            parent = queue.pop(0)
+            pid = int(parent["pid"])
+            if pid in visited:
+                continue
+            visited.add(pid)
+            if len(visited) > 256:
+                uncertain = True
+                break
+            try:
+                current = _windows_identity(pid)
+                if current is None or current.get("identity") != parent.get("identity"):
+                    continue
+                if parent.get("executable") and current.get("executable", "").casefold() != parent["executable"].casefold():
+                    uncertain = True
+                    continue
+                live_ids.add(pid)
+                children = _windows_children(pid)
+                checked = _windows_identity(pid)
+                if not checked or checked.get("identity") != parent.get("identity"):
+                    # Parent exit/reuse during discovery cannot anchor new children.
+                    uncertain = True
+                    continue
+                for child in children:
+                    if child.get("parent") != pid or not child.get("executable") or not _child_born_after(child, parent):
+                        continue
+                    child_pid = int(child["pid"])
+                    if child_pid in nodes and nodes[child_pid].get("identity") != child["identity"]:
+                        uncertain = True
+                        continue
+                    child["parent_identity"] = parent["identity"]
+                    nodes[child_pid] = child
+                    queue.append(child)
+            except (OSError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError):
+                uncertain = True
+        # Identify the engine from the verified graph even before the tag query
+        # observes it; tagged recovery also works after the launcher has exited.
+        expected = _shipping_path(record["executable"]).casefold()
+        shipping = [node for node in nodes.values() if node.get("executable", "").casefold() == expected and int(node["pid"]) in live_ids]
+        if len(shipping) == 1:
+            record.update(pid=int(shipping[0]["pid"]), identity=shipping[0]["identity"],
+                          verified_tree=True, ownership_uncertain=False)
+        record["processes"] = list(nodes.values())
+        record["tree_uncertain"] = uncertain
+        self._persist_client(record)
+        return record
+
     def _record(self):
         return _read(self.state_path)
 
@@ -121,7 +256,11 @@ class Runtime:
         return self._record()
 
     def owned_clients(self):
-        return _read(self.clients_path, [])
+        records = _read(self.clients_path, [])
+        for record in records:
+            if record.get("identity") or record.get("processes"):
+                self._refresh_client_tree(record)
+        return records
 
     def start_server(self, offline=True, timeout=0, port=None, extra_args="", custom_settings=None):
         if timeout < 0:
@@ -464,16 +603,22 @@ class Runtime:
                 uncertain["pid"] = pid
                 _write(self.clients_path, records)
                 identity = _windows_identity(pid)
-                if not identity or not identity.get("identity") or not identity.get("command") or not re.search(r"(?:^|\s)\+connect\s+\"?" + re.escape(address) + r"(?:\"?\s|\"?$)", identity["command"]):
-                    raise RuntimeError(f"Cannot verify spawned client PID {pid}; no fallback process was selected")
-                if not identity.get("executable") or identity["executable"].casefold() != windows_exe.casefold():
-                    raise RuntimeError(f"Spawned client PID {pid} has an unexpected executable")
-                record = {"kind": "client", "platform": "windows", "pid": pid, "identity": identity["identity"],
-                          "context": str(self.context.state_dir), "root": str(self.context.root),
-                          "connect": address, "spawn_time": time.time(), "timeout": timeout,
-                          "run_id": uncertain["run_id"], "light": light, "executable": windows_exe}
-                records.remove(uncertain)
-                records.append(record)
+                if (identity and identity.get("identity") and identity.get("executable", "").casefold() == windows_exe.casefold()
+                        and re.search(r"(?:^|\s)-nanos-session-" + re.escape(uncertain["run_id"]) + r"(?:\s|$)", identity.get("command", ""))
+                        and re.search(r"(?:^|\s)\+connect\s+\"?" + re.escape(address) + r"(?:\"?\s|\"?$)", identity.get("command", ""))):
+                    uncertain["launcher"] = dict(identity, pid=pid)
+                    uncertain["processes"] = [dict(identity, pid=pid)]
+                    uncertain["identity"] = identity["identity"]
+                    _write(self.clients_path, records)
+                deadline = time.monotonic() + 10
+                while True:
+                    self._refresh_client_tree(uncertain, recover=True)
+                    if uncertain.get("verified_tree") and not uncertain.get("tree_uncertain"):
+                        break
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError(f"Cannot verify spawned game process tree for launcher {pid}; ownership intent retained")
+                    time.sleep(0.1)
+                record = uncertain
                 spawned.append(record)
                 _write(self.clients_path, records)
                 if timeout:
@@ -487,56 +632,70 @@ class Runtime:
             raise
 
     def recover_clients(self):
-        """Resolve only durable uniquely tagged launch intents; never adopt by name."""
-        records = self.owned_clients()
-        changed = False
+        """Resolve uniquely tagged Shipping trees; retain absent/ambiguous intents."""
+        records = _read(self.clients_path, [])
         for record in records:
-            if not record.get("ownership_uncertain") or not record.get("executable"):
-                continue
-            marker = "-nanos-session-" + record["run_id"]
-            script = ("@(Get-CimInstance Win32_Process -Filter " +
-                      _psquote("CommandLine LIKE '%" + marker + "%'") +
-                      " | ForEach-Object {@{pid=$_.ProcessId; identity=$_.CreationDate.ToUniversalTime().ToString('o'); "
-                      "executable=$_.ExecutablePath; command=$_.CommandLine}}) | ConvertTo-Json -Compress")
-            try:
-                raw = _powershell(script)
-                candidates = json.loads(raw) if raw else []
-                if isinstance(candidates, dict):
-                    candidates = [candidates]
-                verified = [candidate for candidate in candidates
-                            if candidate.get("identity") and candidate.get("executable", "").casefold() == record["executable"].casefold()
-                            and re.search(r"(?:^|\s)" + re.escape(marker) + r"(?:\s|$)", candidate.get("command", ""))
-                            and re.search(r"(?:^|\s)\+connect\s+\"?" + re.escape(record["connect"]) + r"(?:\"?\s|\"?$)", candidate.get("command", ""))]
-                if len(verified) == 1:
-                    record.update(pid=int(verified[0]["pid"]), identity=verified[0]["identity"], ownership_uncertain=False)
-                    changed = True
-            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-                continue
-        if changed:
-            _write(self.clients_path, records)
+            if record.get("executable"):
+                self._refresh_client_tree(record, recover=True)
         return records
 
     def stop_clients(self, records=None):
         selected = list(_read(self.clients_path, []) if records is None else records)
         for record in selected:
-            if not self._owned(record) or record.get("kind") != "client":
+            if record.get("context") != str(self.context.state_dir) or record.get("root") != str(self.context.root) or record.get("kind") != "client":
                 raise RuntimeError("Client record lacks verified context ownership")
-            status = self.process_status(record)
-            if status == "unknown":
-                raise RuntimeError("Cannot verify client identity; refusing termination")
-            if status == "dead":
-                continue
-            # Recheck CreationDate within the same PowerShell operation used
-            # for exact-PID termination to narrow the PID reuse race.
-            script = (f"$p=Get-CimInstance Win32_Process -Filter 'ProcessId={record['pid']}'; "
-                      f"if($p -and $p.CreationDate.ToUniversalTime().ToString('o') -eq {_psquote(record['identity'])})"
-                      f"{{Stop-Process -Id {record['pid']} -ErrorAction Stop}}")
-            _powershell(script)
+            stored = next((item for item in _read(self.clients_path, []) if item.get("run_id") == record.get("run_id")), None)
+            if stored:
+                record.update(stored)
+            self._refresh_client_tree(record, recover=not record.get("verified_tree"))
+            if not record.get("verified_tree") or record.get("tree_uncertain"):
+                raise RuntimeError("Cannot verify complete client process tree; refusing to discard ownership")
+            # Graceful close is sent to the verified engine, never the launcher.
+            shipping = next((node for node in record["processes"] if node["pid"] == record["pid"]), None)
+            if shipping and self._single_process_status(dict(shipping, context=record["context"], root=record["root"], platform="windows")) == "alive":
+                _powershell(f"$p=Get-CimInstance Win32_Process -Filter 'ProcessId={shipping['pid']}'; "
+                            f"if($p -and $p.CreationDate.ToUniversalTime().ToString('o') -eq {_psquote(shipping['identity'])})"
+                            f"{{$g=Get-Process -Id {shipping['pid']}; $null=$g.CloseMainWindow()}}")
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline and self.process_status(record) == "alive":
+                    time.sleep(0.1)
+            # Refresh before force-stop so newly created CEF descendants are
+            # recorded while their verified parent still anchors the graph.
+            self._refresh_client_tree(record)
+            if record.get("tree_uncertain"):
+                raise RuntimeError("Client tree inspection failed before termination")
+            nodes = record["processes"]
+            def depth(node):
+                value, seen = 0, set()
+                while node.get("parent") and node["parent"] not in seen:
+                    seen.add(node["parent"])
+                    parent = next((item for item in nodes if item["pid"] == node["parent"] and item.get("identity") == node.get("parent_identity")), None)
+                    if parent is None:
+                        break
+                    value += 1
+                    node = parent
+                return value
+            for node in sorted(nodes, key=depth, reverse=True):
+                owned = dict(node, context=record["context"], root=record["root"], platform="windows")
+                status = self._single_process_status(owned)
+                if status == "unknown":
+                    raise RuntimeError("Cannot verify an owned client descendant")
+                if status == "dead":
+                    continue
+                _powershell(f"$p=Get-CimInstance Win32_Process -Filter 'ProcessId={node['pid']}'; "
+                            f"if($p -and $p.CreationDate.ToUniversalTime().ToString('o') -eq {_psquote(node['identity'])})"
+                            f"{{Stop-Process -Id {node['pid']} -ErrorAction Stop}}")
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline and self.process_status(record) == "alive":
                 time.sleep(0.1)
             if self.process_status(record) != "dead":
-                raise RuntimeError("Client termination could not be verified")
+                raise RuntimeError("Client tree termination could not be verified")
+        history = _read(self.client_history_path, [])
+        prior = {record.get("run_id") for record in history}
+        for record in selected:
+            if record["run_id"] not in prior:
+                history.append(dict(record, stopped_at=time.time(), stop_status="dead"))
+        _write(self.client_history_path, history)
         ids = {record["run_id"] for record in selected}
         _write(self.clients_path, [record for record in _read(self.clients_path, []) if record.get("run_id") not in ids])
         return True
