@@ -149,16 +149,26 @@ are not adopted by the adapter. An existing manually launched/legacy server must
 be stopped by its operator before a conflicting standalone launch. Server/client
 stop status always concerns the selected local context.
 
-## Windows client cache limitation
+## Windows client cache verification
 
 Clients share Unreal's Saved/Packages cache and buffered client log paths. Default
 simulated tests establish runtime routing and state isolation; they cannot prove
 the engine cache isolates same-name, same-version package builds. Use fresh
 checkpointed client-ready signals and per-build client Lua markers before and
-after reload/reconnect. Until the live matrix is verified, concurrent clients
-using divergent contents of one canonical package have an explicit unverified
-cache limitation. The safe fallback is server-only parallel testing or serial
-client verification after other clients have stopped. Do not rename packages to
+after reload/reconnect. A complete live matrix passed on nanos world 1.157.1
+with offline Linux/WSL servers and Windows clients on 2026-10-03. Two repository
+worktrees per session supplied divergent builds of the same canonical package
+names and versions. Client replies proved initial builds, isolated reload and
+deletion, fresh reconnects, and a separate combined integration snapshot while
+the other session remained active. Five client launches and 35 saved process
+identities were verified stopped; all three servers exited. Evidence is retained
+in `<server-workspace>/session-validation/process-tree-final-20261003-resumed/report.json`.
+
+This establishes the tested engine/client configuration only. Repeat the matrix
+after engine/client upgrades or cache changes; do not infer support for other
+platforms from simulated tests. If fresh build checks fail or are unavailable,
+use server-only parallel testing or serial client verification after other
+clients have stopped. Do not rename packages to
 hide this matrix or clear another active session's cache. `client cache-clear`
 refuses deletion while any Windows Nanos game or WebUI helper process is detected running. Standalone
 cache clear remains available when clients are stopped.
