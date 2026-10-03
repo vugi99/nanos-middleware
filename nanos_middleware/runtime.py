@@ -280,6 +280,48 @@ class Runtime:
         stat = path.stat()
         return {"run_id": record["run_id"], "inode": stat.st_ino, "offset": stat.st_size}
 
+    def read_log_page(self, cursor=None, max_bytes=65536):
+        """Read a bounded byte page and return an opaque continuation cursor."""
+        if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or not 1 <= max_bytes <= 1024 * 1024:
+            raise ValueError("max_bytes must be an integer between 1 and 1048576")
+        if cursor is not None:
+            if not isinstance(cursor, dict) or set(cursor) != {"run_id", "inode", "offset"}:
+                raise ValueError("Expected a checkpoint with run_id, inode and offset")
+            if not isinstance(cursor["run_id"], str):
+                raise ValueError("Checkpoint run_id must be a string")
+            for key in ("inode", "offset"):
+                if isinstance(cursor[key], bool) or not isinstance(cursor[key], int) or cursor[key] < 0:
+                    raise ValueError(f"Checkpoint {key} must be a non-negative integer")
+        record = self._record()
+        if record is None:
+            if cursor is not None:
+                raise RuntimeError("Checkpoint has no owned server run")
+            return {"output": "", "cursor": None, "truncated_before": False, "has_more": False}
+        if not self._owned(record):
+            raise RuntimeError("Log record belongs to another context")
+        if cursor is not None and cursor["run_id"] != record["run_id"]:
+            raise RuntimeError("Checkpoint belongs to a different server run")
+        try:
+            with Path(record["log"]).open("rb") as file:
+                stat = os.fstat(file.fileno())
+                if cursor is not None:
+                    if cursor["inode"] != stat.st_ino or cursor["offset"] > stat.st_size:
+                        raise RuntimeError("Checkpoint log was rotated or truncated")
+                    offset = cursor["offset"]
+                else:
+                    offset = max(0, stat.st_size - max_bytes)
+                file.seek(offset)
+                data = file.read(min(max_bytes, stat.st_size - offset))
+                next_offset = offset + len(data)
+                next_cursor = {"run_id": record["run_id"], "inode": stat.st_ino, "offset": next_offset}
+                return {"output": data.decode("utf-8", errors="replace"), "cursor": next_cursor,
+                        "truncated_before": cursor is None and offset > 0,
+                        "has_more": next_offset < os.fstat(file.fileno()).st_size}
+        except FileNotFoundError:
+            if cursor is not None:
+                raise RuntimeError("Checkpoint log is missing")
+            return {"output": "", "cursor": None, "truncated_before": False, "has_more": False}
+
     def logs(self, cursor=None, max_bytes=1024 * 1024):
         record = self._record()
         if not record:

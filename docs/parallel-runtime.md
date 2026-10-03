@@ -60,7 +60,12 @@ a durable unknown launch intent is persisted before spawning, and failed attribu
 retains that intent/PID without adopting another process. Each client gets a unique
 `-nanos-session-<run_id>` command-line tag. `recover_clients()` queries only that
 exact tag and promotes exactly one candidate after executable, endpoint and identity
-verification; absent or ambiguous results remain uncertain. Localized PowerShell
+verification; absent or ambiguous results remain uncertain. Managers can call
+`recover_clients()` during reconciliation before reading `owned_clients()`.
+Operators can invoke it on the exact runtime context after an interrupted launch.
+Zero matches never prove absence of a delayed/unattributed client and never free
+reservations; ambiguous matches also retain unknown capacity. Recovery only
+inspects tagged launches and cannot stop or claim an untagged client. Localized PowerShell
 diagnostics are decoded safely using an explicit UTF-8 output configuration.
 Only verified selected PIDs are stopped; no process-name termination is used.
 
@@ -76,7 +81,13 @@ that command to the target server's stdin. Checkpoints contain run ID, inode and
 byte offset. `logs(cursor)` and `signals(cursor)` reject another run, a rotated
 file or truncation. They never fall back to archived or unrelated logs. Logs
 return at most the most recent 1 MiB by default; pass `max_bytes=None` to obtain
-all matching bytes. Signals inspect the full selected range and return structured
+all matching bytes. `read_log_page(cursor=None, max_bytes=65536)` returns
+`{output, cursor, truncated_before, has_more}`. An initial request reads a bounded
+tail and marks omitted earlier bytes; subsequent cursors read sequential bounded
+pages and report whether additional bytes remain. Cursors contain exactly run ID,
+inode and non-negative integer byte offset; rotated/truncated/foreign logs are
+rejected. Page sizes are bounded to 1 MiB, and malformed byte sequences are decoded
+with replacement characters. Signals inspect the full selected range and return structured
 snapshots. Checkpointed readiness waits require newly emitted ready lines; a ready
 line preceding package reload cannot satisfy them. Pattern waits accept `count`
 and require that many matching log lines after the supplied checkpoint.

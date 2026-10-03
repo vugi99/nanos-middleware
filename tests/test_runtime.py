@@ -210,6 +210,40 @@ for line in sys.stdin:
         self.assertEqual(a.process_status(record), "unknown")
         self.assertTrue(record["ownership_uncertain"])
 
+    def test_paginated_logs_tail_continuation_and_validation(self):
+        a = self.runtimes[0]
+        record = a.start_server()
+        a.wait("server_ready", timeout=3)
+        checkpoint = a.checkpoint()
+        with Path(record["log"]).open("ab") as log:
+            log.write(b"0123456789ABCDEFGHIJ")
+        initial = a.read_log_page(max_bytes=5)
+        self.assertEqual(initial["output"], "FGHIJ")
+        self.assertTrue(initial["truncated_before"])
+        self.assertFalse(initial["has_more"])
+        first = a.read_log_page(checkpoint, max_bytes=7)
+        self.assertEqual(first["output"], "0123456")
+        self.assertFalse(first["truncated_before"])
+        self.assertTrue(first["has_more"])
+        second = a.read_log_page(first["cursor"], max_bytes=7)
+        self.assertEqual(second["output"], "789ABCD")
+        third = a.read_log_page(second["cursor"], max_bytes=7)
+        self.assertEqual(third["output"], "EFGHIJ")
+        self.assertFalse(third["has_more"])
+        for bad in (-1, True, "1"):
+            with self.assertRaises(ValueError):
+                a.read_log_page(dict(checkpoint, offset=bad))
+        with self.assertRaises(ValueError):
+            a.read_log_page(dict(checkpoint, unknown="field"))
+        with self.assertRaises(ValueError):
+            a.read_log_page(checkpoint, max_bytes=0)
+        with self.assertRaises(RuntimeError):
+            a.read_log_page(dict(checkpoint, run_id="other"))
+        with self.assertRaises(RuntimeError):
+            a.read_log_page(dict(checkpoint, inode=0))
+        with self.assertRaises(RuntimeError):
+            a.read_log_page(dict(checkpoint, offset=100000000))
+
     def test_powershell_localized_diagnostics_do_not_break_attribution(self):
         result = SimpleNamespace(returncode=0, stdout=b"456", stderr=b"localized \x82")
         with patch("nanos_middleware.runtime.subprocess.run", return_value=result) as run:
