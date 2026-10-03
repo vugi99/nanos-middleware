@@ -10,8 +10,15 @@ from nanos_middleware import Runtime, RuntimeContext
 runtime = Runtime(RuntimeContext(Path(sys.argv[1]), Path(sys.argv[2])))
 record = json.loads(sys.argv[3])
 deadline = record["spawn_time"] + record["timeout"]
-while runtime.process_status(record) == "alive":
+while True:
+    records = runtime.owned_clients()
+    latest = next((item for item in records if item.get("run_id") == record["run_id"]), None)
+    if latest is None:
+        break
+    record = latest
+    if runtime.process_status(record) == "dead":
+        break
     if time.time() >= deadline:
         runtime.stop_clients([record])
         break
-    time.sleep(min(1, max(0.01, deadline - time.time())))
+    time.sleep(min(5, max(0.01, deadline - time.time())))
