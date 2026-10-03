@@ -39,7 +39,14 @@ Linux/WSL launches the native NanosWorldServer executable directly with an
 explicit cwd and LD_LIBRARY_PATH, avoiding NanosWorldServer.sh's resolved-path
 cd. Native Windows server launch uses a private authenticated loopback endpoint;
 Linux uses a private per-run Unix socket in a random directory under the OS temp
-directory. The helper retains stdin across manager restarts. WSL Windows server
+directory. The helper retains stdin across manager restarts. On Linux the native server
+and ordinary descendants inherit the detached helper's private process group.
+The helper's PID/start identity is persisted with the engine identity. Stop signals
+that verified helper via pidfd; only the still-live helper sends TERM/KILL to its
+own group, and the caller verifies helper and engine exit. Context B therefore
+remains untouched even when A has a child that ignores TERM. Deliberately detached
+`setsid`/daemonized descendants escape this ownership contract and are unsupported;
+packages used for managed testing must keep subprocesses in the owned group. WSL Windows server
 exe launch is unsupported: use the native Linux server. Native Windows server
 behavior is implemented but has not been exercised on this Linux development host.
 
@@ -48,7 +55,8 @@ Server state is `state_dir/runtime_server.json`, Windows client state is
 State/channel files are private to the owning OS account; protect state directory
 permissions and Windows ACLs. Tokens and channel paths change every run. The
 helper cannot spawn a child until its identity and pending launch have been
-persisted. `owned_server()` and `owned_clients()` support restart recovery.
+persisted. Atomic ownership writes fsync the file and (on Linux) its directory
+before the durable launch gate is released. `owned_server()` and `owned_clients()` support restart recovery.
 
 Records contain PID, process identity, platform, context, root and run identity.
 Linux identity combines boot ID and /proc start time; Windows uses CIM CreationDate. Client launch records retain the launcher and

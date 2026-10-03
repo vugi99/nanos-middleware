@@ -47,7 +47,15 @@ def _write(path, data):
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as file:
         json.dump(data, file)
+        file.flush()
+        os.fsync(file.fileno())
     os.replace(tmp, path)
+    if sys.platform != "win32":
+        directory = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
 
 
 def _read(path, default=None):
@@ -322,7 +330,7 @@ class Runtime:
                        root=str(self.context.root), run_id=run_id, channel=str(channel),
                        log=launch["log"], pending_launch=True)
         _write(self.state_path, pending)
-        (run_dir / "go").touch(mode=0o600)
+        _write(run_dir / "go", {"ready": True})
         # Retain/reap only this helper handle; manager reconstruction uses JSON.
         threading.Thread(target=helper.wait, daemon=True).start()
         deadline = time.monotonic() + 10
@@ -372,6 +380,36 @@ class Runtime:
         status = self.process_status(record)
         if status == "unknown":
             raise RuntimeError("Cannot verify server identity; refusing termination")
+        host = record.get("host") if record.get("platform") == "linux" else None
+        if host:
+            if not self._owned(host) or host.get("kind") != "server_host":
+                raise RuntimeError("Server host ownership record is invalid")
+            host_status = self._single_process_status(host)
+            if host_status == "unknown":
+                raise RuntimeError("Cannot verify the server host identity")
+            if status == "dead":
+                try:
+                    actual = _linux_identity(record["pid"])
+                except FileNotFoundError:
+                    actual = None
+                if actual is not None and actual != record["identity"]:
+                    # Reused or forged leader PID cannot authorize another kill.
+                    return True
+            if host_status == "alive":
+                pidfd = os.pidfd_open(host["pid"])
+                try:
+                    if self._single_process_status(host) == "alive":
+                        # The verified host signals its own private process group;
+                        # the caller never sends a numeric group signal.
+                        signal.pidfd_send_signal(pidfd, signal.SIGTERM)
+                finally:
+                    os.close(pidfd)
+            deadline = time.monotonic() + 7
+            while time.monotonic() < deadline:
+                if self._single_process_status(host) == "dead" and self._single_process_status(record) == "dead":
+                    return True
+                time.sleep(0.05)
+            raise RuntimeError("Owned server process-group shutdown could not be verified")
         if status == "dead":
             return True
         # Kill only the verified leader. The helper launched it in a private
@@ -394,7 +432,7 @@ class Runtime:
             signal.pidfd_send_signal(pidfd, signal.SIGTERM)
         finally:
             os.close(pidfd)
-        deadline = time.monotonic() + 4
+        deadline = time.monotonic() + (7 if record.get("kind") == "server_host" else 4)
         while time.monotonic() < deadline and self.process_status(record) == "alive":
             time.sleep(0.05)
         if self.process_status(record) == "alive":
