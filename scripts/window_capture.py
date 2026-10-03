@@ -2,6 +2,8 @@
 
 WSL needs a Windows Python interpreter (NAT_WINDOWS_PYTHON may name it).
 Only windows owned by tracked client launchers or their descendants are exposed.
+Screenshots require a `--full` client: a light client runs with -nullrhi and
+never creates a game render window, so it is refused before the host is spawned.
 """
 
 import json
@@ -24,10 +26,14 @@ def _positive_int(value, name):
     return value
 
 
+def _tracked_clients():
+    return [entry for entry in client.load_clients_state()
+            if isinstance(entry, dict) and isinstance(entry.get("pid"), int)
+            and not isinstance(entry.get("pid"), bool) and entry["pid"] > 0]
+
+
 def _tracked_pids(client_pid):
-    tracked = {entry.get("pid") for entry in client.load_clients_state()
-               if isinstance(entry, dict) and isinstance(entry.get("pid"), int)
-               and not isinstance(entry.get("pid"), bool) and entry["pid"] > 0}
+    tracked = {entry.get("pid") for entry in _tracked_clients()}
     if client_pid is not None:
         _positive_int(client_pid, "client PID")
         if client_pid not in tracked:
@@ -36,6 +42,22 @@ def _tracked_pids(client_pid):
     if not tracked:
         raise CaptureError("No tracked clients; start a client through middleware first")
     return sorted(tracked)
+
+
+def _reject_light_clients(client_pid):
+    """Refuse before spawning the Windows helper when the target cannot render.
+
+    A light client runs with -nullrhi, so it never creates a game render window
+    and PrintWindow has nothing to capture. Failing here explains why instead of
+    surfacing an empty window list.
+    """
+    light = [entry for entry in _tracked_clients()
+             if entry.get("light") and (client_pid is None or entry.get("pid") == client_pid)]
+    if light:
+        pids = ", ".join(str(entry["pid"]) for entry in light)
+        raise CaptureError(
+            f"Client PID(s) {pids} run in light mode (-nullrhi) and have no game window; "
+            "restart the client with 'client start --full' to capture screenshots")
 
 
 def _windows_path(path):
@@ -93,22 +115,30 @@ def list_windows(client_pid=None, timeout=15, python_exe=None):
     return _call_host({"action": "list", "roots": _tracked_pids(client_pid)}, timeout, python_exe)
 
 
-def capture_window(output, client_pid=None, hwnd=None, kind="game", timeout=15, python_exe=None):
+def capture_window(output, client_pid=None, hwnd=None, kind="game", timeout=15,
+                   python_exe=None, frame=True):
     """Capture one native window with PrintWindow, refusing ambiguous selection.
 
     kind is game, devtools, or any; an explicit hwnd overrides kind selection.
-    Output includes native borders. Minimized windows must be restored manually.
+    frame=True composites the native title bar and borders around the rendered
+    client area; frame=False returns the client area alone. Light clients have
+    no render window and are refused. Minimized windows must be restored
+    manually.
     """
+    if not isinstance(frame, bool):
+        raise CaptureError("Frame selection must be a boolean")
     roots = _tracked_pids(client_pid)
     if hwnd is not None:
         _positive_int(hwnd, "window handle")
     if kind not in ("game", "devtools", "any"):
         raise CaptureError("Window kind must be game, devtools, or any")
+    _reject_light_clients(client_pid)
     path = Path(output).expanduser().resolve()
     if path.suffix.lower() != ".png":
         raise CaptureError("Screenshot output must use the .png extension")
     path.parent.mkdir(parents=True, exist_ok=True)
     result = _call_host({"action": "capture", "roots": roots, "hwnd": hwnd,
-                         "kind": kind, "output": _windows_path(path)}, timeout, python_exe)
+                         "kind": kind, "frame": frame, "output": _windows_path(path)},
+                        timeout, python_exe)
     result["output"] = str(path)
     return result
