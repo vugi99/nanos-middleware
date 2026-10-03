@@ -142,7 +142,10 @@ def main(argv=None):
         action_parser.add_argument("--timeout", type=float, default=15)
         if action == "screenshot":
             action_parser.add_argument("--hwnd", type=lambda value: int(value, 0), help="Window handle from windows list")
-            action_parser.add_argument("--kind", choices=["game", "devtools"], default="game")
+            action_parser.add_argument("--kind", choices=["game", "devtools", "any"], default="game",
+                                       help="Window kind to select when --hwnd is omitted (default: game)")
+            action_parser.add_argument("--no-frame", action="store_false", dest="frame",
+                                       help="Capture only the client area, without the native title bar and borders")
             action_parser.add_argument("--output", required=True, help="PNG file path")
 
     args = parser.parse_args(_normalize_argv(argv))
@@ -156,7 +159,7 @@ def main(argv=None):
                 reply = {"ok": True, "result": window_capture.list_windows(args.pid, args.timeout)}
             else:
                 reply = {"ok": True, "result": window_capture.capture_window(
-                    args.output, args.pid, args.hwnd, args.kind, args.timeout)}
+                    args.output, args.pid, args.hwnd, args.kind, args.timeout, frame=args.frame)}
         except (ValueError, RuntimeError, OSError) as exc:
             reply = {"ok": False, "error": str(exc)}
         print(json.dumps(reply, ensure_ascii=False))

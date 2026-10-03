@@ -12,11 +12,23 @@ from pathlib import Path
 
 MAX_PIXELS = 20_000_000
 
+# Class names an Unreal Engine game window has been observed to use. UE renames
+# the window class to the executable name, so a real client reports
+# "NanosWorld-Win64-Shipping" (verified live 2026-10-03, UE 5.7.4) while older
+# builds and the standalone/UEEditor variants report "UnrealWindow".
+GAME_WINDOW_CLASSES = ("unrealwindow", "nanosworld-win64-shipping", "nanosworld")
+
+# Process names that may carry the tracked client's windows. The Steam launcher
+# (NanosWorld.exe) does not own the render window: it spawns the shipping
+# executable, which owns it. Scope traversal has to accept both, or every
+# capture comes back empty.
+CLIENT_PROCESS_NAMES = ("nanosworld.exe", "nanosworld-win64-shipping.exe")
+
 
 def descendant_pids(processes, roots):
     """Pure process-tree traversal, also safe for cyclic/incomplete snapshots."""
     names = {p["pid"]: p["name"].lower() for p in processes}
-    scope = {p for p in roots if names.get(p) == "nanosworld.exe"}
+    scope = {p for p in roots if names.get(p) in CLIENT_PROCESS_NAMES}
     while True:
         children = {p["pid"] for p in processes if p["parent"] in scope}
         expanded = scope | children
@@ -79,7 +91,7 @@ def scoped_windows(roots):
         if not user.GetWindowRect(hwnd, ct.byref(rect)):
             return True
         kind = ("devtools" if title.value.lower().startswith("devtools") else
-                "game" if name.value == "UnrealWindow" else "other")
+                "game" if name.value.lower() in GAME_WINDOW_CLASSES else "other")
         found.append({"hwnd": hwnd, "pid": pid.value, "title": title.value,
                       "class": name.value, "kind": kind,
                       "rect": [rect.left, rect.top, rect.right, rect.bottom],
@@ -124,11 +136,39 @@ def encode_png(width, height, bgra):
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
-def screenshot(window, output):
-    handle = window["hwnd"]
+def copy_client_area(frame, content, width, height, left, top, right, bottom):
+    """Splice the client-area pixels of `content` into the `frame` capture.
+
+    PrintWindow renders only one half of the window depending on the flag: the
+    plain call paints the native frame but leaves GPU-composited surfaces blank,
+    while PW_RENDERFULLCONTENT paints the rendered game content but leaves the
+    frame blank. `frame` supplies the title bar and borders, `content` (taken
+    with PW_RENDERFULLCONTENT) supplies the client area.
+
+    Both buffers are top-down 32bpp BGRA rows of `width` pixels. Returns the
+    number of rows actually spliced; the caller treats zero as a failure.
+    """
+    if len(frame) != width * height * 4 or len(content) != len(frame):
+        raise ValueError("Frame and content buffers must match the window size")
+    left, top = max(0, left), max(0, top)
+    right, bottom = min(width, right), min(height, bottom)
+    if right <= left or bottom <= top:
+        return 0
+    span = (right - left) * 4
+    for y in range(top, bottom):
+        start = (y * width + left) * 4
+        frame[start:start + span] = content[start:start + span]
+    return bottom - top
+
+
+def capture_window_bits(handle, width, height, flags):
+    """PrintWindow one window into a top-down 32bpp BGRA buffer.
+
+    flags must be a PW_* value: 2 (PW_RENDERFULLCONTENT) is the only variant
+    that yields GPU-composited content, while 0 paints the native frame.
+    """
     user, gdi = ct.WinDLL("user32", use_last_error=True), ct.WinDLL("gdi32", use_last_error=True)
     user.GetWindowRect.argtypes = [wt.HWND, ct.POINTER(wt.RECT)]
-    user.GetWindowThreadProcessId.argtypes = [wt.HWND, ct.POINTER(wt.DWORD)]
     user.GetWindowDC.argtypes, user.GetWindowDC.restype = [wt.HWND], wt.HDC
     user.ReleaseDC.argtypes = [wt.HWND, wt.HDC]
     user.PrintWindow.argtypes = [wt.HWND, wt.HDC, wt.UINT]
@@ -138,14 +178,6 @@ def screenshot(window, output):
     gdi.SelectObject.argtypes, gdi.SelectObject.restype = [wt.HDC, wt.HGDIOBJ], wt.HGDIOBJ
     gdi.GetDIBits.argtypes = [wt.HDC, wt.HBITMAP, wt.UINT, wt.UINT, ct.c_void_p, ct.c_void_p, wt.UINT]
     gdi.DeleteObject.argtypes, gdi.DeleteDC.argtypes = [wt.HGDIOBJ], [wt.HDC]
-    # Recheck ownership immediately before issuing a rendering request.
-    pid, rect = wt.DWORD(), wt.RECT()
-    user.GetWindowThreadProcessId(handle, ct.byref(pid))
-    if pid.value != window["pid"] or not user.GetWindowRect(handle, ct.byref(rect)):
-        raise ValueError("Window closed or its handle changed owner")
-    width, height = rect.right - rect.left, rect.bottom - rect.top
-    if width <= 0 or height <= 0 or width * height > MAX_PIXELS:
-        raise ValueError("Window has no bounded drawable dimensions")
     dc = memory = bitmap = previous = None
     selected = False
     try:
@@ -160,24 +192,16 @@ def screenshot(window, output):
         if not previous or previous == ct.c_void_p(-1).value:
             raise ct.WinError(ct.get_last_error())
         selected = True
-        if not user.PrintWindow(handle, memory, 2):
+        if not user.PrintWindow(handle, memory, flags):
             raise ct.WinError(ct.get_last_error())
         gdi.SelectObject(memory, previous)
         selected = False
-        info = ct.create_string_buffer(struct.pack("<IiiHHIIiiII", 40, width, -height, 1, 32, 0, width * height * 4, 0, 0, 0, 0))
+        info = ct.create_string_buffer(struct.pack("<IiiHHIIiiII", 40, width, -height, 1, 32, 0,
+                                                   width * height * 4, 0, 0, 0, 0))
         pixels = ct.create_string_buffer(width * height * 4)
         if gdi.GetDIBits(memory, bitmap, 0, height, pixels, info, 0) != height:
             raise ct.WinError(ct.get_last_error())
-        png = encode_png(width, height, pixels.raw)
-        # Never expose a partially written PNG.
-        temporary = str(output) + f".{os.getpid()}.tmp"
-        try:
-            Path(temporary).write_bytes(png)
-            os.replace(temporary, output)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
-        return {**window, "output": str(output), "width": width, "height": height,
-                "mode": "printwindow", "bytes": len(png)}
+        return pixels.raw
     finally:
         if selected:
             gdi.SelectObject(memory, previous)
@@ -187,6 +211,54 @@ def screenshot(window, output):
             gdi.DeleteDC(memory)
         if dc:
             user.ReleaseDC(handle, dc)
+
+
+def screenshot(window, output, frame=True):
+    """Capture one window, optionally with its native title bar and borders.
+
+    The frame needs two passes: PrintWindow(0) paints the decorations but
+    leaves the GPU-composited client area blank, while
+    PrintWindow(PW_RENDERFULLCONTENT) paints the rendered content but leaves
+    the decorations blank. The second pass's client area is spliced into the
+    first. With frame=False the single content pass is used as-is.
+    """
+    handle = window["hwnd"]
+    user = ct.WinDLL("user32", use_last_error=True)
+    user.GetWindowRect.argtypes = [wt.HWND, ct.POINTER(wt.RECT)]
+    user.GetClientRect.argtypes = [wt.HWND, ct.POINTER(wt.RECT)]
+    user.ClientToScreen.argtypes = [wt.HWND, ct.POINTER(wt.POINT)]
+    user.GetWindowThreadProcessId.argtypes = [wt.HWND, ct.POINTER(wt.DWORD)]
+    # Recheck ownership immediately before issuing a rendering request.
+    pid, rect = wt.DWORD(), wt.RECT()
+    user.GetWindowThreadProcessId(handle, ct.byref(pid))
+    if pid.value != window["pid"] or not user.GetWindowRect(handle, ct.byref(rect)):
+        raise ValueError("Window closed or its handle changed owner")
+    width, height = rect.right - rect.left, rect.bottom - rect.top
+    if width <= 0 or height <= 0 or width * height > MAX_PIXELS:
+        raise ValueError("Window has no bounded drawable dimensions")
+    content = capture_window_bits(handle, width, height, 2)
+    mode = "printwindow-fullcontent"
+    if frame:
+        client, origin = wt.RECT(), wt.POINT()
+        if not user.GetClientRect(handle, ct.byref(client)) or \
+                not user.ClientToScreen(handle, ct.byref(origin)):
+            raise ValueError("Window client area is unavailable")
+        left, top = origin.x - rect.left, origin.y - rect.top
+        decorated = bytearray(capture_window_bits(handle, width, height, 0))
+        if not copy_client_area(decorated, content, width, height, left, top,
+                                left + client.right, top + client.bottom):
+            raise ValueError("Window client area is empty")
+        content, mode = bytes(decorated), "printwindow-frame+fullcontent"
+    png = encode_png(width, height, content)
+    # Never expose a partially written PNG.
+    temporary = str(output) + f".{os.getpid()}.tmp"
+    try:
+        Path(temporary).write_bytes(png)
+        os.replace(temporary, output)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+    return {**window, "output": str(output), "width": width, "height": height,
+            "mode": mode, "bytes": len(png)}
 
 
 def handle_request(request):
@@ -202,10 +274,13 @@ def handle_request(request):
     hwnd = request.get("hwnd")
     if hwnd is not None and (isinstance(hwnd, bool) or not isinstance(hwnd, int) or hwnd <= 0):
         raise ValueError("Invalid window handle")
+    frame = request.get("frame", True)
+    if not isinstance(frame, bool):
+        raise ValueError("Invalid frame selection")
     output = request.get("output")
     if not isinstance(output, str) or not output or Path(output).suffix.lower() != ".png":
         raise ValueError("Expected PNG output path")
-    return screenshot(select_window(windows, hwnd, request.get("kind", "game")), output)
+    return screenshot(select_window(windows, hwnd, request.get("kind", "game")), output, frame)
 
 
 def main():
