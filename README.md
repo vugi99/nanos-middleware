@@ -2,7 +2,12 @@
 
 Python middleware for running the **Nanos World** Server and Client through a single command-line interface.
 
-The middleware lets AI agents and developers control the Nanos World Server and Client processes, execute console commands (`package reload all`, `lua_run`, `client_lua_run`), wait on deterministic runtime signals (instead of guessing sleep durations), spawn lightweight debugging clients, enforce single-instance constraints, inspect WebUIs, capture Windows client windows, and read game logs.
+The middleware lets AI agents and developers control the Nanos World Server and Client processes, execute console commands (`package reload all`, `lua_run`, `client_lua_run`), wait on deterministic runtime signals (instead of guessing sleep durations), spawn lightweight debugging clients, isolate runtime sessions, inspect WebUIs, capture Windows client windows, and read game logs.
+
+An importable explicit-context API supports manager-backed parallel runtimes;
+`runner.py` remains a standalone single-session adapter with no manager required.
+See [parallel runtime API and standalone operation](docs/parallel-runtime.md) for
+ownership, checkpoints, Windows cache limitations and integration examples.
 
 Two setups are supported:
 
@@ -18,22 +23,22 @@ Two setups are supported:
 | Module | Responsibility |
 |--------|----------------|
 | `runner.py` | Unified CLI entry point (server / client / signals / logs / webui / windows subcommands) |
-| `server.py` | Nanos World Server lifecycle: start, stop, status, console command execution via an authenticated IPC daemon (`127.0.0.1:28888`), single-instance enforcement, and auto-stop timeout |
+| `server.py` | Nanos World Server lifecycle: start, stop, status, console command execution via a private authenticated per-run command helper, context ownership, and auto-stop timeout |
 | `client.py` | Nanos World Client lifecycle: spawn lightweight debugging clients (`-nullrhi -log`), WSL2 networking (`+connect` IP rewriting), real-PID resolution, graceful shutdown |
 | `signals.py` | Deterministic runtime signal detection (`server_started`, `steam_connected`, `server_ready`, `client_connected`, `client_ready`, `client_disconnected`) and `signals wait` blocking |
 | `webui.py` | Requests to the runtime package for WebUI listing, DOM inspection, JavaScript expression evaluation, and DevTools windows |
 | `window_capture.py` / `windows_capture_host.py` | Windows client window discovery and PNG screenshots, with process ownership checks |
 | `read_logs.py` | Server/client log discovery, tailing, grep filtering, `--since` timestamp filtering, and cleanup with 0-byte/archived-log fallbacks |
 
-The middleware is designed to be run from the **Nanos World Server root directory** (the workspace root), where it writes state and logs to `.logs/` and auto-detects the server executable (`NanosWorldServer.sh` / `NanosWorldServer.exe`).
+The middleware is designed to be run from the **Nanos World Server root directory** (the workspace root), where standalone mode writes state and logs to `.logs/standalone/` and auto-detects the server executable (`NanosWorldServer.sh` / `NanosWorldServer.exe`).
 
-For full operational rules (single-instance constraints, client log flushing, signal semantics, and failure handling), see [AGENTS.md](AGENTS.md). For security considerations (IPC session authentication), see [docs/security.md](docs/security.md).
+For full operational rules (ownership constraints, client log limitations, signal semantics, and failure handling), see [AGENTS.md](AGENTS.md). For security considerations (IPC session authentication), see [docs/security.md](docs/security.md).
 
 ---
 
 ## Prerequisites
 
-- **Python 3.x** on `PATH`. No external pip dependencies required.
+- **Python 3.11+** on `PATH`. No external pip dependencies required.
 - **Nanos World Server**: server executable in the workspace root (`NanosWorldServer.sh` / `NanosWorldServer` on Linux/WSL, `NanosWorldServer.exe` on Windows).
 - **`middleware` runtime package (mandatory for NAT runtime work)**: install in `Packages/middleware/` and list it in server `Config.toml` `[game].packages`. It provides the client readiness handshake and the WebUI inspection bridge.
 - **`agent-tools` package (optional, highly recommended)**: load it for `lua_run` / `client_lua_run` diagnostics. Readiness and WebUI inspection work without it.
@@ -138,7 +143,7 @@ The middleware ships with a cross-platform test suite built exclusively on the P
 
 ### Prerequisites
 
-- **Python 3.x** on `PATH` in both environments (WSL and Windows PowerShell).
+- **Python 3.11+** on `PATH` in both environments (WSL and Windows PowerShell).
 - **Nanos World Server**: server executable in the workspace root (`NanosWorldServer.sh` / `NanosWorldServer` on Linux/WSL, `NanosWorldServer.exe` on Windows). Required for the live tiers (`server_e2e.py`, `live_e2e.py`).
 - **Nanos World Client (Windows)**: installed via Steam at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world\NanosWorld.exe`, or at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world-playtest\NanosWorld.exe` for playtest-only accounts. Required for the `live_e2e.py` tier only — even when running the tests from WSL, the client process runs on the **Windows host**; the middleware resolves `/mnt/c/...` paths and rewrites loopback connects to the WSL2 VM IP automatically.
 
@@ -180,7 +185,7 @@ The file name deliberately has no `test_` prefix, so `unittest discover` never p
 
 **Safety rules (read before running):**
 - Run from the workspace root so the middleware finds the server executable and writes `.logs/` in the right place.
-- **The test aborts if a server is already running** — the middleware's single-instance logic would otherwise stop your active session.
+- **The test aborts if a server is already running** — these legacy live harnesses share their temporary workspace configuration.
 - **The workspace `Config.toml` is temporarily replaced with a zero-package test configuration and always restored afterwards** (even on failure).
 - All spawned processes are stopped in a `finally` block, even on failure.
 
@@ -210,7 +215,7 @@ The file name deliberately has no `test_` prefix, so `unittest discover` never p
 
 **Safety rules (read before running):**
 - Run from the workspace root so the middleware finds the server executable and writes `.logs/` in the right place.
-- **The test aborts if a server or client is already running** — the middleware's single-instance logic would otherwise stop your active session.
+- **The test aborts if a server or client is already running** — these legacy live harnesses share their temporary workspace configuration.
 - **The workspace `Config.toml` is temporarily replaced with a zero-package test configuration and always restored afterwards** (even on failure).
 - All spawned processes are stopped in a `finally` block, even on failure.
 
@@ -231,10 +236,10 @@ Environment variables fall back into the flags above: `NANOS_TEST_SERVER_EXE`, `
 - **`Server executable not found`** — the server binary is located automatically by walking up from the current directory and from the middleware repo's parent. If it is still not found, pass `--server-exe` with an explicit path.
 - **`Client executable not found`** — install Nanos World on the Windows host via Steam, or pass `--client-exe`.
 - **Live tests abort with "already running"** — stop your instances first with `python3 nanos-middleware/scripts/runner.py server stop` / `client stop`.
-- **`chat` marker not found in the server log** (`server_e2e.py`) — the built-in `chat` command echoes its message to the server console; if it is missing, the IPC round trip or log capture is broken (verify the server was started via `runner.py server start` so it writes `.logs/server_stdout.log`).
+- **`chat` marker not found in the server log** (`server_e2e.py`) — the built-in `chat` command echoes its message to the server console; if it is missing, the IPC round trip or log capture is broken (verify the server was started via `runner.py server start` to use its owned run log in `.logs/standalone/`).
 - **`players` reports unexpected output** (`server_e2e.py`) — expected with zero packages loaded: `There is no Player connected.`; the suite replaces `Config.toml` with a zero-package configuration for this.
 - **Sandbox tests skip on Windows** — expected: the stub-server tier needs a POSIX shell; run the live tiers instead (`server_e2e.py` needs no client).
-- **Port 28888 bind retries** — IPC daemons from previous sessions release the port within ~2s; the middleware retries the bind for 10s and the sandbox tests warm up deterministically against the current session's daemon.
+- **IPC startup failures** — inspect the selected run's `ipc-<run>/helper.log`; each run has its own private endpoint and cannot reuse another session's channel.
 
 ---
 

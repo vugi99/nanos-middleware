@@ -1,0 +1,17 @@
+"""Persistent exact-client timeout watcher."""
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from nanos_middleware import Runtime, RuntimeContext
+
+runtime = Runtime(RuntimeContext(Path(sys.argv[1]), Path(sys.argv[2])))
+record = json.loads(sys.argv[3])
+deadline = record["spawn_time"] + record["timeout"]
+while runtime.process_status(record) == "alive":
+    if time.time() >= deadline:
+        runtime.stop_clients([record])
+        break
+    time.sleep(min(1, max(0.01, deadline - time.time())))

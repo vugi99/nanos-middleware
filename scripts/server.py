@@ -4,11 +4,11 @@ Server Management Tool for Nanos World Server (Linux / WSL / Windows).
 
 Internal Behaviors & Architecture:
 - Controls NanosWorldServer.sh (Linux/WSL) or NanosWorldServer.exe (Windows).
-- Single-Instance Enforcement: Scans running processes before starting a new instance.
+- Standalone CLI: explicit Runtime adapter replaces only its own server context.
 - Auto-Stop Timeout Watcher: Shut down server after timeout.
-- Command Execution IPC: Hosts local socket listener daemon (127.0.0.1:28888) to send
-  console commands to NanosWorldServer stdin dynamically.
-- State Persistence: Tracks server PID, start time, timeout in .logs/server_state.json.
+- Command Execution IPC: standalone CLI uses a private per-run authenticated channel.
+  Legacy helper functions remain for utility/sandbox compatibility.
+- State Persistence: standalone ownership is stored in .logs/standalone/.
 """
 
 import argparse
@@ -202,9 +202,7 @@ def stop_server():
         except Exception:
             pass
 
-    # If no tracked PIDs found, fall back to checking active processes
-    if not pids:
-        pids = find_running_server_pids()
+    # Untracked processes are never adopted or terminated.
 
     if not pids and not os.path.exists(PID_FILE):
         print("No running server instance found.")
@@ -682,4 +680,6 @@ def main(argv=None):
         parser.print_help()
 
 if __name__ == "__main__":
+    from standalone import install
+    install()
     main()
