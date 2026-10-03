@@ -209,6 +209,29 @@ for line in sys.stdin:
         self.assertFalse(state["server_ready"])
         self.assertFalse(state["server_started"])
 
+    def test_linux_private_host_group_stops_term_ignoring_descendant(self):
+        from nanos_middleware.runtime import _linux_identity
+        a, b = self.runtimes
+        exe = a.context.root / "NanosWorldServer"
+        source = exe.read_text()
+        child_source = "import signal,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); print('[descendant-ready]',flush=True); time.sleep(3600)"
+        injection = ("import subprocess\nchild=subprocess.Popen([sys.executable, '-c', " + repr(child_source) + "])\n"
+                     "Path('child.pid').write_text(str(child.pid))\n")
+        source = source.replace('print("SUCCESS  Server started!", flush=True)', injection + 'print("SUCCESS  Server started!", flush=True)')
+        exe.write_text(source)
+        ra, rb = a.start_server(), b.start_server()
+        a.wait("pattern", pattern="[descendant-ready]", timeout=3)
+        child_pid = int((a.context.root / "child.pid").read_text())
+        identity = _linux_identity(child_pid)
+        child_record = {"pid": child_pid, "identity": identity, "platform": "linux", "context": str(a.context.state_dir), "root": str(a.context.root)}
+        self.assertEqual(os.getpgid(child_pid), ra["host"]["process_group"])
+        self.assertEqual(a.process_status(child_record), "alive")
+        a.stop_server(ra)
+        self.assertEqual(a.process_status(child_record), "dead")
+        self.assertEqual(a.process_status(ra["host"]), "dead")
+        self.assertEqual(b.process_status(rb), "alive")
+        self.assertEqual(b.process_status(rb["host"]), "alive")
+
     def test_windows_launcher_exit_preserves_descendants_and_exact_leaf_stop(self):
         from nanos_middleware.runtime import _shipping_path
         a, b = self.runtimes

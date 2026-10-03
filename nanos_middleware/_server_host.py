@@ -42,7 +42,7 @@ def main(path):
             with open(launch["log"], "ab", buffering=0) as log:
                 process = subprocess.Popen(launch["args"], cwd=launch["root"], env=environment,
                                            stdin=subprocess.PIPE, stdout=log, stderr=log,
-                                           start_new_session=True)
+                                           start_new_session=windows)
                 identity = _windows_identity(process.pid)["identity"] if windows else _linux_identity(process.pid)
                 if not identity:
                     raise RuntimeError("Server exited before process identity was recorded")
@@ -50,6 +50,10 @@ def main(path):
                               context=launch["context"], root=launch["root"], run_id=launch["run_id"],
                               channel=list(server.getsockname()) if windows else str(channel), transport="tcp" if windows else "unix", token=launch["token"], log=launch["log"],
                               offline=launch["offline"], timeout=launch["timeout"], spawn_time=time.time())
+                if not windows:
+                    record["host"] = dict(kind="server_host", platform="linux", pid=os.getpid(),
+                                          identity=_linux_identity(os.getpid()), context=launch["context"],
+                                          root=launch["root"], run_id=launch["run_id"], process_group=os.getpgrp())
                 _write(launch["state"], record)
                 deadline = time.monotonic() + launch["timeout"] if launch["timeout"] else None
                 while process.poll() is None:
@@ -97,16 +101,33 @@ def main(path):
         _write(launch["state"], record)
         raise
     finally:
-        if process and process.poll() is None:
-            process.terminate()
+        if launch.get("platform") == "linux":
+            # This host is the still-live anchor of a private session/group.
+            # All ordinary engine descendants inherit it. Only this host
+            # signals its own group, eliminating caller-side PGID reuse races.
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            os.killpg(os.getpgrp(), signal.SIGTERM)
+            if process:
+                try:
+                    process.wait(timeout=4)
+                except subprocess.TimeoutExpired:
+                    pass
             try:
-                process.wait(timeout=4)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-        channel.unlink(missing_ok=True)
-        channel.parent.rmdir()
-        # Keep logs/launch diagnostics. Identity records remain for verified dead status.
+                channel.unlink(missing_ok=True)
+                channel.parent.rmdir()
+            finally:
+                os.killpg(os.getpgrp(), signal.SIGKILL)
+        else:
+            if process and process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=4)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+            channel.unlink(missing_ok=True)
+            channel.parent.rmdir()
+
 
 
 if __name__ == "__main__":
