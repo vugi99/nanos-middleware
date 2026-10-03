@@ -166,7 +166,7 @@ def main(argv=None):
 
     if args.component == "server":
         if args.action == "start":
-            server.start_server(
+            success = server.start_server(
                 timeout=args.timeout,
                 offline=args.offline,
                 exe_path=args.exe,
@@ -174,10 +174,14 @@ def main(argv=None):
                 custom_settings=args.custom_settings,
                 extra_args=args.extra_args,
             )
+            if not success:
+                sys.exit(1)
         elif args.action == "exec":
-            server.execute_command(" ".join(args.cmd), wait_for=args.wait_for, wait_timeout=args.timeout)
+            if not server.execute_command(" ".join(args.cmd), wait_for=args.wait_for, wait_timeout=args.timeout):
+                sys.exit(1)
         elif args.action == "stop":
-            server.stop_server()
+            if not server.stop_server():
+                sys.exit(1)
             signals.collect_signals()
         elif args.action == "status":
             server.server_status()
@@ -185,11 +189,12 @@ def main(argv=None):
             server_parser.print_help()
 
     elif args.component == "exec":
-        server.execute_command(" ".join(args.cmd), wait_for=args.wait_for, wait_timeout=args.timeout)
+        if not server.execute_command(" ".join(args.cmd), wait_for=args.wait_for, wait_timeout=args.timeout):
+            sys.exit(1)
 
     elif args.component == "client":
         if args.action == "start":
-            client.start_client(
+            success = client.start_client(
                 connect=args.connect,
                 light=args.light,
                 count=args.count,
@@ -197,13 +202,17 @@ def main(argv=None):
                 timeout=args.timeout,
                 extra_args=args.extra_args,
             )
+            if not success:
+                sys.exit(1)
         elif args.action == "stop":
-            client.stop_clients(target_pid=args.pid)
+            if not client.stop_clients(target_pid=args.pid):
+                sys.exit(1)
             signals.collect_signals()
         elif args.action == "status":
             client.client_status()
         elif args.action == "cache-clear":
-            client.clear_client_cache(package_name=args.package, all_packages=args.all)
+            if not client.clear_client_cache(package_name=args.package, all_packages=args.all):
+                sys.exit(1)
         else:
             client_parser.print_help()
 
@@ -251,4 +260,6 @@ def main(argv=None):
         parser.print_help()
 
 if __name__ == "__main__":
+    from standalone import install
+    install()
     main()

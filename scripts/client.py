@@ -18,10 +18,11 @@ Internal Behaviors & Architecture:
     tasklist and used for tracking/stopping.
 - Graceful Shutdown Mechanism:
   - On Windows: Uses EnumWindows and AttachConsole Win32 API calls.
-  - On WSL/Linux: Invokes taskkill.exe /IM NanosWorld.exe to send WM_CLOSE to top-level client windows.
+  - On WSL/Linux: targets only context-owned, identity-verified Windows PIDs.
   - Gives Unreal Engine up to 4 seconds to flush stdout/log buffers to disk and disconnect cleanly.
   - Falls back to force termination (taskkill /F /T /PID) if client process fails to exit cleanly.
-- Tracks active spawned client PIDs in .logs/clients.json.
+- Standalone CLI tracks PID plus Windows CreationDate in .logs/standalone/runtime_clients.json.
+- Legacy utility helpers remain for compatibility tests; use the explicit Runtime API for managers.
 """
 
 import argparse
@@ -169,11 +170,11 @@ def stop_clients(target_pid=None):
     tracked_pids = [c["pid"] for c in tracked_clients if c.get("pid")]
 
     if target_pid:
-        pids_to_stop = [target_pid]
+        pids_to_stop = [target_pid] if target_pid in tracked_pids else []
     elif tracked_pids:
         pids_to_stop = [p for p in tracked_pids if p in running_pids]
     else:
-        pids_to_stop = running_pids
+        pids_to_stop = []
 
     if not pids_to_stop:
         print("No running target NanosWorld client processes found.")
@@ -294,8 +295,10 @@ def resolve_real_client_pid(prev_pids):
     while time.time() < deadline:
         current = find_running_client_pids()
         new = [p for p in current if p not in prev_pids]
-        if new:
+        if len(new) == 1:
             return new[0]
+        if len(new) > 1:
+            return None
         time.sleep(0.5)
     return None
 
@@ -358,8 +361,8 @@ def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         client_pid = resolve_real_client_pid(known_pids)
         if client_pid is None:
-            print("Warning: Could not resolve the real NanosWorld.exe PID; tracking the wrapper PID instead.")
-            client_pid = proc.pid
+            print("Error: Could not uniquely attribute the real Windows PID; refusing wrapper PID fallback.")
+            return False
         else:
             known_pids.add(client_pid)
         client_info = {
@@ -446,10 +449,11 @@ def clear_client_cache(package_name=None, all_packages=False):
 
     running = find_running_client_pids()
     if running:
-        print("Warning: the following client processes are running and may re-lock or rewrite the cache:")
+        print("Error: cache clearing is blocked while any client is running:")
         for pid in running:
             print(f"  - PID {pid}")
-        print("Prefer `runner.py client stop` before clearing the cache.")
+        print("Stop active clients in their owning contexts before clearing the shared cache.")
+        return False
 
     targets = []
     if all_packages:
@@ -570,4 +574,6 @@ def main(argv=None):
         parser.print_help()
 
 if __name__ == "__main__":
+    from standalone import install
+    install()
     main()
