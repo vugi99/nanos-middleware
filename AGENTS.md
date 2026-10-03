@@ -198,14 +198,18 @@ python3 nanos-middleware/scripts/runner.py webui close-devtools --player 1 --ui 
 # Use the launcher PID from client status; select an HWND from windows list.
 python3 nanos-middleware/scripts/runner.py windows list --pid 1234
 python3 nanos-middleware/scripts/runner.py windows screenshot --pid 1234 --hwnd 5678 --output /tmp/client.png
-# Alternatively select an unambiguous window by kind.
+# Alternatively select an unambiguous window by kind (game, devtools, or any).
 python3 nanos-middleware/scripts/runner.py windows screenshot --pid 1234 --kind game --output /tmp/game.png
+# Capture only the rendered client area, without the native window frame.
+python3 nanos-middleware/scripts/runner.py windows screenshot --pid 1234 --kind game --no-frame --output /tmp/game_client.png
 ```
 
 - WebUI requests support bounded JSON results and errors, including Promise expressions for `eval`; use `--timeout` to bound waiting. Keep expressions and results small. Run evaluation only on trusted development servers.
 - Light clients run CEF, so DOM inspection and native DevTools windows work without game rendering. They cannot produce a game screenshot, and auto-resizing UI dimensions may be tiny. Use `client start --full` for layout and game-rendering checks. `--client-ready` does not guarantee that every UI has reached its final layout.
+- **Screenshots require a `--full` client.** A light client runs with `-nullrhi`, so it never creates a game render window; `windows screenshot` refuses a tracked light client by PID (telling you to restart with `client start --full`) instead of returning an empty window list.
 - Window capture is available for Windows clients, natively or through WSL. It uses Windows Python 3 and the standard library; set `NAT_WINDOWS_PYTHON` to the Windows interpreter path if discovery fails. Capture resolves child processes from the launcher PID and validates the selected window belongs to that client.
 - A screenshot needs an unambiguous window: select an HWND from `windows list` or a unique `--kind game|devtools` match. Inspect the PNG to verify visible content.
+- The default capture composites two passes: `PrintWindow(PW_RENDERFULLCONTENT)` supplies the GPU-composited client area (plain `PrintWindow` returns it blank/white for the game), and plain `PrintWindow` supplies the title bar and borders (which the full-content call leaves blank). The result is the whole window, `window size = client size + frame`. Pass `--no-frame` for the client area alone. Verified live on a full client (UE 5.7.4): the game window class is `NanosWorld-Win64-Shipping`, not `UnrealWindow`.
 - Native DevTools opening and screenshots do not imply remote CDP support. No remote CDP endpoint has been verified for the tested client flags.
 
 ### Reading & Cleaning Game Logs
