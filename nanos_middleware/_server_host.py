@@ -1,4 +1,5 @@
 """Detached stdin owner. Its per-run private socket survives manager restarts."""
+
 import json
 import os
 import secrets
@@ -17,8 +18,10 @@ from nanos_middleware.runtime import _linux_identity, _read, _windows_identity, 
 def main(path):
     launch = json.loads(Path(path).read_text())
     process = None
+
     def terminate(signum, frame):
         raise KeyboardInterrupt("Host termination requested")
+
     signal.signal(signal.SIGTERM, terminate)
     gate = Path(path).with_name("go")
     deadline = time.monotonic() + 10
@@ -29,33 +32,74 @@ def main(path):
     channel = Path(launch["channel"])
     try:
         windows = launch.get("platform") == "windows"
-        with socket.socket(socket.AF_INET if windows else socket.AF_UNIX, socket.SOCK_STREAM) as server:
+        with socket.socket(
+            socket.AF_INET if windows else socket.AF_UNIX, socket.SOCK_STREAM
+        ) as server:
             server.bind(("127.0.0.1", 0) if windows else str(channel))
             if not windows:
                 os.chmod(channel, 0o600)
             server.listen(8)
             server.settimeout(0.1)
             environment = os.environ.copy()
-            library_paths = [str(Path(launch["root"]) / "linux64"), launch["root"],
-                             str(Path(launch["library_dir"]) / "linux64"), launch["library_dir"]]
-            environment["LD_LIBRARY_PATH"] = os.pathsep.join(library_paths + [environment.get("LD_LIBRARY_PATH", "")])
+            library_paths = [
+                str(Path(launch["root"]) / "linux64"),
+                launch["root"],
+                str(Path(launch["library_dir"]) / "linux64"),
+                launch["library_dir"],
+            ]
+            environment["LD_LIBRARY_PATH"] = os.pathsep.join(
+                library_paths + [environment.get("LD_LIBRARY_PATH", "")]
+            )
             with open(launch["log"], "ab", buffering=0) as log:
-                process = subprocess.Popen(launch["args"], cwd=launch["root"], env=environment,
-                                           stdin=subprocess.PIPE, stdout=log, stderr=log,
-                                           start_new_session=windows)
-                identity = _windows_identity(process.pid)["identity"] if windows else _linux_identity(process.pid)
+                process = subprocess.Popen(
+                    launch["args"],
+                    cwd=launch["root"],
+                    env=environment,
+                    stdin=subprocess.PIPE,
+                    stdout=log,
+                    stderr=log,
+                    start_new_session=windows,
+                )
+                identity = (
+                    _windows_identity(process.pid)["identity"]
+                    if windows
+                    else _linux_identity(process.pid)
+                )
                 if not identity:
-                    raise RuntimeError("Server exited before process identity was recorded")
-                record = dict(kind="server", platform=launch["platform"], pid=process.pid, identity=identity,
-                              context=launch["context"], root=launch["root"], run_id=launch["run_id"],
-                              channel=list(server.getsockname()) if windows else str(channel), transport="tcp" if windows else "unix", token=launch["token"], log=launch["log"],
-                              offline=launch["offline"], timeout=launch["timeout"], spawn_time=time.time())
+                    raise RuntimeError(
+                        "Server exited before process identity was recorded"
+                    )
+                record = dict(
+                    kind="server",
+                    platform=launch["platform"],
+                    pid=process.pid,
+                    identity=identity,
+                    context=launch["context"],
+                    root=launch["root"],
+                    run_id=launch["run_id"],
+                    channel=list(server.getsockname()) if windows else str(channel),
+                    transport="tcp" if windows else "unix",
+                    token=launch["token"],
+                    log=launch["log"],
+                    offline=launch["offline"],
+                    timeout=launch["timeout"],
+                    spawn_time=time.time(),
+                )
                 if not windows:
-                    record["host"] = dict(kind="server_host", platform="linux", pid=os.getpid(),
-                                          identity=_linux_identity(os.getpid()), context=launch["context"],
-                                          root=launch["root"], run_id=launch["run_id"], process_group=os.getpgrp())
+                    record["host"] = dict(
+                        kind="server_host",
+                        platform="linux",
+                        pid=os.getpid(),
+                        identity=_linux_identity(os.getpid()),
+                        context=launch["context"],
+                        root=launch["root"],
+                        run_id=launch["run_id"],
+                        process_group=os.getpgrp(),
+                    )
                 _write(launch["state"], record)
-                deadline = time.monotonic() + launch["timeout"] if launch["timeout"] else None
+                deadline = (
+                    time.monotonic() + launch["timeout"] if launch["timeout"] else None
+                )
                 while process.poll() is None:
                     if deadline and time.monotonic() >= deadline:
                         log.write(b"[Auto-Stop] Context server timeout expired\n")
@@ -81,13 +125,24 @@ def main(path):
                                 if len(data) > 65536:
                                     raise ValueError("Request too large")
                             request = json.loads(data)
-                            if not secrets.compare_digest(str(request.get("token", "")), launch["token"]):
+                            if not secrets.compare_digest(
+                                str(request.get("token", "")), launch["token"]
+                            ):
                                 raise ValueError("IPC authentication failed")
                             command = request["command"]
-                            if not isinstance(command, str) or not command or "\n" in command or "\r" in command:
+                            if (
+                                not isinstance(command, str)
+                                or not command
+                                or "\n" in command
+                                or "\r" in command
+                            ):
                                 raise ValueError("Expected a single console command")
                             stat = os.stat(launch["log"])
-                            cursor = dict(run_id=launch["run_id"], inode=stat.st_ino, offset=stat.st_size)
+                            cursor = dict(
+                                run_id=launch["run_id"],
+                                inode=stat.st_ino,
+                                offset=stat.st_size,
+                            )
                             process.stdin.write((command + "\n").encode())
                             process.stdin.flush()
                             reply = dict(ok=True, cursor=cursor)
@@ -127,7 +182,6 @@ def main(path):
                     process.wait()
             channel.unlink(missing_ok=True)
             channel.parent.rmdir()
-
 
 
 if __name__ == "__main__":

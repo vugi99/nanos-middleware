@@ -1,4 +1,5 @@
 """Ownership-checked runtime API. No cwd changes or global process discovery."""
+
 from __future__ import annotations
 
 import base64
@@ -66,13 +67,27 @@ def _read(path, default=None):
 
 
 def _powershell(script):
-    script = "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); $OutputEncoding = [Console]::OutputEncoding; $ErrorActionPreference = 'Stop'; " + script
+    script = (
+        "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); $OutputEncoding = [Console]::OutputEncoding; $ErrorActionPreference = 'Stop'; "
+        + script
+    )
     encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
     exe = "powershell.exe" if sys.platform != "win32" else "powershell"
-    result = subprocess.run([exe, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-                            capture_output=True, timeout=20)
-    stderr = result.stderr.decode("utf-8", errors="replace") if isinstance(result.stderr, bytes) else result.stderr
-    stdout = result.stdout.decode("utf-8", errors="replace") if isinstance(result.stdout, bytes) else result.stdout
+    result = subprocess.run(
+        [exe, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+        capture_output=True,
+        timeout=20,
+    )
+    stderr = (
+        result.stderr.decode("utf-8", errors="replace")
+        if isinstance(result.stderr, bytes)
+        else result.stderr
+    )
+    stdout = (
+        result.stdout.decode("utf-8", errors="replace")
+        if isinstance(result.stdout, bytes)
+        else result.stdout
+    )
     if result.returncode:
         raise RuntimeError(stderr.strip() or "PowerShell operation failed")
     return stdout.strip().lstrip("\ufeff")
@@ -86,7 +101,8 @@ def _windows_identity(pid):
     raw = _powershell(
         f"$p=Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}'; "
         "if($p){@{identity=$p.CreationDate.ToUniversalTime().ToString('o'); "
-        "pid=$p.ProcessId; parent=$p.ParentProcessId; executable=$p.ExecutablePath; command=$p.CommandLine}|ConvertTo-Json -Compress}")
+        "pid=$p.ProcessId; parent=$p.ParentProcessId; executable=$p.ExecutablePath; command=$p.CommandLine}|ConvertTo-Json -Compress}"
+    )
     return json.loads(raw) if raw else None
 
 
@@ -95,7 +111,8 @@ def _windows_children(pid):
         f"@(Get-CimInstance Win32_Process -Filter 'ParentProcessId={int(pid)}' | "
         "ForEach-Object {@{pid=$_.ProcessId; parent=$_.ParentProcessId; "
         "identity=$_.CreationDate.ToUniversalTime().ToString('o'); "
-        "executable=$_.ExecutablePath; command=$_.CommandLine}}) | ConvertTo-Json -Compress")
+        "executable=$_.ExecutablePath; command=$_.CommandLine}}) | ConvertTo-Json -Compress"
+    )
     value = json.loads(raw) if raw else []
     return [value] if isinstance(value, dict) else value
 
@@ -106,14 +123,23 @@ def _windows_snapshot(pids=None):
         return {}
     query = "Get-CimInstance Win32_Process"
     if pids is not None:
-        query += " -Filter " + _psquote(" OR ".join(f"ProcessId={int(pid)}" for pid in sorted(set(pids))))
-    raw = _powershell("@(" + query + " | ForEach-Object {@{pid=$_.ProcessId; parent=$_.ParentProcessId; "
-                      "identity=$_.CreationDate.ToUniversalTime().ToString('o'); "
-                      "executable=$_.ExecutablePath; command=$_.CommandLine}}) | ConvertTo-Json -Compress")
+        query += " -Filter " + _psquote(
+            " OR ".join(f"ProcessId={int(pid)}" for pid in sorted(set(pids)))
+        )
+    raw = _powershell(
+        "@("
+        + query
+        + " | ForEach-Object {@{pid=$_.ProcessId; parent=$_.ParentProcessId; "
+        "identity=$_.CreationDate.ToUniversalTime().ToString('o'); "
+        "executable=$_.ExecutablePath; command=$_.CommandLine}}) | ConvertTo-Json -Compress"
+    )
     values = json.loads(raw) if raw else []
     if isinstance(values, dict):
         values = [values]
-    if not isinstance(values, list) or any(not isinstance(value, dict) or not isinstance(value.get("pid"), int) for value in values):
+    if not isinstance(values, list) or any(
+        not isinstance(value, dict) or not isinstance(value.get("pid"), int)
+        for value in values
+    ):
         raise ValueError("Unexpected Windows process snapshot")
     if len({value["pid"] for value in values}) != len(values):
         raise ValueError("Duplicate PID in Windows process snapshot")
@@ -124,7 +150,9 @@ def _windows_actions(nodes, action):
     """Pin each process handle before exact CIM verification and native action."""
     if action not in ("close", "terminate"):
         raise ValueError("Unknown pinned Windows action")
-    payload = json.dumps([{key: node[key] for key in ("pid", "identity")} for node in nodes])
+    payload = json.dumps(
+        [{key: node[key] for key in ("pid", "identity")} for node in nodes]
+    )
     native = """using System; using System.Runtime.InteropServices;
 public static class NanosPinnedProcess {
 [DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr OpenProcess(uint access,bool inherit,int pid);
@@ -132,29 +160,36 @@ public static class NanosPinnedProcess {
 [DllImport("kernel32.dll", SetLastError=true)] public static extern bool TerminateProcess(IntPtr handle,uint code);
 [DllImport("kernel32.dll", SetLastError=true)] public static extern uint WaitForSingleObject(IntPtr handle,uint milliseconds);
 }"""
-    script = ("Add-Type -TypeDefinition " + _psquote(native) + "; $action=" + _psquote(action) +
-              "; $nodes=ConvertFrom-Json " + _psquote(payload) + "; $results=@(); foreach($node in $nodes){"
-              "$handle=[NanosPinnedProcess]::OpenProcess(0x00101001,$false,[int]$node.pid); "
-              "if($handle -eq [IntPtr]::Zero){$err=[Runtime.InteropServices.Marshal]::GetLastWin32Error(); "
-              "if($err -eq 87){$results+=@{pid=$node.pid;status='dead'};continue}; throw ('OpenProcess failed '+$err)}; "
-              "try{if([NanosPinnedProcess]::WaitForSingleObject($handle,0) -eq 0){"
-              "$results+=@{pid=$node.pid;status='dead'};continue}; "
-              "$begin=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()/1000.0; "
-              "$p=Get-CimInstance Win32_Process -Filter ('ProcessId='+$node.pid); "
-              "if(-not $p){if([NanosPinnedProcess]::WaitForSingleObject($handle,0) -eq 0){"
-              "$results+=@{pid=$node.pid;status='dead'};continue};throw 'Pinned process inspection failed'}; "
-              "if($p.CreationDate.ToUniversalTime().ToString('o') -ne $node.identity){"
-              "$results+=@{pid=$node.pid;status='mismatch'};continue}; "
-              "if($action -eq 'close'){try{$g=Get-Process -Id $node.pid; $null=$g.CloseMainWindow(); "
-              "$results+=@{pid=$node.pid;status='closing';verified_at=$begin}}catch{"
-              "if([NanosPinnedProcess]::WaitForSingleObject($handle,0) -ne 0){throw}; "
-              "$results+=@{pid=$node.pid;status='dead'}}}else{"
-              "if(-not [NanosPinnedProcess]::TerminateProcess($handle,1)){"
-              "if([NanosPinnedProcess]::WaitForSingleObject($handle,0) -ne 0){throw 'Pinned termination failed'}}; "
-              "if([NanosPinnedProcess]::WaitForSingleObject($handle,5000) -ne 0){throw 'Pinned termination wait failed'}; "
-              "$results+=@{pid=$node.pid;status='terminated';verified_at=$begin}}"
-              "}finally{$null=[NanosPinnedProcess]::CloseHandle($handle)}}; "
-              "ConvertTo-Json -InputObject @($results) -Compress")
+    script = (
+        "Add-Type -TypeDefinition "
+        + _psquote(native)
+        + "; $action="
+        + _psquote(action)
+        + "; $nodes=ConvertFrom-Json "
+        + _psquote(payload)
+        + "; $results=@(); foreach($node in $nodes){"
+        "$handle=[NanosPinnedProcess]::OpenProcess(0x00101001,$false,[int]$node.pid); "
+        "if($handle -eq [IntPtr]::Zero){$err=[Runtime.InteropServices.Marshal]::GetLastWin32Error(); "
+        "if($err -eq 87){$results+=@{pid=$node.pid;status='dead'};continue}; throw ('OpenProcess failed '+$err)}; "
+        "try{if([NanosPinnedProcess]::WaitForSingleObject($handle,0) -eq 0){"
+        "$results+=@{pid=$node.pid;status='dead'};continue}; "
+        "$begin=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()/1000.0; "
+        "$p=Get-CimInstance Win32_Process -Filter ('ProcessId='+$node.pid); "
+        "if(-not $p){if([NanosPinnedProcess]::WaitForSingleObject($handle,0) -eq 0){"
+        "$results+=@{pid=$node.pid;status='dead'};continue};throw 'Pinned process inspection failed'}; "
+        "if($p.CreationDate.ToUniversalTime().ToString('o') -ne $node.identity){"
+        "$results+=@{pid=$node.pid;status='mismatch'};continue}; "
+        "if($action -eq 'close'){try{$g=Get-Process -Id $node.pid; $null=$g.CloseMainWindow(); "
+        "$results+=@{pid=$node.pid;status='closing';verified_at=$begin}}catch{"
+        "if([NanosPinnedProcess]::WaitForSingleObject($handle,0) -ne 0){throw}; "
+        "$results+=@{pid=$node.pid;status='dead'}}}else{"
+        "if(-not [NanosPinnedProcess]::TerminateProcess($handle,1)){"
+        "if([NanosPinnedProcess]::WaitForSingleObject($handle,0) -ne 0){throw 'Pinned termination failed'}}; "
+        "if([NanosPinnedProcess]::WaitForSingleObject($handle,5000) -ne 0){throw 'Pinned termination wait failed'}; "
+        "$results+=@{pid=$node.pid;status='terminated';verified_at=$begin}}"
+        "}finally{$null=[NanosPinnedProcess]::CloseHandle($handle)}}; "
+        "ConvertTo-Json -InputObject @($results) -Compress"
+    )
     raw = _powershell(script)
     result = json.loads(raw) if raw else []
     return [result] if isinstance(result, dict) else result
@@ -162,23 +197,51 @@ public static class NanosPinnedProcess {
 
 def _child_born_after(child, parent):
     try:
-        return datetime.fromisoformat(child["identity"]) > datetime.fromisoformat(parent["identity"])
+        return datetime.fromisoformat(child["identity"]) > datetime.fromisoformat(
+            parent["identity"]
+        )
     except (TypeError, ValueError, KeyError):
         return False
 
 
 def _shipping_path(executable):
-    return ntpath.join(ntpath.dirname(executable), "NanosWorld", "Binaries", "Win64", "NanosWorld-Win64-Shipping.exe")
+    return ntpath.join(
+        ntpath.dirname(executable),
+        "NanosWorld",
+        "Binaries",
+        "Win64",
+        "NanosWorld-Win64-Shipping.exe",
+    )
 
 
 def _linux_identity(pid):
     # /proc stat comm can contain spaces and parentheses; split after its final ')'.
     stat = Path(f"/proc/{int(pid)}/stat").read_text()
-    fields = stat[stat.rfind(")") + 2:].split()
+    fields = stat[stat.rfind(")") + 2 :].split()
     if fields[0] == "Z":
         return None
     boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
     return f"{boot}:{fields[19]}"
+
+
+def _linux_group_members(host):
+    """Inspect a recorded private group; this grants no termination authority."""
+    members = []
+    group = host.get("process_group", host["pid"])
+    for path in Path("/proc").iterdir():
+        if not path.name.isdigit():
+            continue
+        pid = int(path.name)
+        try:
+            if os.getpgid(pid) == group and os.getsid(pid) == host["pid"]:
+                identity = _linux_identity(pid)
+                if identity:
+                    members.append(
+                        dict(host, kind="descendant", pid=pid, identity=identity)
+                    )
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+    return members
 
 
 class Runtime:
@@ -190,57 +253,135 @@ class Runtime:
         self.client_history_path = context.state_dir / "runtime_clients_history.json"
 
     def _owned(self, record):
-        return bool(isinstance(record, dict) and record.get("context") == str(self.context.state_dir)
-                    and record.get("root") == str(self.context.root) and record.get("identity"))
+        return bool(
+            isinstance(record, dict)
+            and record.get("context") == str(self.context.state_dir)
+            and record.get("root") == str(self.context.root)
+            and record.get("identity")
+        )
 
     def _single_process_status(self, record):
         if not self._owned(record):
             return "unknown"
         try:
-            identity = (_windows_identity(record["pid"]) if record.get("platform") == "windows"
-                        else _linux_identity(record["pid"]))
-            actual = identity.get("identity") if isinstance(identity, dict) else identity
+            identity = (
+                _windows_identity(record["pid"])
+                if record.get("platform") == "windows"
+                else _linux_identity(record["pid"])
+            )
+            actual = (
+                identity.get("identity") if isinstance(identity, dict) else identity
+            )
             return "alive" if actual == record["identity"] else "dead"
         except (FileNotFoundError, ProcessLookupError):
             return "dead"
-        except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            RuntimeError,
+            subprocess.SubprocessError,
+        ):
             return "unknown"
 
     def process_status(self, record):
-        if isinstance(record, dict) and record.get("kind") == "client" and record.get("platform") == "windows":
-            if record.get("context") != str(self.context.state_dir) or record.get("root") != str(self.context.root):
+        if (
+            isinstance(record, dict)
+            and record.get("kind") == "server"
+            and record.get("platform") == "linux"
+        ):
+            if record.get("tree_uncertain"):
+                return "unknown"
+            status = self._single_process_status(record)
+            host = record.get("host")
+            if status == "dead" and host:
+                try:
+                    host_status = self._single_process_status(host)
+                    if host_status == "alive":
+                        try:
+                            actual = _linux_identity(record["pid"])
+                        except (FileNotFoundError, ProcessLookupError):
+                            actual = None
+                        if actual is not None and actual != record["identity"]:
+                            return "dead"
+                        return "alive"
+                    if (
+                        host_status == "unknown"
+                        or host_status == "dead"
+                        and _linux_group_members(host)
+                    ):
+                        return "unknown"
+                except OSError:
+                    return "unknown"
+            return status
+        if (
+            isinstance(record, dict)
+            and record.get("kind") == "client"
+            and record.get("platform") == "windows"
+        ):
+            if record.get("context") != str(self.context.state_dir) or record.get(
+                "root"
+            ) != str(self.context.root):
                 return "unknown"
             if not record.get("processes"):
                 # Legacy launcher-only identities cannot prove the game exited.
-                return "alive" if self._single_process_status(record) == "alive" else "unknown"
+                return (
+                    "alive"
+                    if self._single_process_status(record) == "alive"
+                    else "unknown"
+                )
             try:
-                snapshot = _windows_snapshot([node["pid"] for node in record["processes"]])
-                statuses = ["alive" if snapshot.get(node["pid"], {}).get("identity") == node["identity"] else "dead"
-                            for node in record["processes"]]
-            except (OSError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError):
+                snapshot = _windows_snapshot(
+                    [node["pid"] for node in record["processes"]]
+                )
+                statuses = [
+                    "alive"
+                    if snapshot.get(node["pid"], {}).get("identity") == node["identity"]
+                    else "dead"
+                    for node in record["processes"]
+                ]
+            except (
+                OSError,
+                TypeError,
+                ValueError,
+                RuntimeError,
+                subprocess.SubprocessError,
+            ):
                 return "unknown"
             if "alive" in statuses:
                 return "alive"
-            if "unknown" in statuses or record.get("tree_uncertain") or not record.get("verified_tree"):
+            if record.get("tree_uncertain") or not record.get("verified_tree"):
                 return "unknown"
             return "dead"
         return self._single_process_status(record)
 
     def _persist_client(self, record):
+        if any(
+            r.get("run_id") == record.get("run_id")
+            and r.get("stop_status") == "abandoned"
+            for r in _read(self.client_history_path, [])
+        ):
+            raise RuntimeError(
+                "Client ownership was explicitly abandoned by the operator"
+            )
         records = _read(self.clients_path, [])
         for index, stored in enumerate(records):
             if stored.get("run_id") == record.get("run_id"):
                 records[index] = record
                 _write(self.clients_path, records)
                 return
+        records.append(record)
+        _write(self.clients_path, records)
 
     def _tagged_shipping(self, record, snapshot=None):
         marker = "-nanos-session-" + record["run_id"]
-        script = ("@(Get-CimInstance Win32_Process -Filter " +
-                  _psquote("CommandLine LIKE '%" + marker + "%'") +
-                  " | ForEach-Object {@{pid=$_.ProcessId; parent=$_.ParentProcessId; "
-                  "identity=$_.CreationDate.ToUniversalTime().ToString('o'); "
-                  "executable=$_.ExecutablePath; command=$_.CommandLine}}) | ConvertTo-Json -Compress")
+        script = (
+            "@(Get-CimInstance Win32_Process -Filter "
+            + _psquote("CommandLine LIKE '%" + marker + "%'")
+            + " | ForEach-Object {@{pid=$_.ProcessId; parent=$_.ParentProcessId; "
+            "identity=$_.CreationDate.ToUniversalTime().ToString('o'); "
+            "executable=$_.ExecutablePath; command=$_.CommandLine}}) | ConvertTo-Json -Compress"
+        )
         if snapshot is None:
             raw = _powershell(script)
             candidates = json.loads(raw) if raw else []
@@ -248,18 +389,34 @@ class Runtime:
                 candidates = [candidates]
         else:
             candidates = list(snapshot.values())
-        if not isinstance(candidates, list) or any(not isinstance(candidate, dict) for candidate in candidates):
+        if not isinstance(candidates, list) or any(
+            not isinstance(candidate, dict) for candidate in candidates
+        ):
             raise ValueError("Unexpected process identity response")
         expected = _shipping_path(record["executable"])
-        verified = [candidate for candidate in candidates
-                    if candidate.get("identity") and (candidate.get("executable") or "").casefold() == expected.casefold()
-                    and re.search(r"(?:^|\s)" + re.escape(marker) + r"(?:\s|$)", (candidate.get("command") or ""))
-                    and re.search(r"(?:^|\s)\+connect\s+\"?" + re.escape(record["connect"]) + r"(?:\"?\s|\"?$)", (candidate.get("command") or ""))]
+        verified = [
+            candidate
+            for candidate in candidates
+            if candidate.get("identity")
+            and (candidate.get("executable") or "").casefold() == expected.casefold()
+            and re.search(
+                r"(?:^|\s)" + re.escape(marker) + r"(?:\s|$)",
+                (candidate.get("command") or ""),
+            )
+            and re.search(
+                r"(?:^|\s)\+connect\s+\"?"
+                + re.escape(record["connect"])
+                + r"(?:\"?\s|\"?$)",
+                (candidate.get("command") or ""),
+            )
+        ]
         return verified[0] if len(verified) == 1 else None
 
     def _refresh_client_tree(self, record, recover=False, snapshots=None):
         """Two identity snapshots anchor only this launch's verified graph."""
-        if record.get("context") != str(self.context.state_dir) or record.get("root") != str(self.context.root):
+        if record.get("context") != str(self.context.state_dir) or record.get(
+            "root"
+        ) != str(self.context.root):
             raise RuntimeError("Client record belongs to another context")
         try:
             if snapshots is None:
@@ -268,19 +425,33 @@ class Runtime:
                 after = _windows_snapshot()
             else:
                 before_at, before, after = snapshots
-        except (OSError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError):
+        except (
+            OSError,
+            TypeError,
+            ValueError,
+            RuntimeError,
+            subprocess.SubprocessError,
+        ):
             record["tree_uncertain"] = True
             self._persist_client(record)
             return record
         nodes = {int(node["pid"]): dict(node) for node in record.get("processes", [])}
         if record.get("identity") and record.get("pid") not in nodes:
-            nodes[int(record["pid"])] = {key: record[key] for key in ("pid", "identity", "executable") if key in record}
+            nodes[int(record["pid"])] = {
+                key: record[key]
+                for key in ("pid", "identity", "executable")
+                if key in record
+            }
         if recover or not record.get("verified_tree"):
             shipping = self._tagged_shipping(record, after)
             if shipping:
                 nodes[int(shipping["pid"])] = shipping
-                record.update(pid=int(shipping["pid"]), identity=shipping["identity"],
-                              verified_tree=True, ownership_uncertain=False)
+                record.update(
+                    pid=int(shipping["pid"]),
+                    identity=shipping["identity"],
+                    verified_tree=True,
+                    ownership_uncertain=False,
+                )
         children = {}
         for child in after.values():
             children.setdefault(child.get("parent"), []).append(child)
@@ -298,8 +469,12 @@ class Runtime:
             earlier, current = before.get(pid), after.get(pid)
             if current and current.get("identity") == parent.get("identity"):
                 live_ids.add(pid)
-            anchored = (earlier and current and earlier.get("identity") == parent.get("identity")
-                        and current.get("identity") == parent.get("identity"))
+            anchored = (
+                earlier
+                and current
+                and earlier.get("identity") == parent.get("identity")
+                and current.get("identity") == parent.get("identity")
+            )
             if anchored:
                 parent["verified_at"] = before_at
                 nodes[pid] = parent
@@ -324,7 +499,11 @@ class Runtime:
                     if proof is None or born > proof:
                         # A presently reused parent owns its own later children;
                         # these are unrelated, not candidates for this context.
-                        if current and current.get("identity") != parent.get("identity") and _child_born_after(child, current):
+                        if (
+                            current
+                            and current.get("identity") != parent.get("identity")
+                            and _child_born_after(child, current)
+                        ):
                             continue
                         uncertain = True
                         continue
@@ -332,9 +511,19 @@ class Runtime:
                 nodes[child_pid] = child
                 queue.append(child)
         expected = _shipping_path(record["executable"]).casefold()
-        shipping = [node for node in nodes.values() if (node.get("executable") or "").casefold() == expected and int(node["pid"]) in live_ids]
+        shipping = [
+            node
+            for node in nodes.values()
+            if (node.get("executable") or "").casefold() == expected
+            and int(node["pid"]) in live_ids
+        ]
         if len(shipping) == 1:
-            record.update(pid=int(shipping[0]["pid"]), identity=shipping[0]["identity"], verified_tree=True, ownership_uncertain=False)
+            record.update(
+                pid=int(shipping[0]["pid"]),
+                identity=shipping[0]["identity"],
+                verified_tree=True,
+                ownership_uncertain=False,
+            )
         record["processes"] = list(nodes.values())
         record["tree_uncertain"] = uncertain
         self._persist_client(record)
@@ -348,33 +537,58 @@ class Runtime:
 
     def owned_clients(self):
         records = _read(self.clients_path, [])
-        selected = [record for record in records if record.get("identity") or record.get("processes")]
+        selected = [
+            record
+            for record in records
+            if record.get("identity") or record.get("processes")
+        ]
         if selected:
             try:
                 before_at = time.time()
                 snapshots = (before_at, _windows_snapshot(), _windows_snapshot())
                 for record in selected:
                     self._refresh_client_tree(record, snapshots=snapshots)
-            except (OSError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError):
+            except (
+                OSError,
+                TypeError,
+                ValueError,
+                RuntimeError,
+                subprocess.SubprocessError,
+            ):
                 for record in selected:
                     record["tree_uncertain"] = True
                     self._persist_client(record)
         return records
 
-    def start_server(self, offline=True, timeout=0, port=None, extra_args="", custom_settings=None):
+    def start_server(
+        self, offline=True, timeout=0, port=None, extra_args="", custom_settings=None
+    ):
         if timeout < 0:
             raise ValueError("timeout must be non-negative")
         previous = self._record()
         if previous:
             status = self.process_status(previous)
             if status == "alive":
-                raise RuntimeError("Context already owns a live server; stop it before starting")
+                raise RuntimeError(
+                    "Context already owns a live server; stop it before starting"
+                )
             if status == "unknown":
                 raise RuntimeError("Cannot verify prior server ownership")
         exe = self.context.server_executable
         if exe is None:
-            names = ("NanosWorldServer.exe",) if sys.platform == "win32" else ("NanosWorldServer", "NanosWorldServer.sh")
-            exe = next((self.context.root / name for name in names if (self.context.root / name).is_file()), None)
+            names = (
+                ("NanosWorldServer.exe",)
+                if sys.platform == "win32"
+                else ("NanosWorldServer", "NanosWorldServer.sh")
+            )
+            exe = next(
+                (
+                    self.context.root / name
+                    for name in names
+                    if (self.context.root / name).is_file()
+                ),
+                None,
+            )
         if exe is None or not exe.is_file():
             raise FileNotFoundError(f"Server executable missing in {self.context.root}")
         # Engine's shell launcher cd's to the resolved binary directory. Invoke
@@ -382,7 +596,9 @@ class Runtime:
         if exe.suffix == ".sh" and exe.with_suffix("").is_file():
             exe = exe.with_suffix("")
         if sys.platform != "win32" and exe.suffix == ".exe":
-            raise RuntimeError("Use the native Linux server under WSL; Windows server interop identity is unsupported")
+            raise RuntimeError(
+                "Use the native Linux server under WSL; Windows server interop identity is unsupported"
+            )
         args = [str(exe)]
         if offline:
             args.append("--offline")
@@ -390,7 +606,9 @@ class Runtime:
             args.extend(["--port", str(int(port))])
         if custom_settings is not None:
             args.extend(["--custom_settings", str(custom_settings)])
-        args.extend(shlex.split(extra_args) if isinstance(extra_args, str) else extra_args)
+        args.extend(
+            shlex.split(extra_args) if isinstance(extra_args, str) else extra_args
+        )
         run_id = secrets.token_hex(12)
         run_dir = self.context.state_dir / ("ipc-" + run_id)
         run_dir.mkdir(mode=0o700)
@@ -400,26 +618,74 @@ class Runtime:
         if len(os.fsencode(channel)) >= 104:
             channel_dir.rmdir()
             raise RuntimeError("State path is too long for a Unix command socket")
-        launch = dict(args=args, root=str(self.context.root), state=str(self.state_path),
-                      context=str(self.context.state_dir), run_id=run_id, token=secrets.token_hex(32),
-                      channel=str(channel), log=str(self.context.state_dir / ("server-" + run_id + ".log")),
-                      offline=bool(offline), timeout=timeout, library_dir=str(exe.resolve().parent), platform="windows" if sys.platform == "win32" else "linux")
+        launch = dict(
+            args=args,
+            root=str(self.context.root),
+            state=str(self.state_path),
+            context=str(self.context.state_dir),
+            run_id=run_id,
+            token=secrets.token_hex(32),
+            channel=str(channel),
+            log=str(self.context.state_dir / ("server-" + run_id + ".log")),
+            offline=bool(offline),
+            timeout=timeout,
+            library_dir=str(exe.resolve().parent),
+            platform="windows" if sys.platform == "win32" else "linux",
+        )
         launch_path = run_dir / "launch.json"
         _write(launch_path, launch)
-        helper_log = open(run_dir / "helper.log", "ab", buffering=0)
+        helper_log = os.fdopen(
+            os.open(
+                run_dir / "helper.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600
+            ),
+            "ab",
+            buffering=0,
+        )
         try:
-            helper = subprocess.Popen([sys.executable, str(Path(__file__).with_name("_server_host.py")), str(launch_path)],
-                                      stdin=subprocess.DEVNULL, stdout=helper_log, stderr=helper_log,
-                                      start_new_session=True, close_fds=True)
+            helper = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(Path(__file__).with_name("_server_host.py")),
+                    str(launch_path),
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=helper_log,
+                stderr=helper_log,
+                start_new_session=True,
+                close_fds=True,
+            )
         finally:
             helper_log.close()
         # The helper waits for a gate before spawning: persist its identity
         # first, so a crash never leaves an unrecorded runtime child.
-        host_identity = _windows_identity(helper.pid)["identity"] if sys.platform == "win32" else _linux_identity(helper.pid)
-        pending = dict(kind="server_host", platform=launch["platform"], pid=helper.pid,
-                       identity=host_identity, context=str(self.context.state_dir),
-                       root=str(self.context.root), run_id=run_id, channel=str(channel),
-                       log=launch["log"], pending_launch=True)
+        try:
+            identity = (
+                _windows_identity(helper.pid)
+                if sys.platform == "win32"
+                else _linux_identity(helper.pid)
+            )
+            host_identity = (
+                identity.get("identity") if isinstance(identity, dict) else identity
+            )
+        except (FileNotFoundError, ProcessLookupError):
+            host_identity = None
+        if not host_identity:
+            helper.wait(timeout=5)
+            raise RuntimeError(
+                f"Server helper exited before identity capture; inspect {run_dir / 'helper.log'}"
+            )
+        pending = dict(
+            kind="server_host",
+            platform=launch["platform"],
+            pid=helper.pid,
+            identity=host_identity,
+            context=str(self.context.state_dir),
+            root=str(self.context.root),
+            run_id=run_id,
+            channel=str(channel),
+            log=launch["log"],
+            pending_launch=True,
+        )
         _write(self.state_path, pending)
         _write(run_dir / "go", {"ready": True})
         # Retain/reap only this helper handle; manager reconstruction uses JSON.
@@ -431,24 +697,41 @@ class Runtime:
                 if record.get("error"):
                     raise RuntimeError(record["error"])
                 if record.get("pending_launch"):
+                    if helper.poll() is not None:
+                        raise RuntimeError(
+                            f"Server helper exited before engine launch; inspect {run_dir / 'helper.log'}"
+                        )
                     time.sleep(0.02)
                     continue
                 if self.process_status(record) == "alive":
                     return record
                 raise RuntimeError(f"Server exited at launch; inspect {launch['log']}")
             if helper.poll() is not None:
-                raise RuntimeError(f"Server helper exited; inspect {run_dir / 'helper.log'}")
+                raise RuntimeError(
+                    f"Server helper exited; inspect {run_dir / 'helper.log'}"
+                )
             time.sleep(0.02)
-        raise RuntimeError(f"Server helper startup timed out; inspect {run_dir / 'helper.log'}")
+        raise RuntimeError(
+            f"Server helper startup timed out; inspect {run_dir / 'helper.log'}"
+        )
 
     def _request(self, record, command):
         if self.process_status(record) != "alive":
             raise RuntimeError("Target server identity is not alive")
-        transport = socket.AF_INET if record.get("transport") == "tcp" else socket.AF_UNIX
+        transport = (
+            socket.AF_INET if record.get("transport") == "tcp" else socket.AF_UNIX
+        )
         with socket.socket(transport, socket.SOCK_STREAM) as sock:
             sock.settimeout(5)
-            sock.connect(tuple(record["channel"]) if transport == socket.AF_INET else record["channel"])
-            sock.sendall(json.dumps({"token": record["token"], "command": command}).encode() + b"\n")
+            sock.connect(
+                tuple(record["channel"])
+                if transport == socket.AF_INET
+                else record["channel"]
+            )
+            sock.sendall(
+                json.dumps({"token": record["token"], "command": command}).encode()
+                + b"\n"
+            )
             data = b""
             while not data.endswith(b"\n"):
                 chunk = sock.recv(4096)
@@ -466,8 +749,13 @@ class Runtime:
         record = record or self._record()
         if record is None:
             return True
-        if not self._owned(record) or record.get("kind") not in ("server", "server_host"):
-            raise RuntimeError("Server record belongs to another context or lacks identity")
+        if not self._owned(record) or record.get("kind") not in (
+            "server",
+            "server_host",
+        ):
+            raise RuntimeError(
+                "Server record belongs to another context or lacks identity"
+            )
         status = self.process_status(record)
         if status == "unknown":
             raise RuntimeError("Cannot verify server identity; refusing termination")
@@ -495,12 +783,28 @@ class Runtime:
                         signal.pidfd_send_signal(pidfd, signal.SIGTERM)
                 finally:
                     os.close(pidfd)
+            if host_status == "dead" and status == "alive":
+                return self._stop_orphaned_server(record, host)
             deadline = time.monotonic() + 7
             while time.monotonic() < deadline:
-                if self._single_process_status(host) == "dead" and self._single_process_status(record) == "dead":
+                if (
+                    self._single_process_status(host) == "dead"
+                    and self._single_process_status(record) == "dead"
+                ):
+                    if self.process_status(record) != "dead":
+                        raise RuntimeError(
+                            "Server group exit cannot be verified; ownership retained"
+                        )
                     return True
+                if (
+                    self._single_process_status(host) == "dead"
+                    and self._single_process_status(record) == "alive"
+                ):
+                    return self._stop_orphaned_server(record, host)
                 time.sleep(0.05)
-            raise RuntimeError("Owned server process-group shutdown could not be verified")
+            raise RuntimeError(
+                "Owned server process-group shutdown could not be verified"
+            )
         if status == "dead":
             return True
         # Kill only the verified leader. The helper launched it in a private
@@ -508,7 +812,9 @@ class Runtime:
         if record.get("platform") == "windows":
             _windows_actions([record], "terminate")
             deadline = time.monotonic() + 5
-            while time.monotonic() < deadline and self.process_status(record) == "alive":
+            while (
+                time.monotonic() < deadline and self.process_status(record) == "alive"
+            ):
                 time.sleep(0.1)
             if self.process_status(record) != "dead":
                 raise RuntimeError("Server termination could not be verified")
@@ -537,31 +843,115 @@ class Runtime:
             raise RuntimeError("Server termination could not be verified")
         return True
 
+    def _stop_orphaned_server(self, record, host):
+        """Pin a surviving engine as the anchor of its recorded private group."""
+        handles = []
+        try:
+            engine_fd = os.pidfd_open(record["pid"])
+            handles.append((engine_fd, record))
+            group = host.get("process_group", host["pid"])
+            if (
+                self._single_process_status(record) != "alive"
+                or os.getpgid(record["pid"]) != group
+                or os.getsid(record["pid"]) != host["pid"]
+            ):
+                raise RuntimeError("Orphaned engine identity or private group changed")
+            for path in Path("/proc").iterdir():
+                if not path.name.isdigit() or int(path.name) == record["pid"]:
+                    continue
+                pid = int(path.name)
+                try:
+                    if os.getpgid(pid) != group or os.getsid(pid) != host["pid"]:
+                        continue
+                    identity = _linux_identity(pid)
+                    if not identity:
+                        continue
+                    fd = os.pidfd_open(pid)
+                    node = dict(record, pid=pid, identity=identity)
+                    handles.append((fd, node))
+                    if (
+                        self._single_process_status(node) != "alive"
+                        or os.getpgid(pid) != group
+                        or os.getsid(pid) != host["pid"]
+                    ):
+                        raise RuntimeError("Orphaned descendant identity changed")
+                except (FileNotFoundError, ProcessLookupError):
+                    continue
+            # Numeric group signals are never used. Each discovered member is
+            # pinned while the original engine still anchors the private group.
+            record["orphan_processes"] = [dict(node) for _, node in handles[1:]]
+            current = self._record()
+            if current and current.get("run_id") == record.get("run_id"):
+                _write(self.state_path, record)
+            for fd, node in reversed(handles):
+                if self._single_process_status(node) == "alive":
+                    signal.pidfd_send_signal(fd, signal.SIGKILL)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if all(
+                    self._single_process_status(node) == "dead" for _, node in handles
+                ):
+                    if _linux_group_members(host):
+                        record["tree_uncertain"] = True
+                        current = self._record()
+                        if current and current.get("run_id") == record.get("run_id"):
+                            _write(self.state_path, record)
+                        raise RuntimeError(
+                            "Unrecorded orphaned descendants remain; ownership retained"
+                        )
+                    return True
+                time.sleep(0.05)
+            raise RuntimeError("Orphaned server exit could not be verified")
+        finally:
+            for fd, _ in handles:
+                os.close(fd)
+
     def checkpoint(self):
         record = self._record()
         if not record or not self._owned(record):
             raise RuntimeError("No owned server run")
         path = Path(record["log"])
         stat = path.stat()
-        return {"run_id": record["run_id"], "inode": stat.st_ino, "offset": stat.st_size}
+        return {
+            "run_id": record["run_id"],
+            "inode": stat.st_ino,
+            "offset": stat.st_size,
+        }
 
     def read_log_page(self, cursor=None, max_bytes=65536):
         """Read a bounded byte page and return an opaque continuation cursor."""
-        if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or not 1 <= max_bytes <= 1024 * 1024:
+        if (
+            isinstance(max_bytes, bool)
+            or not isinstance(max_bytes, int)
+            or not 1 <= max_bytes <= 1024 * 1024
+        ):
             raise ValueError("max_bytes must be an integer between 1 and 1048576")
         if cursor is not None:
-            if not isinstance(cursor, dict) or set(cursor) != {"run_id", "inode", "offset"}:
+            if not isinstance(cursor, dict) or set(cursor) != {
+                "run_id",
+                "inode",
+                "offset",
+            }:
                 raise ValueError("Expected a checkpoint with run_id, inode and offset")
             if not isinstance(cursor["run_id"], str):
                 raise ValueError("Checkpoint run_id must be a string")
             for key in ("inode", "offset"):
-                if isinstance(cursor[key], bool) or not isinstance(cursor[key], int) or cursor[key] < 0:
+                if (
+                    isinstance(cursor[key], bool)
+                    or not isinstance(cursor[key], int)
+                    or cursor[key] < 0
+                ):
                     raise ValueError(f"Checkpoint {key} must be a non-negative integer")
         record = self._record()
         if record is None:
             if cursor is not None:
                 raise RuntimeError("Checkpoint has no owned server run")
-            return {"output": "", "cursor": None, "truncated_before": False, "has_more": False}
+            return {
+                "output": "",
+                "cursor": None,
+                "truncated_before": False,
+                "has_more": False,
+            }
         if not self._owned(record):
             raise RuntimeError("Log record belongs to another context")
         if cursor is not None and cursor["run_id"] != record["run_id"]:
@@ -570,7 +960,10 @@ class Runtime:
             with Path(record["log"]).open("rb") as file:
                 stat = os.fstat(file.fileno())
                 if cursor is not None:
-                    if cursor["inode"] != stat.st_ino or cursor["offset"] > stat.st_size:
+                    if (
+                        cursor["inode"] != stat.st_ino
+                        or cursor["offset"] > stat.st_size
+                    ):
                         raise RuntimeError("Checkpoint log was rotated or truncated")
                     offset = cursor["offset"]
                 else:
@@ -578,14 +971,26 @@ class Runtime:
                 file.seek(offset)
                 data = file.read(min(max_bytes, stat.st_size - offset))
                 next_offset = offset + len(data)
-                next_cursor = {"run_id": record["run_id"], "inode": stat.st_ino, "offset": next_offset}
-                return {"output": data.decode("utf-8", errors="replace"), "cursor": next_cursor,
-                        "truncated_before": cursor is None and offset > 0,
-                        "has_more": next_offset < os.fstat(file.fileno()).st_size}
+                next_cursor = {
+                    "run_id": record["run_id"],
+                    "inode": stat.st_ino,
+                    "offset": next_offset,
+                }
+                return {
+                    "output": data.decode("utf-8", errors="replace"),
+                    "cursor": next_cursor,
+                    "truncated_before": cursor is None and offset > 0,
+                    "has_more": next_offset < os.fstat(file.fileno()).st_size,
+                }
         except FileNotFoundError:
             if cursor is not None:
                 raise RuntimeError("Checkpoint log is missing")
-            return {"output": "", "cursor": None, "truncated_before": False, "has_more": False}
+            return {
+                "output": "",
+                "cursor": None,
+                "truncated_before": False,
+                "has_more": False,
+            }
 
     def logs(self, cursor=None, max_bytes=1024 * 1024):
         record = self._record()
@@ -600,12 +1005,21 @@ class Runtime:
             with path.open("rb") as file:
                 stat = os.fstat(file.fileno())
                 if cursor:
-                    if cursor.get("inode") != stat.st_ino or cursor["offset"] > stat.st_size:
+                    if (
+                        cursor.get("inode") != stat.st_ino
+                        or cursor["offset"] > stat.st_size
+                    ):
                         raise RuntimeError("Checkpoint log was rotated or truncated")
                     file.seek(cursor["offset"])
-                if max_bytes is not None and stat.st_size - file.tell() > max_bytes:
+                if (
+                    not cursor
+                    and max_bytes is not None
+                    and stat.st_size - file.tell() > max_bytes
+                ):
                     file.seek(stat.st_size - max_bytes)
-                return file.read().decode("utf-8", errors="replace")
+                return file.read(-1 if max_bytes is None else max_bytes).decode(
+                    "utf-8", errors="replace"
+                )
         except FileNotFoundError:
             if cursor:
                 raise RuntimeError("Checkpoint log is missing")
@@ -649,19 +1063,43 @@ class Runtime:
         started = started and alive == "alive"
         steam = steam and alive == "alive"
         current = self.signals() if cursor else None
-        current_connected = current["clients_connected"] if current else sum(connected.values())
-        return {"server_started": started, "steam_connected": steam,
-                "server_ready": started and (steam or bool(record and record.get("offline"))),
-                "clients_connected": sum(connected.values()) if alive == "alive" else 0, "clients_ready": len(ready) if alive == "alive" else 0,
-                "connections_total": connections, "client_ready_events": ready_events,
-                "disconnections_total": disconnections,
-                "client_disconnected": alive == "alive" and disconnections > 0 and current_connected == 0,
-                "clients_connected_current": current_connected if alive == "alive" else 0,
-                "connected_players": [name for name, n in connected.items() for _ in range(n)],
-                "ready_players": sorted(name for name, _ in ready), "process_status": alive}
+        current_connected = (
+            current["clients_connected"] if current else sum(connected.values())
+        )
+        return {
+            "server_started": started,
+            "steam_connected": steam,
+            "server_ready": started
+            and (steam or bool(record and record.get("offline"))),
+            "clients_connected": sum(connected.values()) if alive == "alive" else 0,
+            "clients_ready": len(ready) if alive == "alive" else 0,
+            "connections_total": connections,
+            "client_ready_events": ready_events,
+            "disconnections_total": disconnections,
+            "client_disconnected": alive == "alive"
+            and disconnections > 0
+            and current_connected == 0,
+            "clients_connected_current": current_connected if alive == "alive" else 0,
+            "connected_players": [
+                name for name, n in connected.items() for _ in range(n)
+            ],
+            "ready_players": sorted(name for name, _ in ready),
+            "ready_player_ids": sorted(int(player_id) for _, player_id in ready)
+            if alive == "alive"
+            else [],
+            "process_status": alive,
+        }
 
     def wait(self, signal, count=1, cursor=None, timeout=120, pattern=None):
-        if signal not in {"server_started", "steam_connected", "server_ready", "client_connected", "client_ready", "client_disconnected", "pattern"}:
+        if signal not in {
+            "server_started",
+            "steam_connected",
+            "server_ready",
+            "client_connected",
+            "client_ready",
+            "client_disconnected",
+            "pattern",
+        }:
             raise ValueError(f"Unknown signal: {signal}")
         if signal == "pattern" and not pattern:
             raise ValueError("pattern wait requires a nonempty pattern")
@@ -671,9 +1109,27 @@ class Runtime:
         while True:
             snapshot = self.signals(cursor)
             if snapshot["process_status"] != "alive":
-                raise RuntimeError(f"Target server is {snapshot['process_status']} while waiting for {signal}")
-            value = sum(pattern.lower() in line.lower() for line in self.logs(cursor, max_bytes=None).splitlines()) if signal == "pattern" else snapshot.get({"client_connected": "clients_connected", "client_ready": "clients_ready"}.get(signal, signal))
-            if (value >= count if signal in ("client_connected", "client_ready", "pattern") else value):
+                raise RuntimeError(
+                    f"Target server is {snapshot['process_status']} while waiting for {signal}"
+                )
+            value = (
+                sum(
+                    pattern.lower() in line.lower()
+                    for line in self.logs(cursor, max_bytes=None).splitlines()
+                )
+                if signal == "pattern"
+                else snapshot.get(
+                    {
+                        "client_connected": "clients_connected",
+                        "client_ready": "clients_ready",
+                    }.get(signal, signal)
+                )
+            )
+            if (
+                value >= count
+                if signal in ("client_connected", "client_ready", "pattern")
+                else value
+            ):
                 return snapshot
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"Timed out waiting for {signal}: {snapshot}")
@@ -683,55 +1139,104 @@ class Runtime:
         if self.context.client_executable:
             return self.context.client_executable
         for game in ("nanos-world", "nanos-world-playtest"):
-            roots = [Path(r"C:\Program Files (x86)\Steam\steamapps\common")] if sys.platform == "win32" else [Path(f"/mnt/{drive}/Program Files (x86)/Steam/steamapps/common") for drive in "cde"]
+            roots = (
+                [Path(r"C:\Program Files (x86)\Steam\steamapps\common")]
+                if sys.platform == "win32"
+                else [
+                    Path(f"/mnt/{drive}/Program Files (x86)/Steam/steamapps/common")
+                    for drive in "cde"
+                ]
+            )
             for root in roots:
                 path = root / game / "NanosWorld.exe"
                 if path.exists():
                     return path
-        raise FileNotFoundError("Windows NanosWorld.exe missing; client testing is optional")
+        raise FileNotFoundError(
+            "Windows NanosWorld.exe missing; client testing is optional"
+        )
 
-    def start_clients(self, count, game_port, light=True, timeout=0, connect=None, extra_args=""):
+    def start_clients(
+        self, count, game_port, light=True, timeout=0, connect=None, extra_args=""
+    ):
         if count < 1 or timeout < 0 or not 1 <= int(game_port) <= 65535:
             raise ValueError("Invalid client count, timeout or port")
         exe = self._client_path()
         address = connect or f"127.0.0.1:{int(game_port)}"
-        if sys.platform != "win32" and (os.environ.get("WSL_DISTRO_NAME") or "microsoft" in Path("/proc/version").read_text().lower()):
+        if sys.platform != "win32" and (
+            os.environ.get("WSL_DISTRO_NAME")
+            or "microsoft" in Path("/proc/version").read_text().lower()
+        ):
             host, _, port = address.rpartition(":")
             if host.lower() in ("127.0.0.1", "localhost", "::1"):
-                result = subprocess.run(["hostname", "-I"], capture_output=True, text=True, check=True)
-                ip = next((ip for ip in result.stdout.split() if not ip.startswith("127.")), None)
+                result = subprocess.run(
+                    ["hostname", "-I"], capture_output=True, text=True, check=True
+                )
+                ip = next(
+                    (ip for ip in result.stdout.split() if not ip.startswith("127.")),
+                    None,
+                )
                 if not ip:
                     raise RuntimeError("Cannot resolve WSL UDP address")
                 address = f"{ip}:{port}"
         windows_exe = str(exe)
         if sys.platform != "win32":
-            result = subprocess.run(["wslpath", "-w", str(exe)], capture_output=True, text=True, check=True)
+            result = subprocess.run(
+                ["wslpath", "-w", str(exe)], capture_output=True, text=True, check=True
+            )
             windows_exe = result.stdout.strip()
         args = ["-playtest", "+connect", address]
         if light:
             args.extend(["-nullrhi", "-log"])
-        args.extend(shlex.split(extra_args) if isinstance(extra_args, str) else extra_args)
+        args.extend(
+            shlex.split(extra_args) if isinstance(extra_args, str) else extra_args
+        )
         records = _read(self.clients_path, [])
         spawned = []
         try:
             for _ in range(count):
                 # Start-Process -PassThru resolves the actual Windows PID, not
                 # WSL's /init wrapper or an ambiguous process-name difference.
-                uncertain = {"kind": "client", "platform": "windows",
-                             "context": str(self.context.state_dir), "root": str(self.context.root),
-                             "run_id": secrets.token_hex(12), "connect": address, "ownership_uncertain": True,
-                             "executable": windows_exe, "timeout": timeout, "spawn_time": time.time(), "light": light}
+                uncertain = {
+                    "kind": "client",
+                    "platform": "windows",
+                    "context": str(self.context.state_dir),
+                    "root": str(self.context.root),
+                    "run_id": secrets.token_hex(12),
+                    "connect": address,
+                    "ownership_uncertain": True,
+                    "executable": windows_exe,
+                    "timeout": timeout,
+                    "spawn_time": time.time(),
+                    "light": light,
+                }
                 records.append(uncertain)
                 _write(self.clients_path, records)
                 launch_args = args + ["-nanos-session-" + uncertain["run_id"]]
-                raw = _powershell(f"$p=Start-Process -FilePath {_psquote(windows_exe)} -ArgumentList {_psquote(subprocess.list2cmdline(launch_args))} -PassThru; $p.Id")
+                raw = _powershell(
+                    f"$p=Start-Process -FilePath {_psquote(windows_exe)} -ArgumentList {_psquote(subprocess.list2cmdline(launch_args))} -PassThru; $p.Id"
+                )
                 pid = int(raw)
                 uncertain["pid"] = pid
                 _write(self.clients_path, records)
                 identity = _windows_identity(pid)
-                if (identity and identity.get("identity") and (identity.get("executable") or "").casefold() == windows_exe.casefold()
-                        and re.search(r"(?:^|\s)-nanos-session-" + re.escape(uncertain["run_id"]) + r"(?:\s|$)", (identity.get("command") or ""))
-                        and re.search(r"(?:^|\s)\+connect\s+\"?" + re.escape(address) + r"(?:\"?\s|\"?$)", (identity.get("command") or ""))):
+                if (
+                    identity
+                    and identity.get("identity")
+                    and (identity.get("executable") or "").casefold()
+                    == windows_exe.casefold()
+                    and re.search(
+                        r"(?:^|\s)-nanos-session-"
+                        + re.escape(uncertain["run_id"])
+                        + r"(?:\s|$)",
+                        (identity.get("command") or ""),
+                    )
+                    and re.search(
+                        r"(?:^|\s)\+connect\s+\"?"
+                        + re.escape(address)
+                        + r"(?:\"?\s|\"?$)",
+                        (identity.get("command") or ""),
+                    )
+                ):
                     uncertain["launcher"] = dict(identity, pid=pid)
                     uncertain["processes"] = [dict(identity, pid=pid)]
                     uncertain["identity"] = identity["identity"]
@@ -739,22 +1244,38 @@ class Runtime:
                 deadline = time.monotonic() + 10
                 while True:
                     self._refresh_client_tree(uncertain, recover=True)
-                    if uncertain.get("verified_tree") and not uncertain.get("tree_uncertain"):
+                    if uncertain.get("verified_tree") and not uncertain.get(
+                        "tree_uncertain"
+                    ):
                         break
                     if time.monotonic() >= deadline:
-                        raise RuntimeError(f"Cannot verify spawned game process tree for launcher {pid}; ownership intent retained")
+                        raise RuntimeError(
+                            f"Cannot verify spawned game process tree for launcher {pid}; ownership intent retained"
+                        )
                     time.sleep(0.1)
                 record = uncertain
                 spawned.append(record)
                 _write(self.clients_path, records)
                 if timeout:
-                    subprocess.Popen([sys.executable, str(Path(__file__).with_name("_client_watch.py")),
-                                      str(self.context.root), str(self.context.state_dir), json.dumps(record)],
-                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                     start_new_session=True)
+                    subprocess.Popen(
+                        [
+                            sys.executable,
+                            str(Path(__file__).with_name("_client_watch.py")),
+                            str(self.context.root),
+                            str(self.context.state_dir),
+                            json.dumps(record),
+                        ],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        start_new_session=True,
+                    )
             return spawned
-        except Exception:
-            self.stop_clients(spawned)
+        except Exception as error:
+            try:
+                self.stop_clients(spawned)
+            except Exception as cleanup_error:
+                error.add_note("Client batch cleanup failed: " + str(cleanup_error))
             raise
 
     def recover_clients(self):
@@ -767,70 +1288,152 @@ class Runtime:
 
     def stop_clients(self, records=None):
         selected = list(_read(self.clients_path, []) if records is None else records)
+        stopped, failures = [], []
         for record in selected:
-            if record.get("context") != str(self.context.state_dir) or record.get("root") != str(self.context.root) or record.get("kind") != "client":
-                raise RuntimeError("Client record lacks verified context ownership")
-            stored = next((item for item in _read(self.clients_path, []) if item.get("run_id") == record.get("run_id")), None)
-            if stored:
-                record.update(stored)
-            self._refresh_client_tree(record, recover=not record.get("verified_tree"))
-            if not record.get("verified_tree") or record.get("tree_uncertain"):
-                raise RuntimeError("Cannot verify complete client process tree; refusing to discard ownership")
-            # Graceful close is sent to the verified engine, never the launcher.
-            shipping = next((node for node in record["processes"] if node["pid"] == record["pid"]), None)
-            if shipping and self._single_process_status(dict(shipping, context=record["context"], root=record["root"], platform="windows")) == "alive":
-                for proof in _windows_actions([shipping], "close"):
-                    if proof.get("verified_at") is not None:
-                        shipping["verified_at"] = proof["verified_at"]
+            try:
+                if any(
+                    r.get("run_id") == record.get("run_id")
+                    and r.get("stop_status") == "abandoned"
+                    for r in _read(self.client_history_path, [])
+                ):
+                    raise RuntimeError(
+                        "Client ownership was explicitly abandoned by the operator"
+                    )
+                if (
+                    record.get("context") != str(self.context.state_dir)
+                    or record.get("root") != str(self.context.root)
+                    or record.get("kind") != "client"
+                ):
+                    raise RuntimeError("Client record lacks verified context ownership")
+                stored = next(
+                    (
+                        item
+                        for item in _read(self.clients_path, [])
+                        if item.get("run_id") == record.get("run_id")
+                    ),
+                    None,
+                )
+                if stored:
+                    record.update(stored)
+                self._refresh_client_tree(
+                    record, recover=not record.get("verified_tree")
+                )
+                if not record.get("verified_tree") or record.get("tree_uncertain"):
+                    raise RuntimeError(
+                        "Cannot verify complete client process tree; refusing to discard ownership"
+                    )
+                # Graceful close is sent to the verified engine, never the launcher.
+                shipping = next(
+                    (
+                        node
+                        for node in record["processes"]
+                        if node["pid"] == record["pid"]
+                    ),
+                    None,
+                )
+                if (
+                    shipping
+                    and self._single_process_status(
+                        dict(
+                            shipping,
+                            context=record["context"],
+                            root=record["root"],
+                            platform="windows",
+                        )
+                    )
+                    == "alive"
+                ):
+                    for proof in _windows_actions([shipping], "close"):
+                        if proof.get("verified_at") is not None:
+                            shipping["verified_at"] = proof["verified_at"]
+                    self._persist_client(record)
+                    deadline = time.monotonic() + 2
+                    while (
+                        time.monotonic() < deadline
+                        and self.process_status(record) == "alive"
+                    ):
+                        time.sleep(0.1)
+                # Refresh before force-stop so newly created CEF descendants are
+                # recorded while their verified parent still anchors the graph.
+                self._refresh_client_tree(record)
+                if record.get("tree_uncertain"):
+                    raise RuntimeError(
+                        "Client tree inspection failed before termination"
+                    )
+                nodes = record["processes"]
+
+                def depth(node):
+                    value, seen = 0, set()
+                    while node.get("parent") and node["parent"] not in seen:
+                        seen.add(node["parent"])
+                        parent = next(
+                            (
+                                item
+                                for item in nodes
+                                if item["pid"] == node["parent"]
+                                and item.get("identity") == node.get("parent_identity")
+                            ),
+                            None,
+                        )
+                        if parent is None:
+                            break
+                        value += 1
+                        node = parent
+                    return value
+
+                ordered = sorted(nodes, key=depth, reverse=True)
+                proofs = _windows_actions(ordered, "terminate")
+                for proof in proofs:
+                    node = next(
+                        (item for item in nodes if item["pid"] == proof.get("pid")),
+                        None,
+                    )
+                    if node and proof.get("verified_at") is not None:
+                        node["verified_at"] = proof["verified_at"]
                 self._persist_client(record)
-                deadline = time.monotonic() + 2
-                while time.monotonic() < deadline and self.process_status(record) == "alive":
+                # Audit descendants after stopping the recorded parents. Children
+                # born while a verified parent existed are attributable even after
+                # its exit. Later/unprovable births retain unknown capacity.
+                self._refresh_client_tree(record)
+                if record.get("tree_uncertain"):
+                    raise RuntimeError(
+                        "A late client descendant could not be safely attributed; ownership retained"
+                    )
+                remaining = self.process_status(record)
+                if remaining == "alive":
+                    extra = [
+                        node
+                        for node in record["processes"]
+                        if node["pid"] not in {item["pid"] for item in nodes}
+                    ]
+                    for node in extra:
+                        _windows_actions([node], "terminate")
+                deadline = time.monotonic() + 5
+                while (
+                    time.monotonic() < deadline
+                    and self.process_status(record) == "alive"
+                ):
                     time.sleep(0.1)
-            # Refresh before force-stop so newly created CEF descendants are
-            # recorded while their verified parent still anchors the graph.
-            self._refresh_client_tree(record)
-            if record.get("tree_uncertain"):
-                raise RuntimeError("Client tree inspection failed before termination")
-            nodes = record["processes"]
-            def depth(node):
-                value, seen = 0, set()
-                while node.get("parent") and node["parent"] not in seen:
-                    seen.add(node["parent"])
-                    parent = next((item for item in nodes if item["pid"] == node["parent"] and item.get("identity") == node.get("parent_identity")), None)
-                    if parent is None:
-                        break
-                    value += 1
-                    node = parent
-                return value
-            ordered = sorted(nodes, key=depth, reverse=True)
-            proofs = _windows_actions(ordered, "terminate")
-            for proof in proofs:
-                node = next((item for item in nodes if item["pid"] == proof.get("pid")), None)
-                if node and proof.get("verified_at") is not None:
-                    node["verified_at"] = proof["verified_at"]
-            self._persist_client(record)
-            # Audit descendants after stopping the recorded parents. Children
-            # born while a verified parent existed are attributable even after
-            # its exit. Later/unprovable births retain unknown capacity.
-            self._refresh_client_tree(record)
-            if record.get("tree_uncertain"):
-                raise RuntimeError("A late client descendant could not be safely attributed; ownership retained")
-            remaining = self.process_status(record)
-            if remaining == "alive":
-                extra = [node for node in record["processes"] if node["pid"] not in {item["pid"] for item in nodes}]
-                for node in extra:
-                    _windows_actions([node], "terminate")
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline and self.process_status(record) == "alive":
-                time.sleep(0.1)
-            if self.process_status(record) != "dead":
-                raise RuntimeError("Client tree termination could not be verified")
+                if self.process_status(record) != "dead":
+                    raise RuntimeError("Client tree termination could not be verified")
+                stopped.append(record)
+            except Exception as error:
+                failures.append(f"{record.get('run_id', 'unknown')}: {error}")
         history = _read(self.client_history_path, [])
         prior = {record.get("run_id") for record in history}
-        for record in selected:
+        for record in stopped:
             if record["run_id"] not in prior:
                 history.append(dict(record, stopped_at=time.time(), stop_status="dead"))
         _write(self.client_history_path, history)
-        ids = {record["run_id"] for record in selected}
-        _write(self.clients_path, [record for record in _read(self.clients_path, []) if record.get("run_id") not in ids])
+        ids = {record["run_id"] for record in stopped}
+        _write(
+            self.clients_path,
+            [
+                record
+                for record in _read(self.clients_path, [])
+                if record.get("run_id") not in ids
+            ],
+        )
+        if failures:
+            raise RuntimeError("Client cleanup incomplete: " + "; ".join(failures))
         return True
