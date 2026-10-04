@@ -21,7 +21,6 @@ Usage:
 
 import argparse
 import json
-import re
 import sys
 
 import client
@@ -34,8 +33,10 @@ import window_capture
 
 def resolve_command_input(cmd_args, file_path=None, force_lua=False):
     """Resolves and combines command arguments, optional script file, and stdin input."""
+    if file_path and cmd_args and cmd_args[-1] == "-":
+        raise ValueError("--file and stdin input cannot be combined")
     if file_path:
-        with open(file_path, "r", encoding="utf-8") as f:
+        with open(file_path, "r", encoding="utf-8", newline="") as f:
             content = f.read()
         if cmd_args:
             prefix = " ".join(cmd_args).strip()
@@ -54,12 +55,16 @@ def resolve_command_input(cmd_args, file_path=None, force_lua=False):
     else:
         command_str = ""
 
-    if force_lua or (file_path and file_path.endswith(".lua")):
-        stripped = command_str.lstrip()
-        if not re.match(r"^(lua_run|client_lua_run|package\s+run)\b", stripped, re.IGNORECASE):
+    if force_lua or (file_path and file_path.lower().endswith(".lua")):
+        has_external_source = file_path or (cmd_args and cmd_args[-1] == "-")
+        has_explicit_header = has_external_source and cmd_args != ["-"] and server.LUA_COMMAND_HEADER.match(" ".join(cmd_args))
+        if not has_explicit_header:
             command_str = f"lua_run {command_str}"
 
+    if not command_str.strip() or command_str.strip() == "lua_run":
+        raise ValueError("command input is empty")
     return command_str
+
 
 def _normalize_argv(argv=None):
     if argv is None:
@@ -95,7 +100,7 @@ def main(argv=None):
     server_exec = server_sub.add_parser("exec", help="Execute server console command")
     server_exec.add_argument("cmd", nargs="*", help="Console command to execute")
     server_exec.add_argument("--file", "-f", type=str, default=None, help="Execute commands or Lua code from a file")
-    server_exec.add_argument("--lua", "-l", action="store_true", help="Wrap input in 'lua_run' if not already a Lua execution command")
+    server_exec.add_argument("--lua", "-l", action="store_true", help="Treat input as Lua source (default command: lua_run)")
     server_exec.add_argument("--wait-for", type=str, default=None, help="After executing, block until a server log line matches this substring")
     server_exec.add_argument("--timeout", type=int, default=120, help="Timeout in seconds for --wait-for (default: 120)")
 
@@ -106,7 +111,7 @@ def main(argv=None):
     exec_parser = subparsers.add_parser("exec", help="Execute server console command")
     exec_parser.add_argument("cmd", nargs="*", help="Console command to execute")
     exec_parser.add_argument("--file", "-f", type=str, default=None, help="Execute commands or Lua code from a file")
-    exec_parser.add_argument("--lua", "-l", action="store_true", help="Wrap input in 'lua_run' if not already a Lua execution command")
+    exec_parser.add_argument("--lua", "-l", action="store_true", help="Treat input as Lua source (default command: lua_run)")
     exec_parser.add_argument("--wait-for", type=str, default=None, help="After executing, block until a server log line matches this substring")
     exec_parser.add_argument("--timeout", type=int, default=120, help="Timeout in seconds for --wait-for (default: 120)")
 
@@ -214,7 +219,10 @@ def main(argv=None):
         elif args.action == "exec":
             if not args.cmd and not getattr(args, "file", None):
                 server_exec.error("the following arguments are required: cmd (or --file)")
-            cmd_str = resolve_command_input(args.cmd, file_path=getattr(args, "file", None), force_lua=getattr(args, "lua", False))
+            try:
+                cmd_str = resolve_command_input(args.cmd, file_path=args.file, force_lua=args.lua)
+            except (OSError, UnicodeError, ValueError) as error:
+                server_exec.error(str(error))
             server.execute_command(cmd_str, wait_for=args.wait_for, wait_timeout=args.timeout)
         elif args.action == "stop":
             server.stop_server()
@@ -227,7 +235,10 @@ def main(argv=None):
     elif args.component == "exec":
         if not args.cmd and not getattr(args, "file", None):
             exec_parser.error("the following arguments are required: cmd (or --file)")
-        cmd_str = resolve_command_input(args.cmd, file_path=getattr(args, "file", None), force_lua=getattr(args, "lua", False))
+        try:
+            cmd_str = resolve_command_input(args.cmd, file_path=args.file, force_lua=args.lua)
+        except (OSError, UnicodeError, ValueError) as error:
+            exec_parser.error(str(error))
         server.execute_command(cmd_str, wait_for=args.wait_for, wait_timeout=args.timeout)
 
     elif args.component == "client":

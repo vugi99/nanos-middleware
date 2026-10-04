@@ -5,6 +5,7 @@ import io
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
@@ -82,7 +83,6 @@ class RunnerCliTests(unittest.TestCase):
         m.assert_called_once_with("lua_run\nlocal x = 1\nprint(x)", wait_for=None, wait_timeout=120)
 
     def test_exec_file_flag(self):
-        import tempfile
         with tempfile.NamedTemporaryFile("w", suffix=".lua", delete=False) as f:
             f.write("local a = 1\nlocal b = 2\nprint(a + b)")
             f_path = f.name
@@ -98,6 +98,41 @@ class RunnerCliTests(unittest.TestCase):
             with patch("runner.server.execute_command") as m:
                 run_cli(["exec", "--lua", "-"])
         m.assert_called_once_with("lua_run local a = 10\nprint(a)", wait_for=None, wait_timeout=120)
+
+    def test_explicit_lua_stdin_preserves_command_like_source(self):
+        source = "lua_run = function() return 42 end\nlua_run()"
+        with patch("sys.stdin", io.StringIO(source)):
+            with patch("runner.server.execute_command") as execute:
+                run_cli(["exec", "--lua", "-"])
+        execute.assert_called_once_with("lua_run " + source, wait_for=None, wait_timeout=120)
+
+    def test_inline_lua_preserves_command_like_source(self):
+        source = "lua_run = function() return 42 end\nreturn lua_run()"
+        with patch("runner.server.execute_command") as execute:
+            run_cli(["exec", "--lua", source])
+        execute.assert_called_once_with("lua_run " + source, wait_for=None, wait_timeout=120)
+
+    def test_file_client_routing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "script.lua")
+            with open(path, "w", encoding="utf-8") as script:
+                script.write("return 1\n")
+            with patch("runner.server.execute_command") as execute:
+                run_cli(["server", "exec", "--file", path, "client_lua_run", "2"])
+        execute.assert_called_once_with("client_lua_run 2\nreturn 1\n", wait_for=None, wait_timeout=120)
+
+    def test_invalid_input_reports_cli_error(self):
+        for component in (["exec"], ["server", "exec"]):
+            for flags in (["--file", "/missing/middleware-script.lua"], ["--file", "unused", "-"], ["-"]):
+                with self.subTest(component=component, flags=flags):
+                    with patch("sys.stdin", io.StringIO("")):
+                        with patch("runner.server.execute_command") as execute:
+                            with redirect_stdout(io.StringIO()):
+                                with patch("sys.stderr", io.StringIO()):
+                                    with self.assertRaises(SystemExit) as error:
+                                        run_cli(component + flags)
+                    self.assertEqual(error.exception.code, 2)
+                    execute.assert_not_called()
 
     def test_server_stop(self):
         with patch("runner.server.stop_server"):

@@ -7,6 +7,13 @@ Python middleware for controlling the Nanos World Server and Client, executing c
 > [!NOTE]
 > When working inside `nanos-agent-tools`, agents should invoke the `nanos-middleware` skill (via the `skill` tool), which points to this file. This document is the single source of truth for the middleware's runtime operations.
 
+A multiline request beginning with `lua_run`, `client_lua_run [id]`, or
+`package run <package>` is one complete Lua script. Its source is encoded into a
+single console line and loaded in text mode with the execution environment.
+Use separate requests for a Lua script and subsequent console commands.
+Ordinary console files remain one command per line. `.lua` files contain raw Lua;
+other file types contain console commands unless `--lua` is supplied.
+
 ## Operational Rules
 - **Never Use Random Wait Times**: Do **NOT** guess arbitrary sleep/wait durations after starting the server or clients. Always block on deterministic runtime signals via `runner.py signals wait` (see [Signal-Based Waiting](#signal-based-waiting-replaces-random-waits)). Signals are detected from the server log by the middleware, not by timing guesses.
 - **Client Boot Time**: Clients take 5-15 seconds to boot and connect to the server. Wait for the `client_connected` signal (`signals wait --client-connected`) instead of a fixed sleep before checking server logs or performing tests.
@@ -79,6 +86,12 @@ python3 nanos-middleware/scripts/runner.py server status
 python3 nanos-middleware/scripts/runner.py server exec "<command>"
 # Shortcut:
 python3 nanos-middleware/scripts/runner.py exec "<command>"
+
+# Multiline Lua: .lua files select lua_run automatically; '-' reads stdin.
+python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua
+python3 nanos-middleware/scripts/runner.py exec --lua - < /tmp/probe.lua
+python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua client_lua_run 1
+python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua package run my-package
 
 # Execute a command, then block until a server log line matches a pattern
 # (e.g. wait for a long collider session to finish instead of sleep + logs polling):
