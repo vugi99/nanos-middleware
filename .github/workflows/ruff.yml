@@ -4,11 +4,15 @@ on:
   push:
     paths:
       - "scripts/**"
+      - "nanos_middleware/**"
+      - "tests/**"
       - "pyproject.toml"
       - ".github/workflows/ruff.yml"
   pull_request:
     paths:
       - "scripts/**"
+      - "nanos_middleware/**"
+      - "tests/**"
       - "pyproject.toml"
       - ".github/workflows/ruff.yml"
   workflow_dispatch:
@@ -33,4 +37,7 @@ jobs:
         run: python -m pip install ruff==0.16.9
 
       - name: Run Ruff
-        run: ruff check --output-format=github scripts
+        run: ruff check --output-format=github .
+
+      - name: Check reusable runtime formatting
+        run: ruff format --check nanos_middleware tests scripts/standalone.py

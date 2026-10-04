@@ -1,4 +1,5 @@
 """Compatibility adapter: runner commands use one explicit local runtime context."""
+
 import json
 import sys
 import time
@@ -13,17 +14,41 @@ def install():
     import read_logs
     import server
     import signals
+    import webui
 
     # Standalone state is deliberately separate from manager records.
     root = Path.cwd()
-    runtime = Runtime(RuntimeContext(root, root / ".logs" / "standalone"))
 
-    def start(timeout=300, offline=False, exe_path=None, port=None, custom_settings=None, extra_args=""):
+    class LazyRuntime:
+        def __init__(self):
+            self.value = None
+
+        def __getattr__(self, name):
+            if self.value is None:
+                self.value = Runtime(
+                    RuntimeContext(root, root / ".logs" / "standalone")
+                )
+            return getattr(self.value, name)
+
+    runtime = LazyRuntime()
+
+    def start(
+        timeout=300,
+        offline=False,
+        exe_path=None,
+        port=None,
+        custom_settings=None,
+        extra_args="",
+    ):
         try:
             runtime.stop_server()
             exe = Path(server.to_wsl_path(exe_path)) if exe_path else None
-            launch_runtime = Runtime(RuntimeContext(root, runtime.context.state_dir, server_executable=exe))
-            record = launch_runtime.start_server(offline, timeout, port, extra_args, custom_settings)
+            launch_runtime = Runtime(
+                RuntimeContext(root, runtime.context.state_dir, server_executable=exe)
+            )
+            record = launch_runtime.start_server(
+                offline, timeout, port, extra_args, custom_settings
+            )
             print(f"Started owned server PID {record['pid']} (timeout {timeout}s)")
             return True
         except Exception as exc:
@@ -43,7 +68,9 @@ def install():
         try:
             cursor = runtime.execute(command_str)
             if wait_for:
-                runtime.wait("pattern", cursor=cursor, timeout=wait_timeout, pattern=wait_for)
+                runtime.wait(
+                    "pattern", cursor=cursor, timeout=wait_timeout, pattern=wait_for
+                )
             else:
                 # Bound waiting for actual output rather than boot-time sleeps.
                 deadline = time.monotonic() + 1
@@ -60,14 +87,39 @@ def install():
     def status():
         record = runtime.owned_server()
         state = runtime.process_status(record) if record else "dead"
-        text = "RUNNING" if state == "alive" else "STOPPED" if state == "dead" else "UNKNOWN"
-        print(f"Status: {text}" + (f" (PID: {record['pid']})" if record and record.get("pid") else ""))
+        text = (
+            "RUNNING"
+            if state == "alive"
+            else "STOPPED"
+            if state == "dead"
+            else "UNKNOWN"
+        )
+        print(
+            f"Status: {text}"
+            + (f" (PID: {record['pid']})" if record and record.get("pid") else "")
+        )
         if record and record.get("timeout") and state == "alive":
-            print(f"Auto-Stop in: {max(0, int(record['spawn_time'] + record['timeout'] - time.time()))}s")
+            print(
+                f"Auto-Stop in: {max(0, int(record['spawn_time'] + record['timeout'] - time.time()))}s"
+            )
         return state == "alive"
 
     def collect():
-        snapshot = runtime.signals()
+        record = runtime.owned_server() or {}
+        path = record.get("log")
+        snapshot = {
+            "generated_at": time.time(),
+            "log_path": path,
+            "server_started_at": None,
+            "steam_connected_at": None,
+            "clients_connected_at": None,
+            "clients_ready_at": None,
+            "last_connected_player": None,
+        }
+        if path:
+            snapshot.update(signals.parse_signals(path))
+        snapshot.update(runtime.signals())
+        snapshot["clients_ready_total"] = snapshot["client_ready_events"]
         snapshot["offline_mode"] = bool((runtime.owned_server() or {}).get("offline"))
         snapshot["server_running"] = snapshot["process_status"] == "alive"
         signals.ensure_logs_dir()
@@ -82,19 +134,37 @@ def install():
         try:
             deadline = time.monotonic() + timeout
             for name in selected:
-                runtime.wait(name, count=count, timeout=max(0, deadline - time.monotonic()))
+                runtime.wait(
+                    name, count=count, timeout=max(0, deadline - time.monotonic())
+                )
             print(signals.format_state(collect()))
             return 0
         except Exception as exc:
             print(f"Error: {exc}")
             return 1
 
-    def start_clients(connect="127.0.0.1:7777", light=True, count=1, client_path=None, timeout=600, extra_args=""):
+    def start_clients(
+        connect="127.0.0.1:7777",
+        light=True,
+        count=1,
+        client_path=None,
+        timeout=600,
+        extra_args="",
+    ):
         try:
             port = int(connect.rpartition(":")[2])
             exe = Path(client.to_wsl_path(client_path)) if client_path else None
-            client_runtime = Runtime(RuntimeContext(root, runtime.context.state_dir, client_executable=exe))
-            records = client_runtime.start_clients(count, port, light, timeout, connect, client.split_windows_args(extra_args))
+            client_runtime = Runtime(
+                RuntimeContext(root, runtime.context.state_dir, client_executable=exe)
+            )
+            records = client_runtime.start_clients(
+                count,
+                port,
+                light,
+                timeout,
+                connect,
+                client.split_windows_args(extra_args),
+            )
             print(f"Started owned clients: {[record['pid'] for record in records]}")
             return True
         except Exception as exc:
@@ -105,7 +175,9 @@ def install():
         try:
             records = runtime.owned_clients()
             if target_pid is not None:
-                records = [record for record in records if record.get("pid") == target_pid]
+                records = [
+                    record for record in records if record.get("pid") == target_pid
+                ]
                 if not records:
                     raise ValueError("PID is not owned by this standalone context")
             runtime.stop_clients(records)
@@ -120,19 +192,49 @@ def install():
         if not records:
             print("No owned standalone clients.")
         for record in records:
-            print(f"PID: {record.get('pid', 'unknown')} Status: {runtime.process_status(record)} Connect: {record.get('connect')}")
+            print(
+                f"PID: {record.get('pid', 'unknown')} Status: {runtime.process_status(record)} Connect: {record.get('connect')}"
+            )
         return any(runtime.process_status(record) == "alive" for record in records)
 
     def log_path(fallback_latest=True):
         record = runtime.owned_server()
-        return (record["log"], "owned standalone output") if record and record.get("log") else (None, "No standalone log")
+        return (
+            (record["log"], "owned standalone output")
+            if record and record.get("log")
+            else (None, "No standalone log")
+        )
 
+    def current_log():
+        record = runtime.owned_server()
+        if (
+            not record
+            or runtime.process_status(record) != "alive"
+            or not Path(record["log"]).is_file()
+        ):
+            raise RuntimeError(
+                "No current-session server output; start server with runner.py"
+            )
+        return Path(record["log"])
+
+    webui.current_log = current_log
+    server.find_running_server_pids = lambda: (
+        [r["pid"]]
+        if (r := runtime.owned_server()) and runtime.process_status(r) == "alive"
+        else []
+    )
     server.start_server, server.stop_server = start, stop
     server.execute_command, server.server_status = execute, status
     signals.collect_signals, signals.wait_for = collect, wait
-    signals.is_server_running = lambda: runtime.process_status(runtime.owned_server()) == "alive"
+    signals.is_server_running = lambda: (
+        runtime.process_status(runtime.owned_server()) == "alive"
+    )
     signals.get_session_log_path = log_path
-    client.start_client, client.stop_clients, client.client_status = start_clients, stop_clients, client_status
-    client.load_clients_state = runtime.owned_clients
+    client.start_client, client.stop_clients, client.client_status = (
+        start_clients,
+        stop_clients,
+        client_status,
+    )
+    client.load_clients_state = lambda: runtime.owned_clients()
     read_logs.get_server_log_path = log_path
     return runtime

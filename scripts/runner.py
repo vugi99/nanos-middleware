@@ -138,7 +138,7 @@ def main(argv=None):
     windows_sub = windows_parser.add_subparsers(dest="action", required=True)
     for action in ("list", "screenshot"):
         action_parser = windows_sub.add_parser(action)
-        action_parser.add_argument("--pid", type=int, help="Tracked client launcher PID")
+        action_parser.add_argument("--pid", type=int, help="Tracked client PID (Shipping process when available)")
         action_parser.add_argument("--timeout", type=float, default=15)
         if action == "screenshot":
             action_parser.add_argument("--hwnd", type=lambda value: int(value, 0), help="Window handle from windows list")

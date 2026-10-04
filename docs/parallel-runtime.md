@@ -43,7 +43,10 @@ directory. The helper retains stdin across manager restarts. On Linux the native
 and ordinary descendants inherit the detached helper's private process group.
 The helper's PID/start identity is persisted with the engine identity. Stop signals
 that verified helper via pidfd; only the still-live helper sends TERM/KILL to its
-own group, and the caller verifies helper and engine exit. Context B therefore
+own group, and the caller verifies helper and engine exit. If the helper has died, stop
+pins the surviving engine and verifies its private group, then pins and stops the
+discovered members individually. No numeric group signal is sent from the caller.
+Missing ownership still requires operator recovery. Context B therefore
 remains untouched even when A has a child that ignores TERM. Deliberately detached
 `setsid`/daemonized descendants escape this ownership contract and are unsupported;
 packages used for managed testing must keep subprocesses in the owned group. WSL Windows server
@@ -53,7 +56,11 @@ behavior is implemented but has not been exercised on this Linux development hos
 Server state is `state_dir/runtime_server.json`, Windows client state is
 `state_dir/runtime_clients.json`, and each run has its own `server-<run>.log`.
 State/channel files are private to the owning OS account; protect state directory
-permissions and Windows ACLs. Tokens and channel paths change every run. The
+permissions and Windows ACLs. Tokens and channel paths change every run. Per-run
+`ipc-<run>/launch.json`, `go` and `helper.log` remain in the private state directory
+after stop for diagnosis. Launch records contain the expired IPC token; all three files
+use mode 0600 on Linux. Operators may remove stopped run directories after inspecting
+their evidence. The
 helper cannot spawn a child until its identity and pending launch have been
 persisted. Atomic ownership writes fsync the file and (on Linux) its directory
 before the durable launch gate is released. `owned_server()` and `owned_clients()` support restart recovery.
@@ -74,7 +81,7 @@ retains that intent/PID without adopting another process. Each client gets a uni
 exact tag and promotes exactly one candidate after executable, endpoint and identity
 verification; absent or ambiguous results remain uncertain. Managers can call
 `recover_clients()` during reconciliation before reading `owned_clients()`.
-Operators can invoke it on the exact runtime context after an interrupted launch.
+Operators can invoke it on the exact runtime context after an interrupted launch. A failure stopping one client does not prevent attempts on other selected clients; successful exits are archived, while uncertain records and aggregate errors remain visible.
 Zero matches never prove absence of a delayed/unattributed client and never free
 reservations; ambiguous matches also retain unknown capacity. Recovery only
 inspects tagged launches and cannot stop or claim an untagged client. Localized PowerShell
@@ -199,3 +206,26 @@ per-build cache matrix; invoke it explicitly from nanos-session-manager. It must
 preserve original Config.toml/source checkouts, retain per-session logs and clean
 up only identities it created. Missing client interop is reported as a limitation,
 not evidence of successful cache isolation.
+
+The multi-server/multi-client live matrix is maintained in
+`nanos-session-manager/scripts/live_parallel.py`; it exercises this API through
+its real adapter. Middleware's own live harnesses cover standalone commands.
+CI triggers on the reusable package and its tests, and checks their formatting.
+
+For a standalone client record that remains irrecoverable, quiesce all writers
+and timeout watchers for that context, inspect every recorded process and
+establish absence or take responsibility for any remaining process before
+releasing ownership. Use the explicit operator command:
+
+```bash
+python -m nanos_middleware.recovery --root /srv/nanos/session-a \
+  --state-dir /srv/nanos/state/session-a --run-id <client-run-id> \
+  --reason "Manually verified recorded process tree absent" \
+  --acknowledge-processes-checked
+```
+
+It performs no process termination and retains an abandonment tombstone plus
+all recorded identities in client history. Delayed watchers refuse to stop or
+re-persist an abandoned record. For manager-owned contexts, stop the manager
+and use its offline session recovery command instead. No normal stop command
+automatically discards uncertain ownership.

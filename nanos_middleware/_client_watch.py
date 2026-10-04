@@ -1,4 +1,5 @@
 """Persistent exact-client timeout watcher."""
+
 import json
 import sys
 import time
@@ -12,7 +13,9 @@ record = json.loads(sys.argv[3])
 deadline = record["spawn_time"] + record["timeout"]
 while True:
     records = runtime.owned_clients()
-    latest = next((item for item in records if item.get("run_id") == record["run_id"]), None)
+    latest = next(
+        (item for item in records if item.get("run_id") == record["run_id"]), None
+    )
     if latest is None:
         break
     record = latest

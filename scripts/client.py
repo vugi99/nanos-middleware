@@ -117,14 +117,16 @@ def find_running_client_pids():
     pids = []
     tasklist_cmd = "tasklist.exe" if sys.platform != "win32" else "tasklist"
     try:
-        cmd = [tasklist_cmd, '/FI', 'IMAGENAME eq NanosWorld*.exe', '/FO', 'CSV', '/NH']
+        cmd = [tasklist_cmd, '/FI', 'IMAGENAME eq NanosWorld*', '/FO', 'CSV', '/NH']
         res = subprocess.run(cmd, capture_output=True, errors='ignore')
-        if res.returncode == 0 and res.stdout:
+        if res.returncode:
+            raise RuntimeError("Cannot inspect running Windows clients: " + (res.stderr or "tasklist failed"))
+        if res.stdout:
             for row in csv.reader(io.StringIO(res.stdout.strip())):
                 if len(row) > 1 and row[1].isdigit():
                     pids.append(int(row[1]))
-    except Exception:
-        pass
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError("Cannot inspect running Windows clients") from error
     return pids
 
 def close_pid_gracefully_win32(pid):
@@ -450,7 +452,11 @@ def clear_client_cache(package_name=None, all_packages=False):
         print("Note: the client must have been run at least once on this machine.")
         return False
 
-    running = find_running_client_pids()
+    try:
+        running = find_running_client_pids()
+    except RuntimeError as error:
+        print(f"Error: {error}; cache clearing is blocked.")
+        return False
     if running:
         print("Error: cache clearing is blocked while any client is running:")
         for pid in running:
