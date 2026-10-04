@@ -6,6 +6,7 @@ import os
 import struct
 import sys
 import threading
+import time
 import zlib
 from ctypes import wintypes as wt
 from pathlib import Path
@@ -224,6 +225,13 @@ def screenshot(window, output, frame=True):
     """
     handle = window["hwnd"]
     user = ct.WinDLL("user32", use_last_error=True)
+    try:
+        user.ShowWindow(handle, 9)
+        user.SwitchToThisWindow(handle, True)
+    except Exception:
+        pass
+    user.SetForegroundWindow(handle)
+    time.sleep(0.25)
     user.GetWindowRect.argtypes = [wt.HWND, ct.POINTER(wt.RECT)]
     user.GetClientRect.argtypes = [wt.HWND, ct.POINTER(wt.RECT)]
     user.ClientToScreen.argtypes = [wt.HWND, ct.POINTER(wt.POINT)]
