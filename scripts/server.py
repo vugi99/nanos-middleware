@@ -393,199 +393,30 @@ def _log_daemon_error(message):
     except Exception:
         pass
 
-KNOWN_CONSOLE_COMMANDS = (
-    "chat ", "clear", "distance_optimization ", "kick ", "log_level ", "map ",
-    "max_file_transfer_rate ", "max_send_rate ", "max_sync_rate ", "max_tick_rate ",
-    "package hotreload ", "package load ", "package reload", "package unload ", "package run ",
-    "password ", "players", "profiling ", "restart", "stop",
-    "lua_run", "client_lua_run", "dump_special ", "dump_table ",
-    "list_entities", "list_players", "server_stats", "collider ", "clogs ",
-    "camera_lookat ", "camera_set ", "middleware_webui ",
+# Only execution headers need recognition; console commands are registered dynamically.
+LUA_COMMAND_HEADER = re.compile(
+    r"\A[ \t]*(lua_run|client_lua_run(?:[ \t]+\d+)?|package[ \t]+run[ \t]+[^\s]+)"
+    r"(?=[ \t\r\n]|\Z)[ \t]*(?:\r\n|\r|\n)?"
 )
 
-def collapse_lua_snippet(code: str) -> str:
-    """Collapses a multiline Lua snippet into a single line suitable for
-    transmission over line-oriented console interfaces (e.g. NanosWorldServer console).
+
+def format_console_command(command: str) -> str:
+    """Encode a multiline Lua request as one console line, preserving its source.
+
+    A Lua header owns the entire remaining request. Ordinary console batches
+    stay line-oriented; send Lua scripts and other commands in separate requests.
     """
-    if not code:
-        return ""
+    if "\n" not in command and "\r" not in command:
+        return command.strip()
+    match = LUA_COMMAND_HEADER.match(command)
+    if not match:
+        return command.strip()
+    source = command[match.end():]
+    # Lua decimal escapes are byte-based and at most three digits. Fixed width
+    # preserves UTF-8, all literal delimiters, and physical line endings verbatim.
+    encoded = "".join(f"\\{byte:03d}" for byte in source.encode("utf-8"))
+    return f'{match.group(1)} return assert(load("{encoded}", "=middleware", "t", _ENV))()'
 
-    i = 0
-    n = len(code)
-    tokens = []  # list of (is_str, text)
-
-    while i < n:
-        # Check comments
-        if code.startswith("--", i):
-            long_comment_match = re.match(r"^--\[(=*)\[", code[i:])
-            if long_comment_match:
-                eqs = long_comment_match.group(1)
-                closer = f"]{eqs}]"
-                close_pos = code.find(closer, i + len(long_comment_match.group(0)))
-                if close_pos != -1:
-                    i = close_pos + len(closer)
-                    tokens.append((False, " "))
-                else:
-                    break
-            else:
-                newline_pos = code.find("\n", i)
-                if newline_pos != -1:
-                    i = newline_pos + 1
-                    tokens.append((False, "\n"))
-                else:
-                    break
-            continue
-
-        # Check quoted strings
-        if code[i] in ('"', "'"):
-            quote = code[i]
-            s_buf = [quote]
-            i += 1
-            while i < n:
-                ch = code[i]
-                if ch == "\\":
-                    s_buf.append(ch)
-                    i += 1
-                    if i < n:
-                        s_buf.append(code[i])
-                        i += 1
-                    continue
-                elif ch == quote:
-                    s_buf.append(quote)
-                    i += 1
-                    break
-                elif ch == "\r":
-                    if i + 1 < n and code[i+1] == "\n":
-                        i += 1
-                    s_buf.append("\\n")
-                    i += 1
-                elif ch == "\n":
-                    s_buf.append("\\n")
-                    i += 1
-                else:
-                    s_buf.append(ch)
-                    i += 1
-            tokens.append((True, "".join(s_buf)))
-            continue
-
-        # Check long bracket strings
-        bracket_match = re.match(r"^\[(=*)\[", code[i:])
-        if bracket_match:
-            eqs = bracket_match.group(1)
-            closer = f"]{eqs}]"
-            start_content = i + len(bracket_match.group(0))
-            close_pos = code.find(closer, start_content)
-            if close_pos != -1:
-                content = code[start_content:close_pos]
-                if content.startswith("\r\n"):
-                    content = content[2:]
-                elif content.startswith("\n") or content.startswith("\r"):
-                    content = content[1:]
-                content = content.replace("\r\n", "\\n").replace("\r", "\\n").replace("\n", "\\n")
-                content = content.replace('"', '\\"')
-                tokens.append((True, f'"{content}"'))
-                i = close_pos + len(closer)
-                continue
-
-        # Newlines outside strings/comments
-        if code[i] in ("\r", "\n"):
-            tokens.append((False, "\n"))
-            i += 1
-            continue
-
-        # Regular character
-        tokens.append((False, code[i]))
-        i += 1
-
-    # Merge consecutive non-string tokens and collapse spaces
-    merged = []
-    for is_str, text in tokens:
-        if merged and not is_str and not merged[-1][0]:
-            merged[-1] = (False, merged[-1][1] + text)
-        else:
-            merged.append((is_str, text))
-
-    cleaned = []
-    for is_str, text in merged:
-        if is_str:
-            cleaned.append(text)
-        else:
-            cleaned.append(re.sub(r"[ \t]+", " ", text))
-
-    raw = "".join(cleaned)
-    lines = raw.split("\n")
-    cleaned_lines = [s for s in (line.strip() for line in lines) if s]
-
-    # Reconstruct single-line Lua, inserting ; before '(' or '[' if needed
-    result = []
-    for j, line in enumerate(cleaned_lines):
-        if j > 0:
-            if line.startswith("(") or line.startswith("["):
-                result.append(";")
-            result.append(" ")
-        result.append(line)
-
-    return "".join(result).strip()
-
-def is_console_command_start(line: str) -> bool:
-    stripped = line.strip().lower()
-    for prefix in KNOWN_CONSOLE_COMMANDS:
-        if stripped == prefix.strip() or stripped.startswith(prefix):
-            return True
-    return False
-
-def format_console_command(cmd_str: str) -> str:
-    """Normalizes console command string(s) for the Nanos World server console.
-    
-    Collapses multiline Lua snippets in 'lua_run', 'client_lua_run', and 'package run'
-    into single-line Lua chunks so line-oriented server consoles do not split code blocks.
-    """
-    if not cmd_str:
-        return ""
-    if "\n" not in cmd_str and "\r" not in cmd_str:
-        return cmd_str.strip()
-
-    normalized = cmd_str.replace("\r\n", "\n").replace("\r", "\n")
-    lines = normalized.split("\n")
-    commands = []
-    i = 0
-    n = len(lines)
-
-    lua_header_re = re.compile(
-        r"^\s*(lua_run|client_lua_run(?:\s+\d+)?|package\s+run\s+[a-zA-Z0-9_\-]+)\b\s*(.*)$",
-        re.IGNORECASE
-    )
-
-    while i < n:
-        line = lines[i]
-        stripped = line.strip()
-        if not stripped:
-            i += 1
-            continue
-
-        match = lua_header_re.match(line)
-        if match:
-            prefix = match.group(1).strip()
-            first_line_code = match.group(2)
-            lua_lines = [first_line_code] if first_line_code else []
-            i += 1
-            while i < n:
-                next_line = lines[i]
-                next_stripped = next_line.strip()
-                if next_stripped and is_console_command_start(next_line):
-                    break
-                lua_lines.append(next_line)
-                i += 1
-            collapsed = collapse_lua_snippet("\n".join(lua_lines))
-            if collapsed:
-                commands.append(f"{prefix} {collapsed}")
-            else:
-                commands.append(prefix)
-        else:
-            commands.append(stripped)
-            i += 1
-
-    return "\n".join(commands)
 
 def execute_command(command_str, wait_for=None, wait_timeout=120, ipc_timeout=5.0):
     """Sends a console command to the running server via authenticated IPC socket.

@@ -11,6 +11,18 @@ Two setups are supported:
 
 ---
 
+Multiline Lua can be sent with `exec --file /tmp/probe.lua` or
+`exec --lua - < /tmp/probe.lua`. To target a client or package, supply its
+execution header: `exec --file /tmp/probe.lua client_lua_run 1` or
+`exec --file /tmp/probe.lua package run my-package`.
+
+A multiline request beginning with `lua_run`, `client_lua_run [id]`, or
+`package run <package>` is one complete Lua script. Its source is encoded into a
+single console line and loaded in text mode with the execution environment.
+Use separate requests for a Lua script and subsequent console commands.
+Ordinary console files remain one command per line. `.lua` files contain raw Lua;
+other file types contain console commands unless `--lua` is supplied.
+
 ## Overview
 
 `nanos-middleware` provides a unified `runner.py` entry point (under `scripts/`) composed of several modules:

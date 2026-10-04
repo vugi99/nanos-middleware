@@ -3,6 +3,7 @@
 
 import io
 import os
+import re
 import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
@@ -237,60 +238,55 @@ class ExecuteCommandTests(SandboxTestCase):
                     with redirect_stdout(out):
                         self.assertTrue(server.execute_command("lua_run\nlocal x = 42\nprint(x)"))
         sent = fake_sock.sendall.call_args[0][0].decode("utf-8")
-        self.assertIn("tok\nlua_run local x = 42 print(x)", sent)
+        self.assertEqual(sent, "tok\n" + server.format_console_command("lua_run\nlocal x = 42\nprint(x)"))
+        self.assertEqual(sent.count("\n"), 1)
 
 
 class MultilineCommandTests(unittest.TestCase):
-    def test_collapse_lua_snippet_basic(self):
-        code = "local a = 1\nlocal b = 2\nprint(a + b)"
-        collapsed = server.collapse_lua_snippet(code)
-        self.assertEqual(collapsed, "local a = 1 local b = 2 print(a + b)")
+    def assert_source_preserved(self, header, code):
+        formatted = server.format_console_command(header + "\n" + code)
+        self.assertTrue(formatted.startswith(header + " return assert(load("))
+        self.assertNotIn("\n", formatted)
+        self.assertNotIn("\r", formatted)
+        literal = re.search(r'load\("([^"\n]*)"', formatted).group(1)
+        encoded_bytes = re.findall(r"\\([0-9]{3})", literal)
+        self.assertEqual(literal, "".join("\\" + value for value in encoded_bytes))
+        self.assertEqual(bytes(int(value) for value in encoded_bytes), code.encode("utf-8"))
+        self.assertIn(', "=middleware", "t", _ENV))()', formatted)
+        self.assertEqual(server.format_console_command(formatted), formatted)
 
-    def test_collapse_lua_snippet_comments(self):
-        code = "-- header comment\nlocal x = 10 -- inline\n--[[ block\ncomment ]] print(x)"
-        collapsed = server.collapse_lua_snippet(code)
-        self.assertEqual(collapsed, "local x = 10 print(x)")
+    def test_source_round_trip(self):
+        samples = [
+            "local players = {}\nplayers[1] = 42\nreturn players[1]",
+            "local s = [[\nstop\nplayers\n]]\nreturn s",
+            r"local s = [[C:\temp\new]]" + "\nreturn s",
+            "return (\n(1 + 2)\n)",
+            "local f = function(x) return x end\nreturn f\n(42)",
+            'return "first\\\nsecond"',
+            "-- comment\r\nreturn [==[héllo 😀\r\nworld]==]",
+            "--[=[ block\nstop\n]=]\nreturn 1, nil, 3",
+            "return '\x00'\n",
+        ]
+        for code in samples:
+            with self.subTest(code=code):
+                self.assert_source_preserved("lua_run", code)
 
-    def test_collapse_lua_snippet_strings(self):
-        code = 'local s1 = "line 1\\nline 2"\nlocal s2 = \'another\'\nprint(s1, s2)'
-        collapsed = server.collapse_lua_snippet(code)
-        self.assertEqual(collapsed, 'local s1 = "line 1\\nline 2" local s2 = \'another\' print(s1, s2)')
+    def test_routing_headers(self):
+        for header in ("lua_run", "client_lua_run", "client_lua_run 2", "package run mypkg"):
+            with self.subTest(header=header):
+                self.assert_source_preserved(header, "local x = 42\nreturn x")
 
-    def test_collapse_lua_snippet_long_brackets(self):
-        code = "local block = [[\nfirst line\nsecond line\n]]\nprint(block)"
-        collapsed = server.collapse_lua_snippet(code)
-        self.assertNotIn("\n", collapsed)
-        self.assertIn('"first line\\nsecond line\\n"', collapsed)
+    def test_single_line_unchanged(self):
+        command = 'lua_run return [[C:\\temp]]'
+        self.assertEqual(server.format_console_command(command), command)
 
-    def test_collapse_lua_snippet_call_disambiguation(self):
-        code = "local f = print\n(f)(\"hello\")"
-        collapsed = server.collapse_lua_snippet(code)
-        self.assertEqual(collapsed, 'local f = print; (f)("hello")')
+    def test_custom_console_batch_unchanged(self):
+        command = "package reload all\ncustom_command argument\nplayers"
+        self.assertEqual(server.format_console_command(command), command)
 
-    def test_format_console_command_lua_run(self):
-        cmd = "lua_run\nfor i = 1, 3 do\n    print(i)\nend"
-        formatted = server.format_console_command(cmd)
-        self.assertEqual(formatted, "lua_run for i = 1, 3 do print(i) end")
-
-    def test_format_console_command_client_lua_run(self):
-        cmd = "client_lua_run 2\nlocal p = Player\nprint(p)"
-        formatted = server.format_console_command(cmd)
-        self.assertEqual(formatted, "client_lua_run 2 local p = Player print(p)")
-
-    def test_format_console_command_package_run(self):
-        cmd = "package run mypkg\nlocal x = 42\nreturn x"
-        formatted = server.format_console_command(cmd)
-        self.assertEqual(formatted, "package run mypkg local x = 42 return x")
-
-    def test_format_console_command_separate_commands(self):
-        cmd = "package reload all\ncollider ptest events"
-        formatted = server.format_console_command(cmd)
-        self.assertEqual(formatted, "package reload all\ncollider ptest events")
-
-    def test_format_console_command_mixed(self):
-        cmd = "package reload all\nlua_run\nlocal a = 1\nprint(a)"
-        formatted = server.format_console_command(cmd)
-        self.assertEqual(formatted, "package reload all\nlua_run local a = 1 print(a)")
+    def test_command_name_requires_boundary(self):
+        command = "lua_runner argument\ncustom_command"
+        self.assertEqual(server.format_console_command(command), command)
 
 
 class ServerStatusTests(SandboxTestCase):
