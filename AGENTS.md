@@ -44,6 +44,27 @@ If the Nanos World Server fails to start, crashes, exits prematurely, or fails c
 - **Show Error Messages & Warnings**: Display all captured error messages, warnings, and log excerpts clearly to the user.
 - **Ask User**: Ask the user how they want to proceed (e.g., troubleshoot configuration issues, restart the server, inspect full log files, or proceed without server execution).
 
+### Client Instability, Hangs, and Crash Modes
+Clients on Windows can encounter specific crash and freeze conditions that AI agents and middleware must recognize:
+
+1. **Unreal Fatal Error Modal Hang (Full Client)**:
+   - When a full client encounters an unhandled exception, assertion failure, or GPU crash, Unreal Engine typically does **not** exit immediately. Instead, it displays a modal message box (`Fatal error!` or `The UE5-... Game has crashed and will close`) and suspends its main thread.
+   - **Symptom**: The client PID remains listed as "running" in Windows Task Manager and `.logs/clients.json`, but the game is completely frozen, no network packets are sent, and `signals wait --client-ready` hangs until timeout. The process only terminates when a user manually clicks "OK" on the error dialog.
+   - **Remediation**: Middleware window enumeration (`windows_capture_host.py`) can scan top-level windows for modal dialogs (`#32770` or title matching `Fatal error`) or child processes like `CrashReportClient.exe` to fail fast and notify the agent immediately.
+
+2. **Windows Console QuickEdit Mode Hang (Light Client / `-log`)**:
+   - When running a client with a console window (default for lightweight clients or `-log`), clicking or selecting text inside the Windows command prompt window activates **QuickEdit / Mark Mode**.
+   - **Symptom**: Windows conhost.exe suspends all console I/O on the calling thread. In Unreal Engine, this freezes the main or logging thread indefinitely until a key (e.g. Enter or Escape) is pressed inside the console window.
+   - **Remediation**: Avoid clicking inside the client console window. Launch scripts can disable QuickEdit programmatically (via registry or `SetConsoleMode`), or pipe stdout to avoid interactive conhost freezing.
+
+3. **Light Client (`-nullrhi`) Render Pipeline Crashes**:
+   - Lightweight debugging clients run with `-nullrhi`, disabling the GPU rendering backend to conserve system resources.
+   - **Symptom**: Any engine or package feature that assumes an active RHI without null checks (e.g. tyre marks, certain decal projections, post-processing traces, or GPU particle emitters) causes an immediate null-pointer dereference (`0xC0000005` Access Violation) and crashes the client.
+   - **Remediation**: Restrict light clients to non-rendering test suites (headless logic, networking, RPCs, WebUI DOM). Use `--full` whenever testing visual or vehicle/tyre-mark subsystems.
+
+4. **Crash Detection & Fast-Fail Strategy**:
+   - Rather than waiting for a full 90s/120s timeout when a client crashes or hangs, middleware monitors process liveness on each tick of `signals wait`. If the PID terminates unexpectedly or a fatal dialog appears, the middleware aborts the wait immediately and reports the exit code/dialog to the agent.
+
 ## Middleware Commands
 
 ### Server Management & Command Execution
