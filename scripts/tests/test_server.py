@@ -227,6 +227,71 @@ class ExecuteCommandTests(SandboxTestCase):
                         self.assertTrue(server.execute_command("list_players"))
         self.assertIn("ok", out.getvalue())
 
+    def test_execute_command_formats_multiline_lua(self):
+        fake_sock = MagicMock()
+        fake_sock.recv.side_effect = [b"result: 42\n", b""]
+        with patch("server.find_running_server_pids", return_value=[123]):
+            with patch("server.get_session_token", return_value="tok"):
+                with patch("server.socket.socket", return_value=fake_sock):
+                    out = io.StringIO()
+                    with redirect_stdout(out):
+                        self.assertTrue(server.execute_command("lua_run\nlocal x = 42\nprint(x)"))
+        sent = fake_sock.sendall.call_args[0][0].decode("utf-8")
+        self.assertIn("tok\nlua_run local x = 42 print(x)", sent)
+
+
+class MultilineCommandTests(unittest.TestCase):
+    def test_collapse_lua_snippet_basic(self):
+        code = "local a = 1\nlocal b = 2\nprint(a + b)"
+        collapsed = server.collapse_lua_snippet(code)
+        self.assertEqual(collapsed, "local a = 1 local b = 2 print(a + b)")
+
+    def test_collapse_lua_snippet_comments(self):
+        code = "-- header comment\nlocal x = 10 -- inline\n--[[ block\ncomment ]] print(x)"
+        collapsed = server.collapse_lua_snippet(code)
+        self.assertEqual(collapsed, "local x = 10 print(x)")
+
+    def test_collapse_lua_snippet_strings(self):
+        code = 'local s1 = "line 1\\nline 2"\nlocal s2 = \'another\'\nprint(s1, s2)'
+        collapsed = server.collapse_lua_snippet(code)
+        self.assertEqual(collapsed, 'local s1 = "line 1\\nline 2" local s2 = \'another\' print(s1, s2)')
+
+    def test_collapse_lua_snippet_long_brackets(self):
+        code = "local block = [[\nfirst line\nsecond line\n]]\nprint(block)"
+        collapsed = server.collapse_lua_snippet(code)
+        self.assertNotIn("\n", collapsed)
+        self.assertIn('"first line\\nsecond line\\n"', collapsed)
+
+    def test_collapse_lua_snippet_call_disambiguation(self):
+        code = "local f = print\n(f)(\"hello\")"
+        collapsed = server.collapse_lua_snippet(code)
+        self.assertEqual(collapsed, 'local f = print; (f)("hello")')
+
+    def test_format_console_command_lua_run(self):
+        cmd = "lua_run\nfor i = 1, 3 do\n    print(i)\nend"
+        formatted = server.format_console_command(cmd)
+        self.assertEqual(formatted, "lua_run for i = 1, 3 do print(i) end")
+
+    def test_format_console_command_client_lua_run(self):
+        cmd = "client_lua_run 2\nlocal p = Player\nprint(p)"
+        formatted = server.format_console_command(cmd)
+        self.assertEqual(formatted, "client_lua_run 2 local p = Player print(p)")
+
+    def test_format_console_command_package_run(self):
+        cmd = "package run mypkg\nlocal x = 42\nreturn x"
+        formatted = server.format_console_command(cmd)
+        self.assertEqual(formatted, "package run mypkg local x = 42 return x")
+
+    def test_format_console_command_separate_commands(self):
+        cmd = "package reload all\ncollider ptest events"
+        formatted = server.format_console_command(cmd)
+        self.assertEqual(formatted, "package reload all\ncollider ptest events")
+
+    def test_format_console_command_mixed(self):
+        cmd = "package reload all\nlua_run\nlocal a = 1\nprint(a)"
+        formatted = server.format_console_command(cmd)
+        self.assertEqual(formatted, "package reload all\nlua_run local a = 1 print(a)")
+
 
 class ServerStatusTests(SandboxTestCase):
     def test_stopped_cleans_stale_files(self):

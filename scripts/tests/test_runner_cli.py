@@ -76,6 +76,29 @@ class RunnerCliTests(unittest.TestCase):
             run_cli(["exec", "--wait-for", "ready", "client_lua_run", "print(2)"])
         m.assert_called_once_with("client_lua_run print(2)", wait_for="ready", wait_timeout=120)
 
+    def test_exec_multiline_arg(self):
+        with patch("runner.server.execute_command") as m:
+            run_cli(["exec", "lua_run\nlocal x = 1\nprint(x)"])
+        m.assert_called_once_with("lua_run\nlocal x = 1\nprint(x)", wait_for=None, wait_timeout=120)
+
+    def test_exec_file_flag(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".lua", delete=False) as f:
+            f.write("local a = 1\nlocal b = 2\nprint(a + b)")
+            f_path = f.name
+        try:
+            with patch("runner.server.execute_command") as m:
+                run_cli(["exec", "--file", f_path])
+            m.assert_called_once_with("lua_run local a = 1\nlocal b = 2\nprint(a + b)", wait_for=None, wait_timeout=120)
+        finally:
+            os.remove(f_path)
+
+    def test_exec_stdin_dash(self):
+        with patch("sys.stdin", io.StringIO("local a = 10\nprint(a)")):
+            with patch("runner.server.execute_command") as m:
+                run_cli(["exec", "--lua", "-"])
+        m.assert_called_once_with("lua_run local a = 10\nprint(a)", wait_for=None, wait_timeout=120)
+
     def test_server_stop(self):
         with patch("runner.server.stop_server"):
             with patch("runner.signals.collect_signals"):
