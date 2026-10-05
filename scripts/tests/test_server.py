@@ -148,10 +148,10 @@ class StopServerTests(SandboxTestCase):
         os.makedirs(".logs", exist_ok=True)
         with open(server.PID_FILE, "w") as f:
             f.write("424242")
-        with patch("server.find_running_server_pids", side_effect=[[], []]):
+        with patch("server.find_running_server_pids", side_effect=[[424242], []]):
             with patch("server.os.kill") as kill:
                 with patch("server.time.sleep", lambda s: None):
-                    with patch("server.time.time", side_effect=[100.0, 100.5, 104.0]):
+                    with patch("server.time.monotonic", side_effect=[100.0, 100.5, 104.0]):
                         out = io.StringIO()
                         with redirect_stdout(out):
                             self.assertTrue(server.stop_server())
@@ -165,10 +165,10 @@ class StopServerTests(SandboxTestCase):
         os.makedirs(".logs", exist_ok=True)
         with open(server.PID_FILE, "w") as f:
             f.write("424242")
-        with patch("server.find_running_server_pids", side_effect=[[424242], [424242]]):
+        with patch("server.find_running_server_pids", side_effect=[[424242], [424242], [424242]]):
             with patch("server.os.kill") as kill:
                 with patch("server.time.sleep", lambda s: None):
-                    with patch("server.time.time", side_effect=[100.0, 100.5, 104.0]):
+                    with patch("server.time.monotonic", side_effect=[100.0, 100.5, 104.0]):
                         out = io.StringIO()
                         with redirect_stdout(out):
                             self.assertTrue(server.stop_server())
@@ -182,7 +182,7 @@ class ExecuteCommandTests(SandboxTestCase):
         with patch("server.find_running_server_pids", return_value=[]):
             with redirect_stdout(out):
                 self.assertFalse(server.execute_command("lua_run print(1)"))
-        self.assertIn("Server is not running", out.getvalue())
+        self.assertIn("No visible server", out.getvalue())
 
     def test_fails_without_token(self):
         out = io.StringIO()
@@ -291,7 +291,7 @@ class MultilineCommandTests(unittest.TestCase):
 
 
 class ServerStatusTests(SandboxTestCase):
-    def test_stopped_cleans_stale_files(self):
+    def test_status_preserves_unreadable_state_files(self):
         os.makedirs(".logs", exist_ok=True)
         for f in (server.PID_FILE, server.STATE_FILE, server.TOKEN_FILE):
             open(f, "w").close()
@@ -301,7 +301,7 @@ class ServerStatusTests(SandboxTestCase):
                 self.assertFalse(server.server_status())
         self.assertIn("STOPPED", out.getvalue())
         for f in (server.PID_FILE, server.STATE_FILE, server.TOKEN_FILE):
-            self.assertFalse(os.path.exists(f))
+            self.assertTrue(os.path.exists(f))
 
     def test_running_reports_uptime_timeout_offline(self):
         write_state_file(self._sandbox_dir, {"pid": 1, "start_time": 1000, "timeout": 300, "offline": True})
@@ -385,6 +385,15 @@ class FindServerBinaryTests(SandboxTestCase):
 
 
 class StartServerTests(SandboxTestCase):
+    def setUp(self):
+        super().setUp()
+        visible = patch("server.find_running_server_pids", return_value=[])
+        visible.start()
+        self.addCleanup(visible.stop)
+        ipc = patch("server.wait_ipc_ready", return_value=True)
+        ipc.start()
+        self.addCleanup(ipc.stop)
+
     def test_immediate_exit_reports_log_and_removes_session(self):
         executable = os.path.join(self._sandbox_dir, "server.sh")
         with open(executable, "w") as stream:

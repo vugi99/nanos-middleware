@@ -271,3 +271,22 @@ class RunnerCliSmokeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class NewLifecycleCliTests(unittest.TestCase):
+    def test_file_wait_is_dispatched_and_failure_exits_nonzero(self):
+        with patch('runner.server.execute_command', return_value=False) as execute:
+            with self.assertRaises(SystemExit) as exit_status:
+                run_cli(['exec', 'benchmark', '--wait-for-file', 'report.json', '--wait-for-file-max-age', '5'])
+        self.assertEqual(exit_status.exception.code, 1)
+        execute.assert_called_once_with('benchmark', wait_for=None, wait_timeout=120,
+                                       wait_for_file='report.json', wait_for_file_max_age=5.0)
+
+    def test_safe_force_stop_selector(self):
+        with patch('runner.server.stop_server', return_value=True) as stop, patch('runner.signals.collect_signals'):
+            run_cli(['server', 'stop', '--force', '--pid', '42'])
+        stop.assert_called_once_with(force=True, target_pid=42)
+
+    def test_incompatible_wait_modes_are_usage_error(self):
+        with patch('runner.server.execute_command') as execute, self.assertRaises(SystemExit):
+            run_cli(['exec', 'benchmark', '--wait-for', 'Summary', '--wait-for-file', 'report.json'])
+        execute.assert_not_called()

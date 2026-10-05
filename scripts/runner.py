@@ -21,10 +21,12 @@ Usage:
 
 import argparse
 import json
+import os
 import sys
 
 import client
 import read_logs
+import runtime
 import server
 import signals
 import webui
@@ -83,6 +85,7 @@ def _normalize_argv(argv=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Unified Nanos World Middleware Tooling")
+    parser.add_argument("--workspace", help="Stable server workspace (default: auto-detect)")
     subparsers = parser.add_subparsers(dest="component", help="Component tool to run")
 
     # --- Server Subcommands ---
@@ -101,10 +104,14 @@ def main(argv=None):
     server_exec.add_argument("cmd", nargs="*", help="Console command to execute")
     server_exec.add_argument("--file", "-f", type=str, default=None, help="Execute commands or Lua code from a file")
     server_exec.add_argument("--lua", "-l", action="store_true", help="Treat input as Lua source (default command: lua_run)")
-    server_exec.add_argument("--wait-for", type=str, default=None, help="After executing, block until a server log line matches this substring")
+    server_exec.add_argument("--wait-for", type=str, default=None, help="After executing, wait for this literal substring (not a regex) in the server log")
+    server_exec.add_argument("--wait-for-file", help="Wait for a completion file to appear or advance its mtime")
+    server_exec.add_argument("--wait-for-file-max-age", type=float, help="Maximum age in seconds for the completion file")
     server_exec.add_argument("--timeout", type=int, default=120, help="Timeout in seconds for --wait-for (default: 120)")
 
-    server_sub.add_parser("stop", help="Stop NanosWorldServer")
+    server_stop = server_sub.add_parser("stop", help="Stop NanosWorldServer")
+    server_stop.add_argument("--force", action="store_true", help="Recover a verified untracked server")
+    server_stop.add_argument("--pid", type=int, help="Explicit verified server PID")
     server_sub.add_parser("status", help="Check NanosWorldServer status")
 
     # --- Direct Exec Shortcut ---
@@ -112,7 +119,9 @@ def main(argv=None):
     exec_parser.add_argument("cmd", nargs="*", help="Console command to execute")
     exec_parser.add_argument("--file", "-f", type=str, default=None, help="Execute commands or Lua code from a file")
     exec_parser.add_argument("--lua", "-l", action="store_true", help="Treat input as Lua source (default command: lua_run)")
-    exec_parser.add_argument("--wait-for", type=str, default=None, help="After executing, block until a server log line matches this substring")
+    exec_parser.add_argument("--wait-for", type=str, default=None, help="After executing, wait for this literal substring (not a regex) in the server log")
+    exec_parser.add_argument("--wait-for-file", help="Wait for a completion file to appear or advance its mtime")
+    exec_parser.add_argument("--wait-for-file-max-age", type=float, help="Maximum age in seconds for the completion file")
     exec_parser.add_argument("--timeout", type=int, default=120, help="Timeout in seconds for --wait-for (default: 120)")
 
     # --- Client Subcommands ---
@@ -188,6 +197,16 @@ def main(argv=None):
             action_parser.add_argument("--output", required=True, help="PNG file path")
 
     args = parser.parse_args(_normalize_argv(argv))
+    for name in ("file", "exe"):
+        value = getattr(args, name, None)
+        if value and value != "-":
+            setattr(args, name, os.path.abspath(value))
+    if getattr(args, "wait_for_file_max_age", None) is not None and args.wait_for_file_max_age < 0:
+        parser.error("--wait-for-file-max-age must be nonnegative")
+    try:
+        os.chdir(runtime.workspace(args.workspace))
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
 
     if args.component in ("webui", "windows"):
         try:
@@ -225,9 +244,18 @@ def main(argv=None):
                 cmd_str = resolve_command_input(args.cmd, file_path=args.file, force_lua=args.lua)
             except (OSError, UnicodeError, ValueError) as error:
                 server_exec.error(str(error))
-            server.execute_command(cmd_str, wait_for=args.wait_for, wait_timeout=args.timeout)
+            execute_options = {"wait_for": args.wait_for, "wait_timeout": args.timeout}
+            if args.wait_for_file:
+                execute_options.update(wait_for_file=args.wait_for_file, wait_for_file_max_age=args.wait_for_file_max_age)
+            if args.wait_for_file_max_age is not None and not args.wait_for_file:
+                server_exec.error("--wait-for-file-max-age requires --wait-for-file")
+            if args.wait_for and args.wait_for_file:
+                server_exec.error("Choose --wait-for or --wait-for-file")
+            if not server.execute_command(cmd_str, **execute_options):
+                sys.exit(1)
         elif args.action == "stop":
-            server.stop_server()
+            if not server.stop_server(force=args.force, target_pid=args.pid):
+                sys.exit(1)
             signals.collect_signals()
         elif args.action == "status":
             server.server_status()
@@ -241,7 +269,15 @@ def main(argv=None):
             cmd_str = resolve_command_input(args.cmd, file_path=args.file, force_lua=args.lua)
         except (OSError, UnicodeError, ValueError) as error:
             exec_parser.error(str(error))
-        server.execute_command(cmd_str, wait_for=args.wait_for, wait_timeout=args.timeout)
+        execute_options = {"wait_for": args.wait_for, "wait_timeout": args.timeout}
+        if args.wait_for_file:
+            execute_options.update(wait_for_file=args.wait_for_file, wait_for_file_max_age=args.wait_for_file_max_age)
+        if args.wait_for_file_max_age is not None and not args.wait_for_file:
+            exec_parser.error("--wait-for-file-max-age requires --wait-for-file")
+        if args.wait_for and args.wait_for_file:
+            exec_parser.error("Choose --wait-for or --wait-for-file")
+        if not server.execute_command(cmd_str, **execute_options):
+            sys.exit(1)
 
     elif args.component == "client":
         if args.action == "start":
@@ -280,10 +316,11 @@ def main(argv=None):
             signals_parser.print_help()
 
     elif args.component == "logs":
+        if not server.find_running_server_pids():
+            print("Instance: " + runtime.unavailable_message())
         if args.clean:
             read_logs.clean_logs()
         elif args.list:
-            import os
             print("=== Server Log ===")
             server_log, s_status = read_logs.get_server_log_path()
             if server_log and os.path.exists(server_log):
