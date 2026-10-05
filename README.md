@@ -262,3 +262,43 @@ Environment variables fall back into the flags above: `NANOS_TEST_SERVER_EXE`, `
 ## License
 
 Distributed under the MIT License. See [LICENSE](LICENSE) for details.
+
+### Client crash and hang detection
+
+Client launches start a Windows Python monitor (native Windows or WSL; configure
+`NAT_WINDOWS_PYTHON` if needed). It polls the tracked process tree every 0.5s,
+retains process handles for exit codes, detects error dialogs (`#32770`, fatal
+error/crash titles) and descendant CrashReportClient processes, and disables
+QuickEdit on each available client console. No global console registry settings
+are changed. Monitor snapshots and diagnostics live in
+`.logs/client_health_<launcher-pid>.json` and its `.log` sibling.
+
+The companion `middleware` package sends client heartbeats every two seconds.
+The server reports their measured age; ages over eight seconds identify
+`CLIENT_HUNG` and include Enter/Escape/restart recovery advice. Reload resets
+heartbeat state and disconnect removes the player. Update the companion package
+together with the Python middleware to enable this check.
+
+`signals wait --client-connected/--client-ready` checks health before accepting
+previously logged readiness. It exits 1 on `CLIENT_CRASHED`, `CLIENT_EXITED` or
+`CLIENT_HUNG`, prints recent server log context, and saves structured failures
+in `signals.json`. Server-only and disconnect waits do not reject client exits.
+This is a readiness check, not a continuous supervisor after a successful wait.
+Remote clients get heartbeat checks but only locally tracked clients get native
+window/exit-code checks. Without the native monitor, PID death is still detected,
+but exit codes cannot be recovered retroactively. Start a new client attempt or
+stop failed clients to retire their tracked state.
+
+The CI unit/sandbox suite simulates modal crashes, access-violation exits,
+heartbeat loss/recovery, stale-ready rejection, and force-killing a frozen client.
+For a manual QuickEdit fixture: start a light client, wait for readiness, confirm
+clicking its console does not stop heartbeats, then temporarily enable QuickEdit
+in **that console's** Properties and select text. While it is selected, run
+`signals wait --client-ready --count 2 --timeout 30` (with one client connected).
+Expect `CLIENT_HUNG` after eight seconds without ticks. Press Enter/Escape to
+verify recovery, or `client stop` to verify forced cleanup; restart afterwards to
+restore protection. Do not enable QuickEdit globally.
+
+IPC connections retry connection-refused errors within the command's existing
+`ipc_timeout` budget because server readiness can precede the command daemon's
+bind. Commands are sent once; errors after sending never trigger replay.

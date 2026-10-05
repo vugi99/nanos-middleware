@@ -99,6 +99,7 @@ def parse_signals(log_path):
     ready_by_name = {}
     ready_total = 0
     ready_at = None
+    heartbeat_errors = {}
 
     try:
         with open(log_path, "r", encoding="utf-8", errors="ignore") as f:
@@ -122,6 +123,7 @@ def parse_signals(log_path):
                 elif "[middleware] Readiness reset" in line:
                     ready_roster.clear()
                     ready_by_name.clear()
+                    heartbeat_errors.clear()
                 elif PLAYER_READY_RE.search(line):
                     ready_total += 1
                     ready_at = timestamp or ready_at
@@ -138,6 +140,21 @@ def parse_signals(log_path):
                     if key not in ready_roster:
                         ready_roster.add(key)
                         ready_by_name[name] = ready_by_name.get(name, 0) + 1
+                elif "[middleware] Heartbeat:" in line:
+                    match = re.search(r"Heartbeat: (.+?) \(ID: (\d+)\) age=([\d.]+)", line)
+                    if match:
+                        name, player_id, age = match.groups()
+                        if float(age) > 8:
+                            heartbeat_errors[player_id] = {
+                                "code": "CLIENT_HUNG", "player": name, "player_id": int(player_id),
+                                "detail": f"No client ticks for {age}s; press Enter/Escape in the client console or restart the client.",
+                            }
+                        else:
+                            heartbeat_errors.pop(player_id, None)
+                elif "[middleware] Heartbeat removed:" in line:
+                    match = re.search(r"Heartbeat removed: (\d+)", line)
+                    if match:
+                        heartbeat_errors.pop(match.group(1), None)
                 elif PLAYER_DISCONNECTED_RE.search(line):
                     player = PLAYER_DISCONNECTED_RE.search(line).group(1)
                     if roster.get(player, 0) > 0:
@@ -161,6 +178,7 @@ def parse_signals(log_path):
 
     return {
         "log_path": log_path,
+        "client_errors": list(heartbeat_errors.values()),
         "offline_mode": offline,
         "server_started": started,
         "server_started_at": started_at,
@@ -283,6 +301,46 @@ def check_conditions(signals, wait_flags, count):
             pending.append("client_disconnected (no client has connected yet this session)")
     return (not pending), pending
 
+def client_failures(signals):
+    """Read session-scoped native monitor results; preserve unavailable exit codes."""
+    import client
+
+    failures = list(signals.get("client_errors", []))
+    running = None
+    for entry in client.load_clients_state():
+        pid = entry.get("pid")
+        if not pid:
+            continue
+        health = None
+        try:
+            with open(os.path.join(".logs", f"client_health_{pid}.json"), encoding="utf-8") as stream:
+                health = json.load(stream)
+            if health.get("spawn_time") != entry.get("spawn_time"):
+                health = None
+        except (OSError, ValueError):
+            pass
+        if health and health.get("code"):
+            failures.append(health)
+        elif not health or time.time() - health.get("checked_at", 0) > 3:
+            if running is None:
+                running = client.find_running_client_pids()
+            if pid not in running:
+                failures.append({"code": "CLIENT_EXITED", "pid": pid,
+                                 "detail": "Tracked process terminated; exit code unavailable (native monitor absent)."})
+    return failures
+
+
+def print_log_context():
+    path, _ = get_session_log_path()
+    if path:
+        try:
+            from collections import deque
+            with open(path, encoding="utf-8", errors="replace") as stream:
+                print("Recent server log:\n" + "".join(deque(stream, maxlen=12)))
+        except OSError:
+            pass
+
+
 def wait_for(wait_flags, count, timeout):
     if not any(wait_flags.values()):
         print("Error: Specify at least one condition to wait for, e.g. --server-ready or --client-connected.")
@@ -302,6 +360,18 @@ def wait_for(wait_flags, count, timeout):
     deadline = time.time() + timeout
     while True:
         signals = collect_signals()
+        if not signals.get("server_running"):
+            print("Error: Server exited while waiting for signals.")
+            return 1
+        if wait_flags.get("client_connected") or wait_flags.get("client_ready"):
+            failures = client_failures(signals)
+            signals["client_errors"] = failures
+            save_signals(signals)
+            if failures:
+                for failure in failures:
+                    print(f"{failure['code']}: {json.dumps(failure)}")
+                print_log_context()
+                return 1
         satisfied, pending = check_conditions(signals, wait_flags, count)
         if satisfied:
             print(f"Signals satisfied: {', '.join(labels)}")

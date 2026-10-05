@@ -198,3 +198,62 @@ class CaptureWindowSelectionTests(SandboxTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class CrashHealthTests(unittest.TestCase):
+    def test_modal_and_crash_reporter_are_scoped(self):
+        from windows_capture_host import crash_diagnostic
+        processes = [
+            {'pid': 1, 'parent': 0, 'name': 'NanosWorld.exe'},
+            {'pid': 2, 'parent': 1, 'name': 'NanosWorld-Win64-Shipping.exe'},
+            {'pid': 3, 'parent': 0, 'name': 'Other.exe'},
+        ]
+        for title, cls in [('Fatal error!', 'Other'), ('Warning', '#32770'), ('Game has crashed', 'Other')]:
+            window = {'pid': 2, 'hwnd': 100, 'title': title, 'class': cls}
+            self.assertIsNotNone(crash_diagnostic(processes, [window], [1]))
+            self.assertIsNone(crash_diagnostic(processes, [{**window, 'pid': 3}], [1]))
+        self.assertIsNotNone(crash_diagnostic(processes + [
+            {'pid': 4, 'parent': 2, 'name': 'CrashReportClient.exe'}], [], [1]))
+        self.assertIsNone(crash_diagnostic(processes + [
+            {'pid': 4, 'parent': 3, 'name': 'CrashReportClient.exe'}], [], [1]))
+
+    def test_quick_edit_guard_preserves_other_console_flags(self):
+        from unittest.mock import MagicMock
+
+        import windows_capture_host as host
+        kernel = MagicMock()
+        kernel.CreateFileW.return_value = 123
+        def read_mode(handle, mode):
+            mode._obj.value = 0x47
+            return True
+        kernel.GetConsoleMode.side_effect = read_mode
+        self.assertTrue(host.disable_quick_edit(kernel, 42))
+        kernel.SetConsoleMode.assert_called_once_with(123, 0x87)
+        kernel.CloseHandle.assert_called_once_with(123)
+        self.assertEqual(kernel.FreeConsole.call_count, 2)
+
+    def test_monitor_retains_access_violation_exit_code(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import MagicMock, patch
+
+        import windows_capture_host as host
+        kernel = MagicMock()
+        kernel.OpenProcess.return_value = 123
+        kernel.WaitForSingleObject.return_value = 0
+        def exit_code(handle, code):
+            code._obj.value = 0xC0000005
+            return True
+        kernel.GetExitCodeProcess.side_effect = exit_code
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(host.ct, 'WinDLL', return_value=kernel, create=True), \
+                patch.object(host, 'disable_quick_edit', return_value=True), \
+                patch.object(host, 'process_snapshot', return_value=[
+                    {'pid': 42, 'parent': 0, 'name': 'NanosWorld.exe'}]):
+            output = Path(directory, 'health.json')
+            host.monitor_client(42, 100, output)
+            state = json.loads(output.read_text())
+        self.assertEqual(state['code'], 'CLIENT_EXITED')
+        self.assertEqual(state['exit_code'], '0xC0000005')
+        self.assertEqual(state['quick_edit_disabled_pids'], [42])
+        kernel.CloseHandle.assert_called_once_with(123)

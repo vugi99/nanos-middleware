@@ -323,6 +323,28 @@ def split_windows_args(args_str):
         tokens.append(''.join(current))
     return tokens
 
+def start_health_monitor(pid, spawn_time):
+    """Keep Windows process handles alive to retain crash exit codes after death."""
+    try:
+        from pathlib import Path
+
+        import window_capture
+
+        output = Path(".logs", f"client_health_{pid}.json").resolve()
+        output.unlink(missing_ok=True)
+        host = Path(__file__).resolve().with_name("windows_capture_host.py")
+        cmd = window_capture._python_command() + [window_capture._windows_path(host),
+               "--monitor", str(pid), str(spawn_time), window_capture._windows_path(output)]
+        with open(output.with_suffix(".log"), "w", encoding="utf-8") as monitor_log:
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=monitor_log,
+                             stderr=monitor_log, start_new_session=True)
+        return True
+    except Exception as exc:
+        print(f"Warning: Native client health monitor unavailable: {exc}. "
+              "QuickEdit may freeze the console; do not click/select text. Press Enter/Escape to recover.")
+        return False
+
+
 def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None, timeout=600, extra_args=""):
     """Spawns N client instances with specified options and optional extra Unreal Engine arguments."""
     exe_path = resolve_client_path(client_path)
@@ -335,8 +357,9 @@ def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None
     if resolved_connect != connect:
         print(f"Info: Rewrote connect target '{connect}' to WSL2 IP '{resolved_connect}' (UDP is not forwarded over WSL localhost).")
 
-    clients_state = load_clients_state()
     known_pids = set(find_running_client_pids())
+    # A new launch begins a new attempt; retire dead clients from older attempts.
+    clients_state = [entry for entry in load_clients_state() if entry.get("pid") in known_pids]
     spawned = []
 
     for i in range(count):
@@ -370,6 +393,10 @@ def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None
             "light": light,
             "extra_args": extra_args if isinstance(extra_args, str) else " ".join(extra_args)
         }
+        client_info["health_monitor"] = start_health_monitor(client_pid, client_info["spawn_time"])
+        if light or any(arg.casefold() == "-log" for arg in parsed_extra):
+            print("[client] Disabling console QuickEdit via native monitor; avoid clicking/selecting text until protected. "
+                  "If frozen, press Enter/Escape or restart the client.")
         clients_state.append(client_info)
         spawned.append(client_pid)
 
