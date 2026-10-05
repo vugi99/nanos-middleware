@@ -558,8 +558,36 @@ def start_server(timeout=300, offline=False, exe_path=None, port=None, custom_se
 
     log_file = open(log_file_path, "w", buffering=1, encoding="utf-8")
 
-    # Spawn server process with piped stdin
-    proc = subprocess.Popen(args, cwd=".", stdin=subprocess.PIPE, stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True)
+    # A surviving launcher is not proof of engine readiness. Catch immediate
+    # startup failures before persisting a session or starting the IPC daemon.
+    try:
+        proc = subprocess.Popen(args, cwd=".", stdin=subprocess.PIPE, stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError as error:
+        log_file.close()
+        if os.path.exists(TOKEN_FILE):
+            os.remove(TOKEN_FILE)
+        print(f"Error: Could not launch server: {error}")
+        print(f"Startup log: {log_file_path}")
+        return False
+    log_file.close()
+    try:
+        exit_code = proc.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        exit_code = None
+    if exit_code is not None:
+        if proc.stdin is not None:
+            proc.stdin.close()
+        for path in (PID_FILE, STATE_FILE, TOKEN_FILE):
+            if os.path.exists(path):
+                os.remove(path)
+        print(f"Error: Server exited during startup with exit code {exit_code}.")
+        print(f"Startup log: {log_file_path}")
+        with open(log_file_path, encoding="utf-8", errors="replace") as stream:
+            stream.seek(0, os.SEEK_END)
+            size = stream.tell()
+            stream.seek(max(0, size - 8192))
+            print(stream.read())
+        return False
     server_pid = proc.pid
 
     # Spawn IPC daemon to write to proc.stdin
@@ -590,7 +618,8 @@ def start_server(timeout=300, offline=False, exe_path=None, port=None, custom_se
     with open(STATE_FILE, "w") as f:
         json.dump(state, f, indent=2)
 
-    print(f"Server started successfully with PID {server_pid}.")
+    print(f"Server launched with PID {server_pid}; engine readiness has not been checked.")
+    print("Wait for readiness: python3 nanos-middleware/scripts/runner.py signals wait --server-ready")
 
     if timeout > 0:
         watcher = threading.Thread(target=start_timeout_watcher, args=(server_pid, timeout), daemon=True)
