@@ -66,7 +66,7 @@ def get_session_log_path():
 def is_server_running():
     try:
         import server
-        return bool(server.find_running_server_pids())
+        return bool(server.owned_running_pids())
     except Exception:
         return False
 
@@ -223,7 +223,12 @@ def collect_signals():
     }
 
     if not is_server_running():
-        signals["log_path"] = "No NanosWorldServer process is running."
+        import runtime
+        state = runtime.read_state()
+        conflicts = runtime.port_conflicts(state.get("port"))
+        signals["log_path"] = runtime.unavailable_message(conflicts)
+        signals["instance_id"] = state.get("instance_id")
+        signals["server_visibility"] = ("INACCESSIBLE" if state else "UNTRACKED") if conflicts or state else "STOPPED"
         save_signals(signals)
         return signals
 
@@ -254,7 +259,8 @@ def format_state(signals):
         lines.append(f"Error: {signals['error']}")
         return "\n".join(lines)
 
-    lines.append(f"Server process: {'RUNNING' if signals['server_running'] else 'STOPPED'}")
+    visibility = signals.get("server_visibility", "RUNNING" if signals['server_running'] else "STOPPED")
+    lines.append(f"Server process: {visibility}")
     lines.append(f"Log: {signals.get('log_path')}")
     lines.append(f"Offline mode: {'ON' if signals.get('offline_mode') else 'OFF'}")
     started_at = signals.get("server_started_at") or "-"
@@ -347,8 +353,8 @@ def wait_for(wait_flags, count, timeout):
         return 2
 
     if not is_server_running():
-        print("Error: No NanosWorldServer process is running. Start the server first " +
-              "(`runner.py server start`) before waiting for signals.")
+        import runtime
+        print("Error: " + runtime.unavailable_message())
         return 1
 
     labels = [name for name, enabled in wait_flags.items() if enabled]

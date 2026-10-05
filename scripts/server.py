@@ -23,8 +23,11 @@ import signal
 import socket
 import subprocess
 import sys
-import threading
 import time
+import uuid
+from pathlib import Path
+
+import runtime
 
 SERVER_SCRIPT_LINUX = "NanosWorldServer.sh"
 SERVER_BIN_LINUX = "NanosWorldServer"
@@ -127,13 +130,17 @@ def is_server_cmdline(cmd):
     Token-boundary matching prevents false positives from similarly named
     binaries (e.g. NanosWorldServerTracy must never be detected as the server).
     """
-    if ".py" in cmd:
+    try:
+        tokens = shlex.split(cmd)
+    except ValueError:
         return False
-    for token in cmd.split():
-        base = os.path.basename(token.rstrip("'\""))
-        if base in SERVER_NAME_TOKENS:
-            return True
-    return False
+    if not tokens:
+        return False
+    executable = os.path.basename(tokens[0])
+    if executable in SERVER_NAME_TOKENS:
+        return True
+    return (executable in ("bash", "sh", "dash") and len(tokens) > 1
+            and os.path.basename(tokens[1]) == SERVER_SCRIPT_LINUX)
 
 def find_running_server_pids():
     pids = []
@@ -168,6 +175,20 @@ def find_running_server_pids():
         pass
     return pids
 
+def owned_running_pids():
+    state = runtime.read_state()
+    pid = state.get("pid")
+    if pid not in find_running_server_pids():
+        return []
+    owner = state.get("owner", {})
+    current = runtime.owner_context()
+    if any(owner.get(key) and owner[key] != current.get(key) for key in ("pid_namespace", "boot_id")):
+        return []
+    if state.get("process_identity") and runtime.identity(pid) != state["process_identity"]:
+        return []
+    return [pid]
+
+
 def get_session_token():
     """Reads or generates IPC authentication session token."""
     if os.path.exists(TOKEN_FILE):
@@ -182,89 +203,101 @@ def get_session_token():
 
 def save_session_token(token):
     ensure_logs_dir()
-    with open(TOKEN_FILE, "w", encoding="utf-8") as f:
+    descriptor = os.open(TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as f:
         f.write(token)
+    os.chmod(TOKEN_FILE, 0o600)
 
-def stop_server():
-    """Stops tracked running instances of NanosWorldServer cleanly."""
-    pids = []
-    if os.path.exists(PID_FILE):
+def stop_server(force=False, target_pid=None):
+    """Stop an owned instance or an explicitly selected, verified server."""
+    state = runtime.read_state()
+    tracked_pid = state.get("pid")
+    if not tracked_pid:
         try:
-            with open(PID_FILE, "r") as f:
-                pids.append(int(f.read().strip()))
-        except Exception:
+            with open(PID_FILE) as stream:
+                tracked_pid = int(stream.read().strip())
+        except (OSError, ValueError):
             pass
-    if os.path.exists(STATE_FILE):
-        try:
-            with open(STATE_FILE, "r") as f:
-                st = json.load(f)
-                if st.get("pid") and st["pid"] not in pids:
-                    pids.append(st["pid"])
-        except Exception:
-            pass
-
-    # If no tracked PIDs found, fall back to checking active processes
+    visible = find_running_server_pids()
+    owner = state.get("owner", {})
+    current = runtime.owner_context()
+    if tracked_pid in visible and any(owner.get(key) and owner[key] != current.get(key) for key in ("pid_namespace", "boot_id")) and not (force and target_pid is not None):
+        print("Error: Tracked instance belongs to another host/PID namespace; state preserved. Use the owning host or explicitly verify a recovery PID.")
+        return False
+    if target_pid is not None and (target_pid <= 0 or target_pid not in visible):
+        print(f"Error: PID {target_pid} is not a visible, verified NanosWorldServer; refusing to signal it.")
+        return False
+    if target_pid is not None and target_pid != tracked_pid and not force:
+        print("Error: Untracked PID requires server stop --force --pid PID.")
+        return False
+    if tracked_pid in visible and state.get("process_identity") and runtime.identity(tracked_pid) != state["process_identity"] and not (force and target_pid == tracked_pid):
+        print("Error: Tracked PID was reused; refusing to signal it. Inspect server status and use an explicit verified PID.")
+        return False
+    conflicts = None
+    if target_pid is not None:
+        pids = [target_pid]
+    elif tracked_pid in visible:
+        pids = [tracked_pid]
+    elif force:
+        conflicts = runtime.port_conflicts(state.get("port"))
+        owners = {pid for item in conflicts for pid in item["pids"]}
+        pids = sorted(owners.intersection(visible))
+    else:
+        pids = []
     if not pids:
-        pids = find_running_server_pids()
-
-    if not pids and not os.path.exists(PID_FILE):
+        conflicts = runtime.port_conflicts(state.get("port")) if conflicts is None else conflicts
+        if conflicts or state or visible:
+            print(runtime.unavailable_message(conflicts))
+            if visible:
+                print(f"Visible untracked server PIDs: {visible}; use server stop --force --pid PID after checking ownership.")
+            return False
         print("No running server instance found.")
         return True
-
     print(f"Stopping NanosWorldServer (PIDs: {pids})...")
     taskkill_cmd = "taskkill.exe" if sys.platform != "win32" else "taskkill"
-
     for pid in pids:
-        if sys.platform != "win32":
-            try:
+        try:
+            if sys.platform != "win32":
                 os.kill(pid, signal.SIGTERM)
-            except Exception:
-                pass
-        else:
-            try:
-                subprocess.run([taskkill_cmd, "/PID", str(pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except Exception:
-                pass
-
-    start_time = time.time()
-    while time.time() - start_time < 4:
-        remaining = [p for p in pids if p in find_running_server_pids()]
-        if not remaining:
+            else:
+                subprocess.run([taskkill_cmd, "/PID", str(pid)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f"Error stopping PID {pid}: {exc}")
+            return False
+    deadline = time.monotonic() + 4
+    while True:
+        remaining = [pid for pid in pids if pid in find_running_server_pids()]
+        if not remaining or time.monotonic() >= deadline:
             break
         time.sleep(0.5)
-
-    remaining = [p for p in pids if p in find_running_server_pids()]
     if remaining:
         print(f"Forcing termination for remaining server PIDs: {remaining}...")
         for pid in remaining:
-            if sys.platform != "win32":
-                try:
-                    os.kill(pid, signal.SIGKILL)
-                except Exception:
-                    pass
-            else:
-                try:
-                    subprocess.run([taskkill_cmd, "/F", "/T", "/PID", str(pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                except Exception:
-                    pass
-
-    for fpath in [PID_FILE, STATE_FILE, TOKEN_FILE]:
-        if os.path.exists(fpath):
             try:
-                os.remove(fpath)
-            except Exception:
-                pass
-
+                if sys.platform != "win32":
+                    os.kill(pid, signal.SIGKILL)
+                else:
+                    subprocess.run([taskkill_cmd, "/F", "/T", "/PID", str(pid)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(f"Error terminating PID {pid}: {exc}")
+                return False
+    if tracked_pid in pids:
+        for path in (PID_FILE, STATE_FILE, TOKEN_FILE):
+            Path(path).unlink(missing_ok=True)
     print("Server stopped successfully.")
     return True
 
-def start_timeout_watcher(pid, timeout_seconds):
-    """Background watcher that terminates the server process after timeout_seconds."""
-    time.sleep(timeout_seconds)
-    pids = find_running_server_pids()
-    if pid in pids:
-        print(f"\n[Auto-Stop] Server PID {pid} exceeded timeout of {timeout_seconds}s. Shutting down...")
-        stop_server()
+def start_timeout_watcher(pid, timeout_seconds, instance_id=None):
+    """A detached watcher may stop only the generation it was started for."""
+    state = runtime.read_state()
+    remaining = max(0, state.get("start_time", time.time()) + timeout_seconds - time.time())
+    time.sleep(remaining)
+    state = runtime.read_state()
+    if instance_id and state.get("instance_id") != instance_id:
+        return
+    if state.get("pid") == pid and pid in find_running_server_pids():
+        print(f"[Auto-Stop] Server PID {pid} exceeded timeout of {timeout_seconds}s.")
+        stop_server(target_pid=pid)
 
 def run_command_daemon(server_pid):
     """Daemon process that listens on 127.0.0.1:28888 with token auth and forwards commands to stdin."""
@@ -418,7 +451,8 @@ def format_console_command(command: str) -> str:
     return f'{match.group(1)} return assert(load("{encoded}", "=middleware", "t", _ENV))()'
 
 
-def execute_command(command_str, wait_for=None, wait_timeout=120, ipc_timeout=5.0):
+def execute_command(command_str, wait_for=None, wait_timeout=120, ipc_timeout=5.0,
+                    wait_for_file=None, wait_for_file_max_age=None):
     """Sends a console command to the running server via authenticated IPC socket.
 
     When `wait_for` is set, after the command's output is captured the middleware
@@ -426,15 +460,21 @@ def execute_command(command_str, wait_for=None, wait_timeout=120, ipc_timeout=5.
     (case-insensitive substring) or `wait_timeout` seconds elapse. Returns True
     only if the pattern matched (or `wait_for` is None).
     """
+    if wait_for and wait_for_file:
+        raise ValueError("Choose --wait-for or --wait-for-file")
+    if wait_for_file_max_age is not None and (not wait_for_file or wait_for_file_max_age < 0):
+        raise ValueError("--wait-for-file-max-age requires a file target and a nonnegative age")
     command_str = format_console_command(command_str)
     pids = find_running_server_pids()
-    if not pids:
-        print("Error: Cannot execute command. Server is not running.")
+    token = get_session_token()
+    # A separate PID namespace can still reach the authenticated local IPC
+    # channel. Keep filesystem/IPC access independent of process visibility.
+    if not pids and not (token and runtime.read_state().get("instance_id")):
+        print("Error: Cannot execute command. " + runtime.unavailable_message())
         return False
 
-    token = get_session_token()
     if not token:
-        print("Error: Server IPC token not found. Please restart the server.")
+        print("Error: Server IPC token not found in " + str(Path(TOKEN_FILE).resolve()) + ". " + runtime.unavailable_message())
         return False
 
     sock = None
@@ -447,7 +487,7 @@ def execute_command(command_str, wait_for=None, wait_timeout=120, ipc_timeout=5.
         # make the caller misjudge whether the command actually completed.
         wait_log_path = None
         wait_start_offset = 0
-        if wait_for:
+        if wait_for or wait_for_file:
             wait_log_path, _ = read_logs.get_server_log_path()
             if wait_log_path and os.path.exists(wait_log_path):
                 wait_start_offset = os.path.getsize(wait_log_path)
@@ -471,6 +511,9 @@ def execute_command(command_str, wait_for=None, wait_timeout=120, ipc_timeout=5.
                     raise
                 time.sleep(min(0.1, max(0, ipc_deadline - time.monotonic())))
         
+        initial_stamp = read_logs.file_stamp(wait_for_file) if wait_for_file else None
+        if wait_log_path and os.path.exists(wait_log_path):
+            wait_start_offset = os.path.getsize(wait_log_path)
         payload = f"{token}\n{command_str}"
         sock.sendall(payload.encode("utf-8", errors="ignore"))
         # Signal end of request; the daemon replies and closes the connection.
@@ -489,8 +532,19 @@ def execute_command(command_str, wait_for=None, wait_timeout=120, ipc_timeout=5.
             response += chunk
 
         print(f"=== Command Output ('{command_str}') ===")
-        print(response.decode("utf-8", errors="ignore").strip())
+        decoded = response.decode("utf-8", errors="ignore").strip()
+        print(decoded)
+        if decoded.startswith("Error: IPC"):
+            return False
 
+        if wait_for_file:
+            matched, filename = read_logs.wait_for_file(wait_for_file, wait_timeout, initial_stamp, wait_for_file_max_age)
+            if matched:
+                print(f"[wait-for-file] File created/updated: {filename}")
+                return True
+            print(f"[wait-for-file] Timed out after {wait_timeout}s: {wait_for_file}; initial mtime={initial_stamp}, current mtime={read_logs.file_stamp(wait_for_file)}")
+            print("Log output after command issue:\n" + read_logs.command_tail(wait_log_path, wait_start_offset))
+            return False
         if wait_for:
             if not wait_log_path:
                 wait_log_path, _ = read_logs.get_server_log_path()
@@ -500,20 +554,47 @@ def execute_command(command_str, wait_for=None, wait_timeout=120, ipc_timeout=5.
             if matched:
                 print(f"[wait-for] Matched log line: {line}")
                 return True
-            print(f"[wait-for] Timed out after {wait_timeout}s waiting for pattern: {wait_for}")
+            print(f"[wait-for] Timed out after {wait_timeout}s waiting for literal substring: {wait_for}")
+            print("Log output after command issue:\n" + read_logs.command_tail(wait_log_path, wait_start_offset))
             return False
         return True
     except Exception as e:
         print(f"Error executing command via IPC: {e}")
+        print(runtime.unavailable_message())
         return False
     finally:
         if sock is not None:
             sock.close()
 
+def wait_ipc_ready(token, timeout=10):
+    """An authenticated empty request verifies this session without a command."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", CMD_PORT), timeout=min(1, max(0.01, deadline - time.monotonic()))) as channel:
+                channel.sendall((token + "\n").encode())
+                channel.shutdown(socket.SHUT_WR)
+                # Empty authenticated requests close without sending output.
+                if channel.recv(256) == b"":
+                    return True
+        except (OSError, TimeoutError):
+            pass
+        time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+    return False
+
+
 def start_server(timeout=300, offline=False, exe_path=None, port=None, custom_settings=None, extra_args=""):
     """Enforces single instance, starts NanosWorldServer with IPC stdin daemon and optional port/settings/extra arguments."""
     ensure_logs_dir()
     stop_server()
+    if find_running_server_pids():
+        print("Error: A visible server remains; inspect server status and stop the verified instance explicitly.")
+        return False
+    conflicts = runtime.port_conflicts(port)
+    if conflicts:
+        print("Error: " + runtime.unavailable_message(conflicts))
+        print("Start from the owning host/PID namespace; a detached process cannot escape an invocation supervisor's sandbox cleanup.")
+        return False
 
     server_path = None
     if exe_path:
@@ -604,22 +685,34 @@ def start_server(timeout=300, offline=False, exe_path=None, port=None, custom_se
         return False
     server_pid = proc.pid
 
-    # Spawn IPC daemon to write to proc.stdin
-    try:
-        subprocess.Popen(
-            [sys.executable, os.path.abspath(__file__), "--daemon", str(server_pid)],
-            stdout=proc.stdin,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True
-        )
-    except Exception as e:
-        print(f"Warning: Failed to launch command daemon: {e}")
-    
+    # Only this daemon retains the server's console pipe after the caller exits.
+    with open(os.path.join(".logs", "ipc_daemon.log"), "a", encoding="utf-8") as daemon_log:
+        try:
+            daemon = subprocess.Popen(
+                [sys.executable, os.path.abspath(__file__), "--daemon", str(server_pid)],
+                stdout=proc.stdin, stderr=daemon_log, start_new_session=True)
+            daemon_pid = daemon.pid
+        except OSError as exc:
+            proc.terminate()
+            proc.wait(timeout=5)
+            print(f"Error: Could not launch command daemon: {exc}")
+            Path(TOKEN_FILE).unlink(missing_ok=True)
+            return False
+        finally:
+            proc.stdin.close()
+
     with open(PID_FILE, "w") as f:
         f.write(str(server_pid))
         
     state = {
         "pid": server_pid,
+        "instance_id": uuid.uuid4().hex,
+        "owner": runtime.owner_context(),
+        "process_identity": runtime.identity(server_pid),
+        "ports": runtime.configured_ports(port),
+        "detached": True,
+        "ipc_port": CMD_PORT,
+        "ipc_pid": daemon_pid,
         "start_time": time.time(),
         "timeout": timeout,
         "offline": offline,
@@ -629,28 +722,32 @@ def start_server(timeout=300, offline=False, exe_path=None, port=None, custom_se
         "cmd": args,
         "token": token
     }
-    with open(STATE_FILE, "w") as f:
+    state_temporary = STATE_FILE + ".tmp"
+    descriptor = os.open(state_temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w") as f:
         json.dump(state, f, indent=2)
+    os.chmod(state_temporary, 0o600)
+    os.replace(state_temporary, STATE_FILE)
 
+    if not wait_ipc_ready(token):
+        print("Error: Current-session authenticated IPC daemon did not become ready; inspect .logs/ipc_daemon.log.")
+        stop_server()
+        return False
     print(f"Server launched with PID {server_pid}; engine readiness has not been checked.")
     print("Wait for readiness: python3 nanos-middleware/scripts/runner.py signals wait --server-ready")
 
     if timeout > 0:
-        watcher = threading.Thread(target=start_timeout_watcher, args=(server_pid, timeout), daemon=True)
-        watcher.start()
+        with open(os.path.join(".logs", "server_watcher.log"), "a", encoding="utf-8") as watcher_log:
+            subprocess.Popen([sys.executable, os.path.abspath(__file__), "--watcher", str(server_pid),
+                              str(timeout), state["instance_id"]], stdin=subprocess.DEVNULL,
+                             stdout=watcher_log, stderr=watcher_log, start_new_session=True)
 
     return True
 
 def server_status():
     pids = find_running_server_pids()
     if not pids:
-        for fpath in [PID_FILE, STATE_FILE, TOKEN_FILE]:
-            if os.path.exists(fpath):
-                try:
-                    os.remove(fpath)
-                except Exception:
-                    pass
-        print("Status: STOPPED (No running NanosWorldServer processes found)")
+        print("Status: " + runtime.unavailable_message())
         return False
 
     state = {}
@@ -660,6 +757,18 @@ def server_status():
                 state = json.load(f)
         except Exception:
             pass
+
+    owner = state.get("owner", {})
+    current = runtime.owner_context()
+    if any(owner.get(key) and owner[key] != current.get(key) for key in ("pid_namespace", "boot_id")):
+        print("Status: INACCESSIBLE instance belongs to another host/PID namespace; state preserved.")
+        return False
+    if not state.get("pid") or state["pid"] not in pids:
+        print(f"Status: UNTRACKED visible server PIDs {pids}; " + runtime.unavailable_message())
+        return False
+    if state.get("process_identity") and runtime.identity(state["pid"]) != state["process_identity"]:
+        print("Status: STALE tracked PID was reused; state preserved. " + runtime.unavailable_message())
+        return False
 
     uptime = ""
     if "start_time" in state:
@@ -690,7 +799,7 @@ def server_status():
     if state.get("extra_args"):
         extra_info = f", Extra Args: '{state['extra_args']}'"
 
-    print(f"Status: RUNNING (PIDs: {pids}{uptime}{timeout_info}{offline_info}{port_info}{settings_info}{extra_info})")
+    print(f"Status: RUNNING (Instance: {state.get('instance_id', 'untracked')}, Owner: {state.get('owner', {})}, State: {Path(STATE_FILE).resolve()}, PIDs: {pids}{uptime}{timeout_info}{offline_info}{port_info}{settings_info}{extra_info})")
     return True
 
 def _normalize_argv(argv=None):
@@ -710,6 +819,8 @@ def _normalize_argv(argv=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Nanos World Server Management Tool")
+    parser.add_argument("--workspace", help="Stable server workspace (default: discover from cwd or middleware location)")
+    parser.add_argument("--watcher", nargs=3, help=argparse.SUPPRESS)
     parser.add_argument("--daemon", type=str, default=None, help=argparse.SUPPRESS)
 
     subparsers = parser.add_subparsers(dest="command", help="Server command")
@@ -724,15 +835,26 @@ def main(argv=None):
 
     exec_parser = subparsers.add_parser("exec", help="Execute server console command")
     exec_parser.add_argument("cmd", nargs="+", help="Command string to execute")
+    exec_parser.add_argument("--wait-for", help="Literal substring completion marker")
+    exec_parser.add_argument("--wait-for-file", help="Completion file path")
+    exec_parser.add_argument("--wait-for-file-max-age", type=float)
+    exec_parser.add_argument("--timeout", type=int, default=120)
 
-    subparsers.add_parser("stop", help="Stop the server")
+    stop_parser = subparsers.add_parser("stop", help="Stop the server")
+    stop_parser.add_argument("--force", action="store_true", help="Recover a verified untracked server")
+    stop_parser.add_argument("--pid", type=int, help="Explicit verified server PID")
     subparsers.add_parser("status", help="Check server status")
 
     args = parser.parse_args(_normalize_argv(argv))
 
+    if args.watcher:
+        start_timeout_watcher(int(args.watcher[0]), float(args.watcher[1]), args.watcher[2])
+        return
     if args.daemon:
         run_command_daemon(args.daemon)
         return
+
+    os.chdir(runtime.workspace(args.workspace))
 
     if args.command == "start":
         start_server(
@@ -744,9 +866,12 @@ def main(argv=None):
             extra_args=args.extra_args,
         )
     elif args.command == "exec":
-        execute_command(" ".join(args.cmd))
+        if not execute_command(" ".join(args.cmd), wait_for=args.wait_for, wait_timeout=args.timeout,
+                               wait_for_file=args.wait_for_file, wait_for_file_max_age=args.wait_for_file_max_age):
+            sys.exit(1)
     elif args.command == "stop":
-        stop_server()
+        if not stop_server(force=args.force, target_pid=args.pid):
+            sys.exit(1)
     elif args.command == "status":
         server_status()
     else:

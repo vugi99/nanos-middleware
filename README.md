@@ -302,3 +302,87 @@ restore protection. Do not enable QuickEdit globally.
 IPC connections retry connection-refused errors within the command's existing
 `ipc_timeout` budget because server readiness can precede the command daemon's
 bind. Commands are sent once; errors after sending never trigger replay.
+
+### Workspace, instance visibility, and recovery
+
+CLI commands resolve a stable server workspace by walking up from the caller's
+working directory to a server executable, then falling back to the middleware
+repository's parent. For another installation or an unrelated working directory,
+select it explicitly **before the subcommand**:
+
+```bash
+python3 /path/to/nanos-middleware/scripts/runner.py --workspace /path/to/server server start --offline --timeout 600
+python3 /path/to/nanos-middleware/scripts/runner.py --workspace /path/to/server server status
+python3 /path/to/nanos-middleware/scripts/runner.py --workspace /path/to/server exec players
+```
+
+All CLI state, logs, signals and IPC credentials then use that workspace's
+`.logs/`. Relative completion-file paths use the workspace; `--file` and `--exe`
+paths resolve from the caller's directory. Direct Python module APIs retain their
+current-directory behavior. There is one active server/IPC channel per host;
+`--workspace` selects state, not a separate network namespace or IPC port.
+
+The server and command daemon launch in detached sessions with redirected I/O.
+A separate, instance-scoped auto-stop process survives the starting shell.
+`server start` waits for an authenticated, command-free IPC readiness probe;
+engine readiness still requires `signals wait --server-ready`. State includes an
+instance ID, workspace, launching PID, Linux PID namespace/boot ID, process start
+identity, configured ports and IPC PID. Status prints the instance and owner.
+Status never deletes state just because it cannot see the process. A sandbox's
+supervisor can still kill detached descendants or hide PIDs; ordinary shell
+detachment cannot override that supervisor. In an agent environment, launch from
+a persistent host execution context, and use that same host context for process
+recovery. When its state/token are readable, `exec` can use authenticated IPC even
+if the querying context cannot enumerate the server PID.
+
+When configured game TCP/UDP or query UDP ports cannot be bound, status reports
+`UNTRACKED` or `INACCESSIBLE` and start refuses to launch another instance. Linux
+socket ownership uses `/proc/net` and `/proc/<pid>/fd`; no `ss`/`fuser` installation
+is required. Signals and log inspection also explain visibility problems. An
+unknown owner stays unknown; the middleware does not kill unrelated listeners.
+
+```bash
+# Stop this workspace's tracked, verified server.
+python3 nanos-middleware/scripts/runner.py server stop
+# Recover a visible, verified NanosWorldServer owning the configured ports.
+python3 nanos-middleware/scripts/runner.py server stop --force
+# Target a known, verified server PID explicitly.
+python3 nanos-middleware/scripts/runner.py server stop --force --pid 1234
+```
+
+Default stop/start do not stop untracked servers. Recovery verifies the process
+is a server executable or server script, rejects unrelated PIDs and reused
+tracked PIDs, and signals exact PIDs. If port owners are hidden or inaccessible,
+repeat recovery in the owning PID namespace/host with sufficient permissions.
+Avoid `pkill -f` patterns, which can match an agent's invoking shell.
+
+### Completion files and timeout diagnostics
+
+```bash
+python3 nanos-middleware/scripts/runner.py exec "vnetbench performance" \
+  --wait-for-file benchmarks/perf/expected-report.json --timeout 200
+# Optionally require the changed file to be at most five seconds old.
+python3 nanos-middleware/scripts/runner.py exec "my_command" \
+  --wait-for-file report.json --wait-for-file-max-age 5 --timeout 60
+```
+
+Use an exact report path emitted by your command. A file that already existed at
+command issue does not satisfy the wait unless its mtime advances; a newly
+created file does. `--wait-for-file` and `--wait-for` are mutually exclusive.
+Timeouts print the last twenty command-era log lines (bounded to 16 KiB), and
+file waits also print the target's before/after mtime. Exec failures return a
+nonzero CLI exit status, including IPC authentication failures.
+
+`--wait-for` is a case-insensitive **literal substring**, not a regular expression.
+For example, `collider|Summary|benchmark` searches for those literal characters.
+Current local command markers are:
+
+| Command | Literal completion marker |
+| --- | --- |
+| `collider ptest <package>` | `Summary:` |
+| `collider testfile <package>/Server/Tests/<file>.lua` | `Summary:` |
+| `vnetbench <mode>` that writes a report | `[VNetBench] Report written to:` |
+| `package reload all` | Follow with `signals wait --client-ready`; no guessed log marker |
+
+A report's creation proves the command wrote the artifact; check its contents or
+test error count to determine whether the underlying work passed.

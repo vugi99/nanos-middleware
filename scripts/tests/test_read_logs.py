@@ -346,3 +346,37 @@ class ListClientLogsTests(SandboxTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class CompletionFileTests(SandboxTestCase):
+    def test_existing_file_does_not_satisfy_wait(self):
+        from pathlib import Path
+        path = Path('report.json')
+        path.write_text('old')
+        before = read_logs.file_stamp(path)
+        self.assertFalse(read_logs.wait_for_file(path, 0, before)[0])
+
+    def test_new_file_and_updated_file_satisfy_wait(self):
+        from pathlib import Path
+        path = Path('report.json')
+        before = read_logs.file_stamp(path)
+        path.write_text('new')
+        self.assertTrue(read_logs.wait_for_file(path, 0, before)[0])
+        before = read_logs.file_stamp(path)
+        os.utime(path, ns=(before + 1_000_000, before + 1_000_000))
+        self.assertTrue(read_logs.wait_for_file(path, 0, before)[0])
+
+    def test_max_age_rejects_stale_changed_file(self):
+        from pathlib import Path
+        path = Path('report.json')
+        path.write_text('old')
+        os.utime(path, (1, 1))
+        self.assertFalse(read_logs.wait_for_file(path, 0, None, max_age=1)[0])
+
+    def test_timeout_tail_excludes_pre_command_output(self):
+        from pathlib import Path
+        path = Path('log.txt')
+        path.write_text('old summary\n')
+        offset = path.stat().st_size
+        with path.open('a') as stream:
+            stream.write('new report path\n')
+        self.assertEqual(read_logs.command_tail(path, offset), 'new report path\n')

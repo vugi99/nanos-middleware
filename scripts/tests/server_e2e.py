@@ -33,7 +33,9 @@ import argparse
 import io
 import json
 import os
+import subprocess
 import sys
+import tempfile
 import time
 from contextlib import redirect_stdout
 
@@ -159,6 +161,26 @@ def main():
                 check("server status shows custom settings", f"Custom Settings: '{args.custom_settings}'" in status_output)
             if args.extra_args:
                 check("server status shows extra args", f"Extra Args: '{args.extra_args}'" in status_output)
+
+            # Fresh invocation from an unrelated directory uses the same state.
+            runner_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "runner.py"))
+            workspace_path = os.getcwd()
+            with tempfile.TemporaryDirectory() as other_directory:
+                result = subprocess.run([sys.executable, runner_path, "--workspace", workspace_path,
+                                         "server", "status"], cwd=other_directory,
+                                        capture_output=True, text=True, timeout=15)
+                check("cross-invocation instance discovery", result.returncode == 0 and pid in result.stdout,
+                      result.stdout.strip()[:200])
+                result = subprocess.run([sys.executable, runner_path, "--workspace", workspace_path,
+                                         "exec", "players"], cwd=other_directory,
+                                        capture_output=True, text=True, timeout=15)
+                check("cross-invocation authenticated exec", result.returncode == 0 and "There is no Player connected" in result.stdout,
+                      result.stdout.strip()[:200])
+                result = subprocess.run([sys.executable, runner_path, "--workspace", workspace_path,
+                                         "exec", "chat file-completion-fixture", "--wait-for-file", ".logs/server_stdout.log", "--timeout", "5"],
+                                        cwd=other_directory, capture_output=True, text=True, timeout=15)
+                check("file-based command completion", result.returncode == 0 and "[wait-for-file] File created/updated" in result.stdout,
+                      result.stdout.strip()[:200])
 
             print("[5/6] Executing built-in console commands via IPC...")
             ok, output = exec_command("players")
