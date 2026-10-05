@@ -501,3 +501,18 @@ class FindRunningPidsTests(SandboxTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class IPCStartupRaceTests(SandboxTestCase):
+    def test_connection_refused_retried_before_sending_once(self):
+        from unittest.mock import MagicMock
+        failed, ready = MagicMock(), MagicMock()
+        failed.connect.side_effect = ConnectionRefusedError('daemon booting')
+        ready.recv.side_effect = [b'players output', b'']
+        with patch('server.find_running_server_pids', return_value=[42]), \
+                patch('server.get_session_token', return_value='token'), \
+                patch('server.socket.socket', side_effect=[failed, ready]), \
+                patch('server.time.sleep'), redirect_stdout(io.StringIO()):
+            self.assertTrue(server.execute_command('players'))
+        failed.close.assert_called_once()
+        failed.sendall.assert_not_called()
+        ready.sendall.assert_called_once_with(b'token\nplayers')

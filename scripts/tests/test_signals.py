@@ -331,3 +331,68 @@ class ReadinessMigrationTests(SandboxTestCase):
     def test_agent_tools_does_not_provide_readiness(self):
         path = write_server_log(self._sandbox_dir, ["[agent-tools] Player ready: Alice (ID: 1)"])
         self.assertEqual(signals.parse_signals(path)['clients_ready'], 0)
+
+class ClientFailureTests(SandboxTestCase):
+    def test_failures_precede_stale_ready_success(self):
+        for code in ('CLIENT_CRASHED', 'CLIENT_EXITED', 'CLIENT_HUNG'):
+            with self.subTest(code=code), patch('signals.is_server_running', return_value=True), \
+                    patch('signals.collect_signals', return_value=WaitForTests._full_state(clients_ready=1)), \
+                    patch('signals.client_failures', return_value=[{'code': code, 'pid': 42, 'detail': '0xC0000005'}]), \
+                    patch('signals.time.sleep') as sleep:
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    self.assertEqual(signals.wait_for({'client_ready': True}, 1, 90), 1)
+                self.assertIn(code, output.getvalue())
+                self.assertIn('0xC0000005', output.getvalue())
+                sleep.assert_not_called()
+
+    def test_heartbeat_timeout_and_recovery(self):
+        path = write_server_log(self._sandbox_dir, [
+            "Player 'Alice' has connected!",
+            '[middleware] Player ready: Alice (ID: 1)',
+            '[middleware] Heartbeat: Alice (ID: 1) age=9.0',
+        ])
+        state = signals.parse_signals(path)
+        self.assertEqual(state['client_errors'][0]['code'], 'CLIENT_HUNG')
+        with open(path, 'a') as log:
+            log.write('[middleware] Heartbeat: Alice (ID: 1) age=0.0\n')
+        self.assertEqual(signals.parse_signals(path)['client_errors'], [])
+
+    def test_reload_clears_old_heartbeat_failure(self):
+        path = write_server_log(self._sandbox_dir, [
+            '[middleware] Heartbeat: Alice (ID: 1) age=9.0',
+            '[middleware] Readiness reset',
+        ])
+        self.assertEqual(signals.parse_signals(path)['client_errors'], [])
+
+    def test_dead_pid_without_monitor_is_reported(self):
+        with patch('client.load_clients_state', return_value=[{'pid': 42}]), \
+                patch('client.find_running_client_pids', return_value=[]):
+            self.assertEqual(signals.client_failures({})[0]['code'], 'CLIENT_EXITED')
+
+    def test_native_health_record_is_scoped_to_launch(self):
+        entry = {'pid': 42, 'spawn_time': 123.0}
+        os.makedirs('.logs', exist_ok=True)
+        path = '.logs/client_health_42.json'
+        with open(path, 'w') as stream:
+            json.dump({'pid': 42, 'spawn_time': 122.0, 'code': 'CLIENT_CRASHED'}, stream)
+        with patch('client.load_clients_state', return_value=[entry]), \
+                patch('client.find_running_client_pids', return_value=[42]):
+            self.assertEqual(signals.client_failures({}), [])
+            with open(path, 'w') as stream:
+                json.dump({'pid': 42, 'spawn_time': 123.0, 'code': 'CLIENT_CRASHED'}, stream)
+            self.assertEqual(signals.client_failures({})[0]['code'], 'CLIENT_CRASHED')
+
+    def test_disconnect_clears_hung_player(self):
+        path = write_server_log(self._sandbox_dir, [
+            '[middleware] Heartbeat: Alice (ID: 1) age=9.0',
+            '[middleware] Heartbeat removed: 1',
+        ])
+        self.assertEqual(signals.parse_signals(path)['client_errors'], [])
+
+    def test_disconnect_wait_allows_expected_client_exit(self):
+        with patch('signals.is_server_running', return_value=True), \
+                patch('signals.collect_signals', return_value=WaitForTests._full_state(connections_total=1)), \
+                patch('signals.client_failures') as failures, redirect_stdout(io.StringIO()):
+            self.assertEqual(signals.wait_for({'client_disconnected': True}, 1, 90), 0)
+        failures.assert_not_called()

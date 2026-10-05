@@ -386,3 +386,20 @@ class StartClientTests(SandboxTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class HealthMonitorTests(SandboxTestCase):
+    def test_monitor_failure_is_visible_and_console_warning_has_recovery(self):
+        with patch('window_capture._python_command', side_effect=RuntimeError('no Python')):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertFalse(client.start_health_monitor(42, 123.0))
+            self.assertIn('QuickEdit', output.getvalue())
+            self.assertIn('Enter/Escape', output.getvalue())
+
+    def test_hung_process_still_force_killed(self):
+        with patch('client.load_clients_state', return_value=[{'pid': 42}]), \
+                patch('client.find_running_client_pids', return_value=[42]), \
+                patch('client.save_clients_state'), patch('client.time.time', side_effect=[0, 5]), \
+                patch('client.subprocess.run') as run, redirect_stdout(io.StringIO()):
+            self.assertTrue(client.stop_clients(42))
+        self.assertTrue(any('/F' in call.args[0] and '/T' in call.args[0] for call in run.call_args_list))

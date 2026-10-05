@@ -62,7 +62,7 @@ Clients on Windows can encounter specific crash and freeze conditions that AI ag
 2. **Windows Console QuickEdit Mode Hang (Light Client / `-log`)**:
    - When running a client with a console window (default for lightweight clients or `-log`), clicking or selecting text inside the Windows command prompt window activates **QuickEdit / Mark Mode**.
    - **Symptom**: Windows conhost.exe suspends all console I/O on the calling thread. In Unreal Engine, this freezes the main or logging thread indefinitely until a key (e.g. Enter or Escape) is pressed inside the console window.
-   - **Remediation**: Avoid clicking inside the client console window. Launch scripts can disable QuickEdit programmatically (via registry or `SetConsoleMode`), or pipe stdout to avoid interactive conhost freezing.
+   - **Remediation**: The native health monitor disables QuickEdit with `SetConsoleMode` on each client console, without changing registry defaults. If protection is unavailable, launch output warns against selection. `CLIENT_HUNG` includes the Enter/Escape/restart recovery hint.
 
 3. **Light Client (`-nullrhi`) Render Pipeline Crashes**:
    - Lightweight debugging clients run with `-nullrhi`, disabling the GPU rendering backend to conserve system resources.
@@ -70,7 +70,8 @@ Clients on Windows can encounter specific crash and freeze conditions that AI ag
    - **Remediation**: Restrict light clients to non-rendering test suites (headless logic, networking, RPCs, WebUI DOM). Use `--full` whenever testing visual or vehicle/tyre-mark subsystems.
 
 4. **Crash Detection & Fast-Fail Strategy**:
-   - Rather than waiting for a full 90s/120s timeout when a client crashes or hangs, middleware monitors process liveness on each tick of `signals wait`. If the PID terminates unexpectedly or a fatal dialog appears, the middleware aborts the wait immediately and reports the exit code/dialog to the agent.
+   - Client connected/ready waits check native monitor snapshots and server-measured heartbeat age before accepting readiness. The Windows monitor polls process trees/windows every 0.5s and retains process handles to capture crash exit codes. Missing client ticks for more than eight seconds produce `CLIENT_HUNG`; exits and modals produce `CLIENT_EXITED`/`CLIENT_CRASHED`. Each failure aborts the wait with structured diagnostics and recent server log context.
+   - Native monitoring requires Windows Python; without it, liveness fallback reports death with an unavailable exit code. Heartbeats require an updated companion `middleware` package. A successful readiness wait returns immediately; it does not supervise later gameplay. Server-only and disconnect waits tolerate client exits.
 
 ## Middleware Commands
 

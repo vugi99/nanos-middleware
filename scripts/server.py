@@ -452,10 +452,24 @@ def execute_command(command_str, wait_for=None, wait_timeout=120, ipc_timeout=5.
             if wait_log_path and os.path.exists(wait_log_path):
                 wait_start_offset = os.path.getsize(wait_log_path)
 
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         ipc_deadline = time.monotonic() + ipc_timeout
-        sock.settimeout(ipc_timeout)
-        sock.connect(("127.0.0.1", CMD_PORT))
+        # Engine readiness can precede the daemon's bind. Retry only before
+        # sending: replaying a sent command could duplicate its side effects.
+        while True:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            remaining = ipc_deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Server IPC daemon did not become ready")
+            sock.settimeout(remaining)
+            try:
+                sock.connect(("127.0.0.1", CMD_PORT))
+                break
+            except ConnectionRefusedError:
+                sock.close()
+                sock = None
+                if time.monotonic() >= ipc_deadline:
+                    raise
+                time.sleep(min(0.1, max(0, ipc_deadline - time.monotonic())))
         
         payload = f"{token}\n{command_str}"
         sock.sendall(payload.encode("utf-8", errors="ignore"))
