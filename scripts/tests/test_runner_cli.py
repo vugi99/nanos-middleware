@@ -22,6 +22,12 @@ def run_cli(argv):
 
 
 class RunnerCliTests(unittest.TestCase):
+    def test_server_start_failure_exits_nonzero(self):
+        with patch("runner.server.start_server", return_value=False):
+            with self.assertRaises(SystemExit) as raised:
+                run_cli(["server", "start"])
+        self.assertEqual(raised.exception.code, 1)
+
     def test_server_start(self):
         with patch("runner.server.start_server") as m:
             run_cli(["server", "start", "--timeout", "10", "--offline"])

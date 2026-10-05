@@ -97,6 +97,9 @@ python3 nanos-middleware/scripts/runner.py logs --list
 python3 nanos-middleware/scripts/runner.py logs --clean
 ```
 
+`server start` checks for an immediate exit for up to one second. Launch failures and immediate exits return a nonzero CLI status, remove session state, and print the exit code (when available) and startup log. A surviving process is reported as **launched**, with readiness still unchecked; use `signals wait --server-ready --timeout 120` before runtime commands. Later failures remain detectable through status, readiness signals and logs.
+
+
 > **Client logs (single-client only, last resort).** `logs --target client` exists but is a last resort: Unreal Engine buffers client log output in memory, files are frequently 0 bytes/incomplete while a client runs, and reading does not work for multiple clients. A graceful `client stop` forces a flush, so a **single** client's log is usually complete after `client stop` (force-kill still loses output). Prefer server-side capture (`clogs-bridge`) or `client_lua_run` round-trips (results echo back to the server console).
 
 The server uses the Playtest App ID by default. To start it with the normal game App ID, pass the server option through `--extra-args`:

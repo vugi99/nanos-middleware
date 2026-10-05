@@ -4,6 +4,7 @@
 import io
 import os
 import re
+import subprocess
 import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
@@ -384,6 +385,49 @@ class FindServerBinaryTests(SandboxTestCase):
 
 
 class StartServerTests(SandboxTestCase):
+    def test_immediate_exit_reports_log_and_removes_session(self):
+        executable = os.path.join(self._sandbox_dir, "server.sh")
+        with open(executable, "w") as stream:
+            stream.write("#!/bin/sh\n")
+        proc = MagicMock(pid=12345)
+        proc.wait.return_value = 42
+        def spawn(*args, **kwargs):
+            kwargs["stdout"].write("startup permission denied\n")
+            kwargs["stdout"].flush()
+            return proc
+        out = io.StringIO()
+        with patch("server.stop_server"), patch("server.subprocess.Popen", side_effect=spawn) as popen:
+            with redirect_stdout(out):
+                self.assertFalse(server.start_server(timeout=0, exe_path=executable))
+        self.assertEqual(popen.call_count, 1)
+        self.assertIn("42", out.getvalue())
+        self.assertIn("startup permission denied", out.getvalue())
+        for path in (server.PID_FILE, server.STATE_FILE, server.TOKEN_FILE):
+            self.assertFalse(os.path.exists(path))
+
+    @unittest.skipIf(IS_WINDOWS, "POSIX shell fixture")
+    def test_real_process_immediate_exit_returns_false(self):
+        executable = os.path.join(self._sandbox_dir, "server.sh")
+        with open(executable, "w") as stream:
+            stream.write("#!/bin/sh\necho 'real startup failure'\nexit 23\n")
+        out = io.StringIO()
+        with patch("server.stop_server"), redirect_stdout(out):
+            self.assertFalse(server.start_server(timeout=0, exe_path=executable))
+        self.assertIn("exit code 23", out.getvalue())
+        self.assertIn("real startup failure", out.getvalue())
+        self.assertFalse(os.path.exists(server.STATE_FILE))
+
+    def test_spawn_permission_failure_returns_false(self):
+        executable = os.path.join(self._sandbox_dir, "server.sh")
+        with open(executable, "w") as stream:
+            stream.write("#!/bin/sh\n")
+        out = io.StringIO()
+        with patch("server.stop_server"), patch("server.subprocess.Popen", side_effect=PermissionError("denied")):
+            with redirect_stdout(out):
+                self.assertFalse(server.start_server(timeout=0, exe_path=executable))
+        self.assertIn("denied", out.getvalue())
+        self.assertFalse(os.path.exists(server.TOKEN_FILE))
+
     def test_missing_executable_returns_false(self):
         out = io.StringIO()
         with patch("server.find_server_binary", return_value=None):
@@ -400,6 +444,7 @@ class StartServerTests(SandboxTestCase):
             with patch("server.find_running_server_pids", return_value=[]):
                 with patch("server.subprocess.Popen") as mock_popen:
                     mock_proc = MagicMock(pid=12345, stdin=MagicMock())
+                    mock_proc.wait.side_effect = subprocess.TimeoutExpired("server", 1)
                     mock_popen.return_value = mock_proc
                     res = server.start_server(
                         timeout=0,
@@ -426,9 +471,16 @@ class StartServerTests(SandboxTestCase):
             with patch("server.find_running_server_pids", return_value=[]):
                 with patch("server.subprocess.Popen") as mock_popen:
                     mock_proc = MagicMock(pid=12345, stdin=MagicMock())
+                    mock_proc.wait.side_effect = subprocess.TimeoutExpired("server", 1)
                     mock_popen.return_value = mock_proc
-                    res = server.start_server(timeout=0, extra_args="")
+                    out = io.StringIO()
+                    with redirect_stdout(out):
+                        res = server.start_server(timeout=0, extra_args="")
                     self.assertTrue(res)
+                    self.assertIn("Server launched", out.getvalue())
+                    self.assertIn("readiness has not been checked", out.getvalue())
+                    self.assertNotIn("started successfully", out.getvalue())
+                    self.assertTrue(os.path.exists(server.STATE_FILE))
 
                     call_args = mock_popen.call_args_list[0][0][0]
                     self.assertNotIn("", call_args[1:])

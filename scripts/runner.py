@@ -208,7 +208,7 @@ def main(argv=None):
 
     if args.component == "server":
         if args.action == "start":
-            server.start_server(
+            started = server.start_server(
                 timeout=args.timeout,
                 offline=args.offline,
                 exe_path=args.exe,
@@ -216,6 +216,8 @@ def main(argv=None):
                 custom_settings=args.custom_settings,
                 extra_args=args.extra_args,
             )
+            if not started:
+                sys.exit(1)
         elif args.action == "exec":
             if not args.cmd and not getattr(args, "file", None):
                 server_exec.error("the following arguments are required: cmd (or --file)")
