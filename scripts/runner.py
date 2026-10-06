@@ -20,9 +20,11 @@ Usage:
 """
 
 import argparse
+import io
 import json
 import os
 import sys
+from contextlib import redirect_stderr, redirect_stdout
 
 import client
 import read_logs
@@ -31,6 +33,54 @@ import server
 import signals
 import webui
 import window_capture
+
+
+def run_session(workspace, input_stream=None):
+    """Dispatch JSON-line requests in this process, preserving its namespace.
+
+    EOF ends the command loop without stopping pre-existing processes. Callers
+    should send explicit stop requests before ending a sandbox invocation.
+    """
+    workspace = os.path.abspath(workspace)
+    stream = input_stream if input_stream is not None else sys.stdin
+    print(json.dumps({"event": "ready", "workspace": workspace}), flush=True)
+    for line in stream:
+        if not line.strip():
+            continue
+        request_id = None
+        output = io.StringIO()
+        exit_code = 0
+        try:
+            request = json.loads(line)
+            if not isinstance(request, dict):
+                raise ValueError("Request must be an object with argv and optional id/stdin")
+            request_id = request.get("id")
+            argv = request.get("argv")
+            if not isinstance(argv, list) or not argv or not all(isinstance(arg, str) for arg in argv):
+                raise ValueError("argv must be a nonempty array of strings")
+            if argv[0] == "session" or any(arg == "--workspace" or arg.startswith("--workspace=") for arg in argv):
+                raise ValueError("Session requests cannot nest sessions or change workspace")
+            stdin_text = request.get("stdin", "")
+            if not isinstance(stdin_text, str):
+                raise ValueError("stdin must be a string")
+            previous_stdin = sys.stdin
+            try:
+                sys.stdin = io.StringIO(stdin_text)
+                with redirect_stdout(output), redirect_stderr(output):
+                    main(["--workspace", workspace, *argv])
+            finally:
+                sys.stdin = previous_stdin
+                os.chdir(workspace)
+        except SystemExit as exc:
+            exit_code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
+        except (ValueError, TypeError) as exc:
+            exit_code = 2
+            output.write(str(exc) + "\n")
+        except Exception as exc:
+            exit_code = 1
+            output.write(str(exc) + "\n")
+        print(json.dumps({"event": "result", "id": request_id, "exit_code": exit_code,
+                          "output": output.getvalue()}, ensure_ascii=False), flush=True)
 
 
 def resolve_command_input(cmd_args, file_path=None, force_lua=False):
@@ -87,6 +137,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Unified Nanos World Middleware Tooling")
     parser.add_argument("--workspace", help="Stable server workspace (default: auto-detect)")
     subparsers = parser.add_subparsers(dest="component", help="Component tool to run")
+    subparsers.add_parser("session", help="Keep one sandbox invocation alive; accept JSON-line argv/stdin requests")
 
     # --- Server Subcommands ---
     server_parser = subparsers.add_parser("server", help="Server management")
@@ -208,6 +259,10 @@ def main(argv=None):
         os.chdir(runtime.workspace(args.workspace))
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
+
+    if args.component == "session":
+        run_session(os.getcwd())
+        return
 
     if args.component in ("webui", "windows"):
         try:

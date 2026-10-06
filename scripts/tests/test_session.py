@@ -1,0 +1,96 @@
+"""Persistent CLI sessions preserve one namespace and isolate request input."""
+
+import io
+import json
+import os
+import unittest
+from contextlib import redirect_stdout
+from unittest.mock import patch
+
+import support  # noqa: F401
+import runner
+from support import SandboxTestCase, make_stub_server, IS_WINDOWS
+
+
+class SessionTests(SandboxTestCase):
+    def setUp(self):
+        super().setUp()
+        with open("Config.toml", "w", encoding="utf-8") as config:
+            config.write("")
+
+    def request(self, requests):
+        stream = io.StringIO("\n".join(json.dumps(item) for item in requests) + "\n")
+        output = io.StringIO()
+        with redirect_stdout(output):
+            runner.run_session(os.getcwd(), stream)
+        return [json.loads(line) for line in output.getvalue().splitlines()]
+
+    def test_dispatches_in_process_and_continues_after_failure(self):
+        with patch("runner.server.start_server", return_value=False), patch(
+            "runner.server.execute_command", return_value=True
+        ) as execute:
+            replies = self.request([
+                {"id": "start", "argv": ["server", "start"]},
+                {"id": "exec", "argv": ["exec", "players"]},
+            ])
+        self.assertEqual(replies[0]["event"], "ready")
+        self.assertEqual(replies[1]["exit_code"], 1)
+        self.assertEqual(replies[2]["id"], "exec")
+        self.assertEqual(replies[2]["exit_code"], 0)
+        execute.assert_called_once_with("players", wait_for=None, wait_timeout=120)
+
+    def test_multiline_stdin_is_scoped_to_request(self):
+        with patch("runner.server.execute_command", return_value=True) as execute:
+            replies = self.request([
+                {"argv": ["exec", "--lua", "-"], "stdin": "local x = 1\nprint(x)"},
+                {"argv": ["exec", "players"]},
+            ])
+        self.assertEqual(replies[-1]["exit_code"], 0)
+        self.assertEqual(execute.call_args_list[0].args[0], "lua_run local x = 1\nprint(x)")
+        self.assertEqual(execute.call_args_list[1].args[0], "players")
+
+    def test_invalid_requests_do_not_dispatch(self):
+        with patch("runner.server.start_server") as start:
+            replies = self.request([
+                {"argv": ["session"]},
+                {"argv": ["--workspace=/tmp", "server", "start"]},
+                {"argv": ["server", 7]},
+                {"argv": ["server", "start"], "stdin": 7},
+                ["server", "start"],
+            ])
+        start.assert_not_called()
+        self.assertTrue(all(reply["exit_code"] == 2 for reply in replies[1:]))
+
+    def test_eof_does_not_stop_existing_processes(self):
+        with patch("runner.server.stop_server") as stop, patch("runner.client.stop_clients") as clients:
+            self.request([])
+        stop.assert_not_called()
+        clients.assert_not_called()
+
+    def test_captures_usage_errors_and_bad_json_then_continues(self):
+        stream = io.StringIO('invalid json\n{"argv":["unknown"]}\n{"argv":["--help"]}\n')
+        output = io.StringIO()
+        with redirect_stdout(output):
+            runner.run_session(os.getcwd(), stream)
+        replies = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual([r["exit_code"] for r in replies[1:]], [2, 2, 0])
+        self.assertIn("usage:", replies[2]["output"])
+
+    @unittest.skipIf(IS_WINDOWS, "Stub server requires a POSIX shell")
+    def test_real_stub_lifecycle_in_one_session(self):
+        make_stub_server(self._sandbox_dir)
+        try:
+            replies = self.request([
+                {"id": "start", "argv": ["server", "start", "--offline", "--timeout", "60"]},
+                {"id": "ready", "argv": ["signals", "wait", "--server-ready", "--timeout", "15"]},
+                {"id": "exec", "argv": ["exec", "players", "--wait-for", "[stub-echo] players", "--timeout", "15"]},
+                {"id": "stop", "argv": ["server", "stop"]},
+            ])
+            self.assertTrue(all(reply["exit_code"] == 0 for reply in replies[1:]), replies)
+            self.assertIn("[stub-echo] players", replies[3]["output"])
+        finally:
+            runner.server.stop_server()
+
+
+if __name__ == "__main__":
+    unittest.main()

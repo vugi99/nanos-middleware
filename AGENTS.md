@@ -51,13 +51,23 @@ including those launched through WSL, require `steam.exe` on the Windows host;
 native Linux custom clients check the exact `steam` process name. Missing Steam
 returns `STEAM_NOT_RUNNING` and exit code 1, preventing the "Please launch Steam
 first" modal and subsequent connection timeout. An unavailable or timed-out
-process query returns `STEAM_CHECK_UNAVAILABLE` and exit code 1.
+process query prints `STEAM_CHECK_UNAVAILABLE` and permits launch. The native
+monitor checks tracked client window titles and child text for a Steam-required
+dialog and reports `STEAM_NOT_RUNNING` through readiness failure diagnostics.
 
-- Ask the user to start Steam on the client host before retrying client work.
+- Ask the user to start Steam when its absence is confirmed by the process
+  check or the client's Steam-required dialog. An unavailable check alone does
+  not establish absence.
 - If useful work can continue without the client, tell the user and continue it.
 - If the remaining work requires the client, stop and wait for the user to start Steam.
 - Do not launch Steam automatically or wait for client readiness after a failed launch.
 - Use `client start --skip-steam-check` only for mock/custom environments or a manually verified prerequisite when process inspection is unavailable. The bypass does not remove the game's Steam requirement.
+- If the sandbox cannot access Windows process/window APIs, report that host
+  control is unavailable; closing/opening Steam will not repair that visibility.
+- For per-invocation PID namespaces, keep `runner.py --workspace <root> session`
+  open and send JSON-line `argv`/optional `stdin` requests through the same tool
+  execution session. Inspect each result's `exit_code` before dependent commands;
+  send explicit stop requests before EOF. See the README session protocol.
 
 ### Server Not Working / Failures
 If the Nanos World Server fails to start, crashes, exits prematurely, or fails command execution via the IPC daemon:

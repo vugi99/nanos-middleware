@@ -384,13 +384,19 @@ class StartClientTests(SandboxTestCase):
         for message in ("STEAM_NOT_RUNNING", "Ask the user to start Steam", "continue", "stop"):
             self.assertIn(message, output.getvalue())
 
-    def test_unavailable_steam_check_blocks_launch(self):
+    def test_unavailable_steam_check_launches_with_window_monitoring(self):
         self.steam_check.return_value = None
         with patch("client.os.path.exists", return_value=True), \
+                patch("client.find_running_client_pids", return_value=[]), \
+                patch("client.resolve_real_client_pid", return_value=123), \
+                patch("client.resolve_connect_address", return_value="127.0.0.1:7777"), \
+                patch("client.start_health_monitor", return_value=True) as monitor, \
                 patch("client.subprocess.Popen") as spawn, redirect_stdout(io.StringIO()) as output:
-            self.assertFalse(client.start_client())
-        spawn.assert_not_called()
+            self.assertTrue(client.start_client(timeout=0))
+        spawn.assert_called_once()
+        monitor.assert_called_once()
         self.assertIn("STEAM_CHECK_UNAVAILABLE", output.getvalue())
+        self.assertNotIn("Ask the user to start Steam", output.getvalue())
 
     def test_bypass_does_not_query_steam(self):
         with patch("client.os.path.exists", return_value=True), \

@@ -347,6 +347,45 @@ a persistent host execution context, and use that same host context for process
 recovery. When its state/token are readable, `exec` can use authenticated IPC even
 if the querying context cannot enumerate the server PID.
 
+For tool sandboxes that create a fresh PID namespace per invocation, keep one
+interactive invocation open with the persistent command loop:
+
+```bash
+python3 nanos-middleware/scripts/runner.py --workspace /path/to/server session
+```
+
+Send one JSON object per line through that invocation's stdin:
+
+```json
+{"id":"start","argv":["server","start","--offline","--timeout","600"]}
+{"id":"ready","argv":["signals","wait","--server-ready","--timeout","30"]}
+{"id":"test","argv":["exec","collider ptest collider","--wait-for","Summary:","--timeout","60"]}
+{"id":"stop","argv":["server","stop"]}
+```
+
+The first reply has `event: "ready"`. Each request then produces a JSON reply
+with `event: "result"`, its `id`, `exit_code` and captured `output`. A failed
+request does not terminate the loop. For multiline Lua, use
+`{"argv":["exec","--lua","-"],"stdin":"local x = 1\nprint(x)"}`;
+request input cannot consume later command lines. Commands execute in process,
+without a new shell or namespace. The workspace stays fixed; nested sessions
+are rejected. Relative file paths resolve in the selected workspace.
+
+Send explicit server/client stop requests before closing stdin. EOF exits the
+loop without stopping pre-existing processes; normal auto-stop timeouts apply,
+and a sandbox supervisor may kill descendants when the invocation ends. This
+mode cannot escape host restrictions or repair an already inaccessible instance.
+Windows client control still requires working Windows interoperability and a
+host process/window monitor.
+
+Steam process inspection remains an early check when available. If inspection
+is unavailable, the client launches and its native window monitor watches for
+Steam-required dialogs, including their child text, within the tracked client
+process tree. A recognized dialog reports `STEAM_NOT_RUNNING` to readiness
+waits. Unknown inspection is not proof Steam is absent. Without host monitor
+access, dialog detection remains unavailable; generic unrecognized error modals
+retain the existing crash diagnostic.
+
 When configured game TCP/UDP or query UDP ports cannot be bound, status reports
 `UNTRACKED` or `INACCESSIBLE` and start refuses to launch another instance. Linux
 socket ownership uses `/proc/net` and `/proc/<pid>/fd`; no `ss`/`fuser` installation
