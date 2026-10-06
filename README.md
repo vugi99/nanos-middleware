@@ -315,6 +315,43 @@ IPC connections retry connection-refused errors within the command's existing
 `ipc_timeout` budget because server readiness can precede the command daemon's
 bind. Commands are sent once; errors after sending never trigger replay.
 
+### Client reconnect after a server restart
+
+A client connects exactly once, at launch, through the game's command line
+(`NanosWorld.exe +connect <host>:<port>`, which this middleware generates from
+`--connect`/the resolved server address). Nothing re-issues that command: the
+engine has no reconnect call, and the middleware cannot attach an already-running
+client process to a different server. **Restarting the server therefore always
+requires restarting its clients.**
+
+The failure is easy to misread because nothing crashes:
+
+| Observation | Meaning |
+| :--- | :--- |
+| `client status` reports `RUNNING` with the old `connect:` target | The process is alive; it is not connected to the new server. |
+| `server exec list_players` / `signals status` report `clients_connected: 0` | The new server has no players. |
+| `signals wait --client-ready` runs to its full timeout | Readiness never arrives because no client is connected; this is not a hung or crashed client. |
+| Server log shows no `Player '...' has connected!` for the new session | Confirms the client never re-joined. |
+
+Recovery sequence after any `server start`:
+
+```bash
+python3 nanos-middleware/scripts/runner.py client stop
+python3 nanos-middleware/scripts/runner.py client start --count 1 --timeout 3600
+python3 nanos-middleware/scripts/runner.py signals wait --client-ready --count 1 --timeout 120
+```
+
+Notes for follow-up work in the same session:
+
+- A relaunched client receives a **new, higher player ID**; IDs are never reused,
+  so re-read `list_players` before `client_lua_run <id>` or any other ID-targeted
+  command.
+- Re-run `package reload all` after the client reconnects before dispatching
+  client Lua or client tests, then wait for `client-ready` again.
+- Client auto-stop can kill a client while the server keeps running. `client
+  status` surfaces the recorded `[Auto-Stop]` note, and readiness waits report it
+  on timeout, so an auto-stopped client is distinguishable from a disconnected one.
+
 ### Workspace, instance visibility, and recovery
 
 CLI commands resolve a stable server workspace by walking up from the caller's
