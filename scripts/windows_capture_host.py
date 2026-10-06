@@ -80,6 +80,23 @@ def scoped_windows(roots):
     user.IsIconic.argtypes = [wt.HWND]
     found = []
 
+    def dialog_text(hwnd):
+        texts = []
+
+        @ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+        def read_child(child, _):
+            if len(texts) >= 32:
+                return False
+            text = ct.create_unicode_buffer(1024)
+            user.GetWindowTextW(child, text, len(text))
+            if text.value:
+                texts.append(text.value)
+            return True
+
+        user.EnumChildWindows.argtypes = [wt.HWND, ct.c_void_p, wt.LPARAM]
+        user.EnumChildWindows(hwnd, read_child, 0)
+        return "\n".join(texts)
+
     @ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
     def visit(hwnd, _):
         pid = wt.DWORD()
@@ -95,6 +112,7 @@ def scoped_windows(roots):
                 "game" if name.value.lower() in GAME_WINDOW_CLASSES else "other")
         found.append({"hwnd": hwnd, "pid": pid.value, "title": title.value,
                       "class": name.value, "kind": kind,
+                      "text": dialog_text(hwnd) if kind == "other" else "",
                       "rect": [rect.left, rect.top, rect.right, rect.bottom],
                       "minimized": bool(user.IsIconic(hwnd))})
         return True
@@ -291,6 +309,22 @@ def handle_request(request):
     return screenshot(select_window(windows, hwnd, request.get("kind", "game")), output, frame)
 
 
+def steam_diagnostic(processes, windows, roots):
+    """Identify Steam-required launch dialogs only in the tracked client tree."""
+    scope = descendant_pids(processes, roots)
+    for window in windows:
+        if window["pid"] not in scope:
+            continue
+        message = window.get("title", "") + "\n" + window.get("text", "")
+        lowered = message.casefold()
+        if "steam" in lowered and any(phrase in lowered for phrase in (
+            "please launch", "please start", "not running", "must be running",
+            "unable to initialize steam", "failed to initialize steam", "steam must",
+        )):
+            return f"Steam-required dialog HWND {window['hwnd']}: {message.strip()}. Start Steam on the client host and retry."
+    return None
+
+
 def crash_diagnostic(processes, windows, roots):
     """Classify only windows/processes inside the tracked client's tree."""
     scope = descendant_pids(processes, roots)
@@ -372,15 +406,20 @@ def monitor_client(pid, spawn_time, output):
                                  detail=f"Process {child} terminated with exit code {exit_code}")
                     break
             if not state.get("code"):
-                detail = crash_diagnostic(processes, scoped_windows(list(scope) or [pid]), list(handles) or [pid])
-                if detail:
+                windows = scoped_windows(list(scope) or [pid])
+                roots = list(handles) or [pid]
+                steam_error = steam_diagnostic(processes, windows, roots)
+                detail = crash_diagnostic(processes, windows, roots)
+                if steam_error:
+                    state.update(code="STEAM_NOT_RUNNING", detail=steam_error)
+                elif detail:
                     state.update(code="CLIENT_CRASHED", detail=detail)
                 elif not scope:
                     state.update(code="CLIENT_EXITED", detail="Process exited before monitor attached; exit code unavailable")
             temporary = output.with_suffix(".tmp")
             temporary.write_text(json.dumps(state), encoding="utf-8")
             temporary.replace(output)
-            if state.get("code") == "CLIENT_EXITED":
+            if state.get("code") in ("CLIENT_EXITED", "STEAM_NOT_RUNNING"):
                 break
             time.sleep(0.5)
     finally:

@@ -200,6 +200,44 @@ if __name__ == "__main__":
     unittest.main()
 
 class CrashHealthTests(unittest.TestCase):
+    def test_monitor_retains_steam_dialog_as_readiness_failure(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import MagicMock, patch
+        import windows_capture_host as host
+
+        kernel = MagicMock()
+        kernel.OpenProcess.return_value = 123
+        kernel.WaitForSingleObject.return_value = 258
+        processes = [{'pid': 42, 'parent': 0, 'name': 'NanosWorld.exe'}]
+        windows = [{'pid': 42, 'hwnd': 100, 'title': 'nanos world',
+                    'class': '#32770', 'text': 'Please launch Steam first.'}]
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(host.ct, 'WinDLL', return_value=kernel, create=True), \
+                patch.object(host, 'disable_quick_edit', return_value=True), \
+                patch.object(host, 'process_snapshot', return_value=processes), \
+                patch.object(host, 'scoped_windows', return_value=windows):
+            output = Path(directory, 'health.json')
+            host.monitor_client(42, 100, output)
+            state = json.loads(output.read_text())
+        self.assertEqual(state['code'], 'STEAM_NOT_RUNNING')
+        self.assertIn('Start Steam', state['detail'])
+        kernel.CloseHandle.assert_called_once_with(123)
+
+    def test_steam_launch_dialog_checks_body_and_client_scope(self):
+        from windows_capture_host import steam_diagnostic
+        processes = [
+            {'pid': 1, 'parent': 0, 'name': 'NanosWorld.exe'},
+            {'pid': 2, 'parent': 1, 'name': 'NanosWorld-Win64-Shipping.exe'},
+            {'pid': 3, 'parent': 0, 'name': 'Other.exe'},
+        ]
+        dialog = {'pid': 2, 'hwnd': 100, 'title': 'nanos world',
+                  'class': '#32770', 'text': 'Please launch Steam first.'}
+        self.assertIn('Please launch Steam first', steam_diagnostic(processes, [dialog], [1]))
+        self.assertIsNone(steam_diagnostic(processes, [{**dialog, 'pid': 3}], [1]))
+        self.assertIsNone(steam_diagnostic(processes, [{**dialog, 'text': 'Connected to Steam'}], [1]))
+
     def test_modal_and_crash_reporter_are_scoped(self):
         from windows_capture_host import crash_diagnostic
         processes = [

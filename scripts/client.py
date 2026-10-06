@@ -384,13 +384,13 @@ def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None
         if steam is not True:
             if steam is False:
                 print("STEAM_NOT_RUNNING: Steam is not running. Please start Steam before launching a Nanos World client.")
+                print("Agent action: Ask the user to start Steam on the client host. "
+                      "If work can be done without the client, continue that work; otherwise stop until Steam is running.")
+                return False
             else:
                 print("STEAM_CHECK_UNAVAILABLE: Could not verify Steam on the client host. "
-                      "Check Steam manually; use --skip-steam-check for a mock/custom environment.")
-            print("Agent action: Ask the user to start Steam on the client host. "
-                  "If work can be done without the client, tell the user and continue that work. "
-                  "Otherwise, stop and wait for the user to start Steam before retrying client work.")
-            return False
+                      "Launching and watching for the client's Steam-required dialog. "
+                      "Window monitoring requires Windows host access; unavailable inspection is not proof Steam is missing.")
 
     resolved_connect = resolve_connect_address(connect)
     if resolved_connect != connect:
