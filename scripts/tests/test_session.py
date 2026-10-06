@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import support  # noqa: F401
 import runner
-from support import SandboxTestCase, make_stub_server, IS_WINDOWS
+from support import IS_WINDOWS, SandboxTestCase, make_stub_server
 
 
 class SessionTests(SandboxTestCase):
