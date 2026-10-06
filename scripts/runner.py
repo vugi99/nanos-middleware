@@ -135,6 +135,7 @@ def main(argv=None):
     client_start.add_argument("--count", type=int, default=1, help="Number of clients to spawn (default: 1)")
     client_start.add_argument("--timeout", type=int, default=600, help="Auto-stop timeout in seconds (default: 600)")
     client_start.add_argument("--exe", type=str, default=None, help="Custom path to NanosWorld.exe")
+    client_start.add_argument("--skip-steam-check", action="store_true", help="Bypass Steam preflight for mock/custom environments")
     client_start.add_argument("--extra-args", type=str, default="", help="Extra CLI arguments to pass to NanosWorld client(s) (e.g. '-windowed -ResX=1280 -ResY=720 -nosound')")
 
     client_stop = client_sub.add_parser("stop", help="Stop NanosWorld client(s)")
@@ -281,14 +282,16 @@ def main(argv=None):
 
     elif args.component == "client":
         if args.action == "start":
-            client.start_client(
+            if not client.start_client(
                 connect=args.connect,
                 light=args.light,
                 count=args.count,
                 client_path=args.exe,
                 timeout=args.timeout,
                 extra_args=args.extra_args,
-            )
+                skip_steam_check=args.skip_steam_check,
+            ):
+                sys.exit(1)
         elif args.action == "stop":
             client.stop_clients(target_pid=args.pid)
             signals.collect_signals()

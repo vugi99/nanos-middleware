@@ -110,6 +110,18 @@ python3 nanos-middleware/scripts/runner.py server start --extra-args '--steam_ap
 
 Steam launch options can add `-playtest` outside the middleware, so check the account's configured options when diagnosing App ID behavior.
 
+Client launch checks Steam first (Windows `steam.exe` for Windows/WSL clients,
+exact `steam` process for native Linux custom clients). If Steam is absent,
+`STEAM_NOT_RUNNING` exits with code 1 before spawning a client, avoiding the
+"Please launch Steam first" window. If process inspection fails or exceeds five
+seconds, `STEAM_CHECK_UNAVAILABLE` also exits with code 1. Agents should ask the
+user to start Steam on the client host, explain and continue any work possible
+without the client, or stop if the remaining work requires the client. Retry
+client launch after Steam starts, then wait for readiness. Mock/custom
+environments can opt out with `client start --skip-steam-check`; this flag does
+not remove the game's Steam requirement. Server-only commands have no Steam
+client preflight.
+
 See [AGENTS.md](AGENTS.md) for the complete command reference and operational rules.
 
 ---

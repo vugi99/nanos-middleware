@@ -45,6 +45,20 @@ If the Nanos World client fails to start because `NanosWorld.exe` is missing or 
 - **Do Not Halt as Fatal**: Do not treat a missing client as a fatal pipeline failure.
 - **Ask User**: Inform the user that the client executable was not found, explain that client testing is optional, and ask the user how to proceed (e.g., provide a custom path via `--exe`, skip client execution, or run the client manually).
 
+### Steam Not Running / Client Launch Blocked
+`client start` checks for Steam before spawning any clients. Windows clients,
+including those launched through WSL, require `steam.exe` on the Windows host;
+native Linux custom clients check the exact `steam` process name. Missing Steam
+returns `STEAM_NOT_RUNNING` and exit code 1, preventing the "Please launch Steam
+first" modal and subsequent connection timeout. An unavailable or timed-out
+process query returns `STEAM_CHECK_UNAVAILABLE` and exit code 1.
+
+- Ask the user to start Steam on the client host before retrying client work.
+- If useful work can continue without the client, tell the user and continue it.
+- If the remaining work requires the client, stop and wait for the user to start Steam.
+- Do not launch Steam automatically or wait for client readiness after a failed launch.
+- Use `client start --skip-steam-check` only for mock/custom environments or a manually verified prerequisite when process inspection is unavailable. The bypass does not remove the game's Steam requirement.
+
 ### Server Not Working / Failures
 If the Nanos World Server fails to start, crashes, exits prematurely, or fails command execution via the IPC daemon:
 - **Collect Error Logs**: Retrieve process output, warnings, and server logs via `python3 nanos-middleware/scripts/runner.py logs --target server`.
