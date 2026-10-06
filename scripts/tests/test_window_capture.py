@@ -205,6 +205,7 @@ class CrashHealthTests(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from unittest.mock import MagicMock, patch
+
         import windows_capture_host as host
 
         kernel = MagicMock()
