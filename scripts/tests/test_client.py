@@ -332,7 +332,76 @@ class ClientStatusTests(SandboxTestCase):
         self.assertIn("auto-stop in 0s", out.getvalue())
 
 
+class SteamRunningTests(unittest.TestCase):
+    def test_windows_and_wsl_query_windows_steam(self):
+        for platform, command in (("win32", "tasklist"), ("linux", "tasklist.exe")):
+            with self.subTest(platform=platform), patch("client.sys.platform", platform), \
+                    patch("client.subprocess.run", return_value=SimpleNamespace(
+                        returncode=0, stdout='"STEAM.EXE","123","Console","1","10 K"\n')) as run:
+                self.assertTrue(client.steam_running("/mnt/c/game/NanosWorld.exe"))
+                self.assertEqual(run.call_args.args[0], [command, "/FI", "IMAGENAME eq steam.exe", "/FO", "CSV", "/NH"])
+                self.assertEqual(run.call_args.kwargs["timeout"], 5)
+
+    def test_absent_windows_steam_and_helpers_do_not_match(self):
+        for stdout in ('INFO: No tasks are running which match the specified criteria.',
+                       '"steamwebhelper.exe","123","Console","1","10 K"\n'):
+            with self.subTest(stdout=stdout), patch("client.sys.platform", "linux"), \
+                    patch("client.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout=stdout)):
+                self.assertFalse(client.steam_running("NanosWorld.exe"))
+
+    def test_native_linux_uses_exact_process_name(self):
+        for code, expected in ((0, True), (1, False), (2, None)):
+            with self.subTest(code=code), patch("client.sys.platform", "linux"), \
+                    patch("client.subprocess.run", return_value=SimpleNamespace(returncode=code, stdout="")) as run:
+                self.assertIs(client.steam_running("/opt/custom-client"), expected)
+                self.assertEqual(run.call_args.args[0], ["pgrep", "-x", "steam"])
+
+    def test_failed_windows_query_is_unknown(self):
+        with patch("client.subprocess.run", return_value=SimpleNamespace(returncode=1, stdout="")):
+            self.assertIsNone(client.steam_running("NanosWorld.exe"))
+
+    def test_missing_or_timed_out_process_query_is_unknown(self):
+        for error in (FileNotFoundError(), client.subprocess.TimeoutExpired("tasklist", 5)):
+            with self.subTest(error=error), patch("client.subprocess.run", side_effect=error):
+                self.assertIsNone(client.steam_running("NanosWorld.exe"))
+
+
 class StartClientTests(SandboxTestCase):
+    def setUp(self):
+        super().setUp()
+        self.steam_check = self.enterContext(patch("client.steam_running", return_value=True))
+
+    def test_missing_steam_blocks_launch_without_changing_state(self):
+        client.save_clients_state([{"pid": 42}])
+        self.steam_check.return_value = False
+        output = io.StringIO()
+        with patch("client.resolve_client_path", return_value="/tmp/NanosWorld.exe"), \
+                patch("client.os.path.exists", return_value=True), \
+                patch("client.subprocess.Popen") as spawn, redirect_stdout(output):
+            self.assertFalse(client.start_client())
+        spawn.assert_not_called()
+        self.assertEqual(client.load_clients_state(), [{"pid": 42}])
+        for message in ("STEAM_NOT_RUNNING", "Ask the user to start Steam", "continue", "stop"):
+            self.assertIn(message, output.getvalue())
+
+    def test_unavailable_steam_check_blocks_launch(self):
+        self.steam_check.return_value = None
+        with patch("client.os.path.exists", return_value=True), \
+                patch("client.subprocess.Popen") as spawn, redirect_stdout(io.StringIO()) as output:
+            self.assertFalse(client.start_client())
+        spawn.assert_not_called()
+        self.assertIn("STEAM_CHECK_UNAVAILABLE", output.getvalue())
+
+    def test_bypass_does_not_query_steam(self):
+        with patch("client.os.path.exists", return_value=True), \
+                patch("client.find_running_client_pids", return_value=[]), \
+                patch("client.resolve_real_client_pid", return_value=123), \
+                patch("client.resolve_connect_address", return_value="127.0.0.1:7777"), \
+                patch("client.start_health_monitor", return_value=False), \
+                patch("client.subprocess.Popen"), redirect_stdout(io.StringIO()):
+            self.assertTrue(client.start_client(timeout=0, skip_steam_check=True))
+        self.steam_check.assert_not_called()
+
     def test_start_client_appends_extra_args(self):
         with patch("client.resolve_client_path", return_value="/tmp/NanosWorld.exe"):
             with patch("client.get_wsl_ip", return_value=None):

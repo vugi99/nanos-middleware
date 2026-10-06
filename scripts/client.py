@@ -345,13 +345,52 @@ def start_health_monitor(pid, spawn_time):
         return False
 
 
-def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None, timeout=600, extra_args=""):
+def steam_running(exe_path):
+    """Return True/False for the client's host, or None if querying failed.
+
+    Windows executables launched through WSL require Windows Steam; a Linux
+    Steam process cannot satisfy that prerequisite.
+    """
+    windows_host = sys.platform == "win32" or exe_path.lower().endswith(".exe")
+    if windows_host:
+        tasklist = "tasklist" if sys.platform == "win32" else "tasklist.exe"
+        cmd = [tasklist, "/FI", "IMAGENAME eq steam.exe", "/FO", "CSV", "/NH"]
+    else:
+        cmd = ["pgrep", "-x", "steam"]
+    try:
+        result = subprocess.run(cmd, capture_output=True, errors="replace", timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if windows_host:
+        if result.returncode != 0:
+            return None
+        return any(len(row) > 1 and row[0].casefold() == "steam.exe" and row[1].isdigit()
+                   for row in csv.reader(io.StringIO(result.stdout)))
+    if result.returncode not in (0, 1):
+        return None
+    return result.returncode == 0
+
+
+def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None, timeout=600, extra_args="", skip_steam_check=False):
     """Spawns N client instances with specified options and optional extra Unreal Engine arguments."""
     exe_path = resolve_client_path(client_path)
     if not os.path.exists(exe_path):
         print(f"Error: Client executable not found at '{os.path.abspath(exe_path)}'")
         print("Tip: Pass a custom path via --exe <path>, or skip the client if this is an intentional headless run.")
         return False
+
+    if not skip_steam_check:
+        steam = steam_running(exe_path)
+        if steam is not True:
+            if steam is False:
+                print("STEAM_NOT_RUNNING: Steam is not running. Please start Steam before launching a Nanos World client.")
+            else:
+                print("STEAM_CHECK_UNAVAILABLE: Could not verify Steam on the client host. "
+                      "Check Steam manually; use --skip-steam-check for a mock/custom environment.")
+            print("Agent action: Ask the user to start Steam on the client host. "
+                  "If work can be done without the client, tell the user and continue that work. "
+                  "Otherwise, stop and wait for the user to start Steam before retrying client work.")
+            return False
 
     resolved_connect = resolve_connect_address(connect)
     if resolved_connect != connect:
@@ -557,6 +596,7 @@ def main(argv=None):
     start_parser.add_argument("--timeout", type=int, default=600, help="Auto-stop timeout in seconds (default: 600)")
     start_parser.add_argument("--exe", type=str, default=None, help="Custom path to NanosWorld.exe")
     start_parser.add_argument("--extra-args", type=str, default="", help="Extra CLI arguments to pass to NanosWorld client(s)")
+    start_parser.add_argument("--skip-steam-check", action="store_true", help="Bypass Steam preflight for mock/custom environments")
 
     stop_parser = subparsers.add_parser("stop", help="Stop client instance(s)")
     stop_parser.add_argument("--pid", type=int, default=None, help="Specific PID to stop (default: all)")
@@ -579,14 +619,16 @@ def main(argv=None):
         return
 
     if args.command == "start":
-        start_client(
+        if not start_client(
             connect=args.connect,
             light=args.light,
             count=args.count,
             client_path=args.exe,
             timeout=args.timeout,
             extra_args=args.extra_args,
-        )
+            skip_steam_check=args.skip_steam_check,
+        ):
+            sys.exit(1)
     elif args.command == "stop":
         stop_clients(target_pid=args.pid)
     elif args.command == "status":
