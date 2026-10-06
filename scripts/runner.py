@@ -180,6 +180,7 @@ def main(argv=None):
     client_sub = client_parser.add_subparsers(dest="action", help="Client action")
 
     client_start = client_sub.add_parser("start", help="Start NanosWorld client(s)")
+    client_start.add_argument("--connect", type=str, default="127.0.0.1:7777", help="Server address to join (default: 127.0.0.1:7777)")
     client_start.add_argument("--light", "--lightweight", action="store_true", default=True, help="Enable lightweight mode (-nullrhi -log)")
     client_start.add_argument("--full", action="store_false", dest="light", help="Disable lightweight mode (full graphics)")
     client_start.add_argument("--count", type=int, default=1, help="Number of clients to spawn (default: 1)")
