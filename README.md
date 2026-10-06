@@ -347,6 +347,8 @@ a persistent host execution context, and use that same host context for process
 recovery. When its state/token are readable, `exec` can use authenticated IPC even
 if the querying context cannot enumerate the server PID.
 
+### Agent tool sessions
+
 For tool sandboxes that create a fresh PID namespace per invocation, keep one
 interactive invocation open with the persistent command loop:
 
@@ -354,7 +356,14 @@ interactive invocation open with the persistent command loop:
 python3 nanos-middleware/scripts/runner.py --workspace /path/to/server session
 ```
 
-Send one JSON object per line through that invocation's stdin:
+Keep the tool invocation alive and send subsequent requests through its existing
+stdin handle. In Codex, start it with `exec_command` (`tty: true`, a short
+`yield_time_ms`), retain its returned `session_id`, and use `write_stdin` with that
+same ID. Starting another shell command for each request creates another
+namespace. The tool session ID and each JSON request ID are distinct.
+
+Send one JSON object per line through that invocation's stdin, inspect the
+matching result and its `exit_code`, then send the next dependent request:
 
 ```json
 {"id":"start","argv":["server","start","--offline","--timeout","600"]}
@@ -377,6 +386,22 @@ and a sandbox supervisor may kill descendants when the invocation ends. This
 mode cannot escape host restrictions or repair an already inaccessible instance.
 Windows client control still requires working Windows interoperability and a
 host process/window monitor.
+
+If the sandbox prints `WSL ... UtilBindVsockAnyPort ... socket failed 1`, or can
+only track a short-lived launcher wrapper, check Windows host access separately.
+The session keeps Linux Server processes visible; it does not grant access to
+Windows processes or windows. Use an allowed host context for Client
+launch/status/stop when needed, and keep Server commands and Client-ready waits
+in the retained Server session. Verify launch success and fresh Client readiness
+before dispatching tests, including after `package reload all`. An unavailable
+host query is not evidence that Steam is stopped, and a wrapper exit is not
+proof of a real Client crash.
+
+The fallback for an older checkout without `session` is one retained interactive
+shell running ordinary CLI commands. Namespace failures can persist across
+middleware versions; establish the execution-context workaround before
+attributing them to a regression or rolling back. See
+[agent workflow](AGENTS.md#agent-sandbox-sessions) for the step-by-step procedure.
 
 Steam process inspection remains an early check when available. If inspection
 is unavailable, the client launches and its native window monitor watches for
