@@ -15,6 +15,7 @@ Ordinary console files remain one command per line. `.lua` files contain raw Lua
 other file types contain console commands unless `--lua` is supplied.
 
 ## Operational Rules
+- **Agent sandbox sessions**: When tool calls have separate PID namespaces, start a persistent runner session before starting the server. Keep all Server commands in that same tool session; see [Agent Sandbox Sessions](#agent-sandbox-sessions). Windows host access is a separate prerequisite.
 - **Never Use Random Wait Times**: Do **NOT** guess arbitrary sleep/wait durations after starting the server or clients. Always block on deterministic runtime signals via `runner.py signals wait` (see [Signal-Based Waiting](#signal-based-waiting-replaces-random-waits)). Signals are detected from the server log by the middleware, not by timing guesses.
 - **Client Boot Time**: Clients take 5-15 seconds to boot and connect to the server. Wait for the `client_connected` signal (`signals wait --client-connected`) instead of a fixed sleep before checking server logs or performing tests.
 - **Client Log Reading (last resort, single-client only)**: Unreal Engine buffers client-side log writes in memory, so client log files are frequently **0 bytes or incomplete** while a client runs, and reading them does **not** work for multiple concurrent clients at all. A graceful `client stop` forces a flush, so a **single** client's log is usually complete and readable after `client stop` (a force-kill still loses buffered output). **Prefer server-side log capture** (`clogs-bridge`) or `client_lua_run` round-trips (which echo results back to the server console) for client diagnostics; use `logs --target client` only as a last resort, and only for a single client after a graceful stop.
@@ -30,6 +31,71 @@ other file types contain console commands unless `--lua` is supplied.
   Steam launch options can also add `-playtest` outside the middleware, so account for configured launch options when diagnosing app ID behavior.
 - **`middleware` Is Mandatory for NAT Runtime Work**: Load `Packages/middleware/` in the server's `Config.toml` `[game].packages`. It supplies the client readiness handshake used by `signals wait --client-ready` and the agent WebUI inspection bridge.
 - **`agent-tools` Is Optional, Highly Recommended**: Load it for its `lua_run` / `client_lua_run` diagnostics. Client readiness and WebUI commands work without it. Dynamic Lua and JavaScript evaluation grant arbitrary execution privileges; use these development packages only on trusted development and testing servers.
+
+## Agent Sandbox Sessions
+
+Use this workflow when separate tool calls report `INACCESSIBLE or stale tracked
+instance`, or a server launched in one call disappears in the next. Start the
+session before starting a new server; it cannot adopt an inaccessible process
+from a different namespace.
+
+1. Open one long-lived tool invocation:
+   `python3 /absolute/path/to/nanos-middleware/scripts/runner.py --workspace /absolute/path/to/server session`.
+   With Codex `exec_command`, use `tty: true` and a short `yield_time_ms` so it
+   returns a running tool `session_id`. Keep this invocation open.
+2. Use `write_stdin` with that **same tool session_id** for every JSON request.
+   Finish each request with a newline. The JSON `id` correlates replies and is
+   different from the tool's `session_id`.
+3. Wait for the initial `{"event":"ready",...}` reply. Send `server start`,
+   inspect its matching `event: "result"` and `exit_code`, then send the Server
+   readiness wait. Only send dependent commands after the preceding result
+   succeeds. A successful launch alone does not establish engine readiness.
+4. Run Server status, readiness, console commands and stop through this retained
+   invocation. Starting another `exec_command` for those operations creates
+   another namespace and loses the benefit. Filesystem reads can use separate
+   calls. Poll the retained invocation with `write_stdin` to collect output;
+   starting another runner process does not resume the session.
+5. Stop the processes started for the work before closing stdin. EOF exits the
+   command loop without performing cleanup, and the sandbox supervisor may
+   terminate descendants when the tool invocation ends.
+
+Example requests, sent **one at a time after inspecting each reply**:
+
+```json
+{"id":"start","argv":["server","start","--offline","--timeout","600"]}
+{"id":"ready","argv":["signals","wait","--server-ready","--timeout","30"]}
+{"id":"exec","argv":["exec","list_players"]}
+{"id":"stop","argv":["server","stop"]}
+```
+
+If the CLI session is unavailable in an older checkout, keep one interactive
+shell invocation alive and send ordinary runner commands through its stdin.
+This is the same namespace/lifetime workaround. Test the execution context
+before changing versions; rollback alone does not solve namespace isolation.
+
+### Windows clients from a Server session
+
+A persistent Linux session fixes Server lifetime and namespace continuity. It
+cannot restore Windows interoperability. Errors such as
+`WSL ... UtilBindVsockAnyPort ... socket failed 1`, failed host process queries,
+or a launcher falling back to a short-lived wrapper PID mean Windows host
+access needs diagnosis. A wrapper exit alone does not establish that a real
+Windows client crashed. Check the owned client through a context that can
+inspect the Windows host before classifying the failure.
+
+When Windows interoperability is unavailable inside the sandbox, use an
+allowed host execution context for Client launch/status/stop and native window
+inspection. Keep Server commands and `signals wait --client-ready` in the
+retained Server session. Read the host launch result before waiting for a
+Client; after connection and after `package reload all`, require a fresh
+Client-ready signal before sending Client Lua or tests. Files shared between
+contexts do not imply shared process visibility.
+
+Confirm `STEAM_NOT_RUNNING` before asking the user to start Steam. An
+unavailable query or WSL socket error is not that confirmation. Preserve
+inaccessible state and use the owning context for recovery; do not delete state
+or force-stop a guessed PID. Protocol details and cleanup behavior are in
+[README: Agent tool sessions](README.md#agent-tool-sessions).
 
 ## Agent Behavior & Error Handling
 
@@ -64,10 +130,7 @@ dialog and reports `STEAM_NOT_RUNNING` through readiness failure diagnostics.
 - Use `client start --skip-steam-check` only for mock/custom environments or a manually verified prerequisite when process inspection is unavailable. The bypass does not remove the game's Steam requirement.
 - If the sandbox cannot access Windows process/window APIs, report that host
   control is unavailable; closing/opening Steam will not repair that visibility.
-- For per-invocation PID namespaces, keep `runner.py --workspace <root> session`
-  open and send JSON-line `argv`/optional `stdin` requests through the same tool
-  execution session. Inspect each result's `exit_code` before dependent commands;
-  send explicit stop requests before EOF. See the README session protocol.
+- For per-invocation PID namespaces, follow [Agent Sandbox Sessions](#agent-sandbox-sessions); keep the Server session and Windows host-access diagnosis separate.
 
 ### Server Not Working / Failures
 If the Nanos World Server fails to start, crashes, exits prematurely, or fails command execution via the IPC daemon:
