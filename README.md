@@ -413,9 +413,17 @@ The first reply has `event: "ready"`. Each request then produces a JSON reply
 with `event: "result"`, its `id`, `exit_code` and captured `output`. A failed
 request does not terminate the loop. For multiline Lua, use
 `{"argv":["exec","--lua","-"],"stdin":"local x = 1\nprint(x)"}`;
-request input cannot consume later command lines. Commands execute in process,
-without a new shell or namespace. The workspace stays fixed; nested sessions
-are rejected. Relative file paths resolve in the selected workspace.
+request input cannot consume later command lines. Commands execute in bounded
+worker processes inside the retained namespace, without a new shell or namespace. The workspace stays fixed; nested sessions
+are rejected. Relative file paths resolve in the selected workspace. Each request
+has a 180-second watchdog by default; an optional JSON `"timeout": 240` changes
+that bound (maximum one day) independently of a command's `--timeout`. Set it above the requested
+readiness/completion wait. A watchdog terminates that worker and returns
+`SESSION_WATCHDOG` for its ID, allowing the next request to run. Delivery or
+completion can remain unknown; inspect logs before retrying. Requests are
+sequential, so status queued behind a command runs after its result/watchdog.
+`{"id":"close","argv":["session-close"]}` ends the loop without stopping
+servers or clients.
 
 Send explicit server/client stop requests before closing stdin. EOF exits the
 loop without stopping pre-existing processes; normal auto-stop timeouts apply,
@@ -423,6 +431,59 @@ and a sandbox supervisor may kill descendants when the invocation ends. This
 mode cannot escape host restrictions or repair an already inaccessible instance.
 Windows client control still requires working Windows interoperability and a
 host process/window monitor.
+
+### File sessions for tools without writable stdin
+
+Keep a long-lived tool invocation running the file transport. Later tool calls
+only append requests and read replies; they do not need access to its stdin:
+
+```bash
+python3 nanos-middleware/scripts/runner.py --workspace /path/to/server session \
+  --request-file .logs/agent-requests.jsonl \
+  --response-file .logs/agent-responses.jsonl
+```
+
+Both files must be inside the selected workspace. Sandbox invocations may have
+separate `/tmp` mounts. File mode still requires the launching invocation or
+host context to remain alive; it cannot survive a supervisor destroying its
+namespace. Use stdin mode when the tool can feed the retained stdin handle.
+
+Append one complete JSON object and newline per request, then read its matching
+`event: "result"` and `exit_code` before sending a dependent request. For example,
+from the workspace in a later tool call:
+
+```python
+import json
+from pathlib import Path
+
+request = {"id": "start-1", "argv": ["server", "start", "--offline", "--timeout", "600"]}
+with Path(".logs/agent-requests.jsonl").open("a", encoding="utf-8") as stream:
+    stream.write(json.dumps(request) + "\n")
+```
+
+Read `.logs/agent-responses.jsonl` line by line, ignoring incomplete/invalid JSON
+and unrelated IDs. Use unique IDs; restarting a reader must not treat an old
+result as the answer to a new request. The reply format matches stdin mode.
+Follow with `signals wait --server-ready`, `exec`, optional client start and
+`signals wait --client-ready`, explicit process stop requests, then
+`session-close`. Client launches require Windows host access where applicable.
+
+A partial trailing request waits for completion. After 30 seconds without
+growth (`--partial-timeout` changes this), it returns `PARTIAL_REQUEST` with a
+null ID; append a newline before submitting the next request. Malformed complete
+lines return an error and the loop continues. Serialize writers to prevent
+interleaved JSON. Keep both files append-only; truncating/replacing the request
+file stops the session. Use a new file pair when retiring an old stream.
+
+The response's `.cursor` stores the consumed request offset and any in-flight
+ID; `.lock` permits one session consumer. Restart with the same pair to resume
+without replaying consumed commands. An in-flight request interrupted before
+checkpointing its result returns `SESSION_INTERRUPTED` for its ID, with unknown
+delivery/completion, and is not replayed. A crash between result append and
+checkpoint can yield both a prior result and an interrupted-result diagnostic;
+readers should retain those diagnostics and inspect logs. A damaged trailing
+response is separated before new replies; readers must tolerate that line.
+Transport restarts do not restore processes killed by sandbox cleanup.
 
 If the sandbox prints `WSL ... UtilBindVsockAnyPort ... socket failed 1`, or can
 only track a short-lived launcher wrapper, check Windows host access separately.
@@ -499,3 +560,37 @@ Current local command markers are:
 
 A report's creation proves the command wrote the artifact; check its contents or
 test error count to determine whether the underlying work passed.
+
+### IPC response timeouts and retries
+
+New server launches record IPC protocol v2. Each command carries a random request
+ID; the daemon reserves that ID before writing to the console and caches the
+response. A socket failure triggers one retry with the same ID after a short
+backoff. `exec --verbose` prints retry diagnostics. Cached replies do not execute
+the command again; cache retention covers the most recent 128 requests, with up
+to 256 KiB of output per request. Inspect the server log for larger output.
+Restart an older server launch to enable v2; legacy daemons only retry connection
+refusal before sending and never automatically replay a sent command.
+
+IPC output collection stops after two seconds even with continuous log growth.
+Use `--wait-for` or `--wait-for-file` to observe longer jobs completing. If both
+attempts fail, diagnostics distinguish a fresh console echo (`delivered
+(response lost)`), a failure before sending (`not delivered`), and a sent request
+without an echo (`delivery unknown`). Missing buffered log output cannot prove
+non-delivery. A verified live tracked server is reported as alive instead of
+showing its own occupied ports as an inaccessible-instance failure.
+
+`client status` retains process liveness and adds local connection classification.
+Clients launched against the local server record its instance ID; an instance
+change yields `DISCONNECTED (server restarted)` and client readiness waits fail
+with `CLIENT_DISCONNECTED` plus the stop/start recovery sequence. Older launch
+records use spawn time versus server start time. A fresh launch with an empty
+roster is `CONNECTING`; a previously populated empty roster is disconnected.
+With one tracked local client and one server connection, `CONNECTED` describes
+the observed roster. Multiple clients lack a verified PID-to-player mapping and
+report `UNKNOWN` with connection/tracked counts; remote targets report unknown.
+These roster labels do not establish that an individual PID is healthy. Native
+crash/heartbeat diagnostics still apply to readiness. Historical auto-stop
+output shows at most three notes plus a count; `client status --verbose` shows
+all notes. Server start prints the recovery hint when client launch records
+remain. No automatic client restart/reconnect is performed.

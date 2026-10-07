@@ -20,11 +20,11 @@ Usage:
 """
 
 import argparse
-import io
 import json
+import math
 import os
+import subprocess
 import sys
-from contextlib import redirect_stderr, redirect_stdout
 
 import client
 import read_logs
@@ -35,52 +35,57 @@ import webui
 import window_capture
 
 
-def run_session(workspace, input_stream=None):
-    """Dispatch JSON-line requests in this process, preserving its namespace.
+def dispatch_session_request(line, workspace):
+    """Run one bounded worker in the retained session's namespace."""
+    request_id = None
+    try:
+        request = json.loads(line)
+        if not isinstance(request, dict):
+            raise ValueError("Request must be an object with argv and optional id/stdin/timeout")
+        request_id = request.get("id")
+        argv = request.get("argv")
+        if not isinstance(argv, list) or not argv or not all(isinstance(arg, str) for arg in argv):
+            raise ValueError("argv must be a nonempty array of strings")
+        if argv == ["session-close"]:
+            return {"event": "result", "id": request_id, "exit_code": 0, "output": "Session closed; processes are not stopped.\n"}, True
+        if argv[0] == "session" or any(arg == "--workspace" or arg.startswith("--workspace=") for arg in argv):
+            raise ValueError("Session requests cannot nest sessions or change workspace")
+        stdin_text = request.get("stdin", "")
+        if not isinstance(stdin_text, str):
+            raise ValueError("stdin must be a string")
+        timeout = request.get("timeout", 180)
+        if isinstance(timeout, bool) or not isinstance(timeout, (float, int)) or not 0 < timeout <= 86400 or not math.isfinite(timeout):
+            raise ValueError("timeout must be a positive finite number of seconds (maximum 86400)")
+        completed = subprocess.run(
+            [sys.executable, os.path.abspath(__file__), "--workspace", workspace, *argv],
+            input=stdin_text, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace", cwd=workspace, timeout=timeout)
+        code, output = completed.returncode, completed.stdout
+    except subprocess.TimeoutExpired as exc:
+        code = 1
+        partial = exc.stdout or ""
+        if isinstance(partial, bytes):
+            partial = partial.decode("utf-8", errors="replace")
+        output = partial + "\nSESSION_WATCHDOG: request worker terminated; command delivery/completion may be unknown. Inspect logs before retrying.\n"
+    except (ValueError, TypeError) as exc:
+        code, output = 2, str(exc) + "\n"
+    except OSError as exc:
+        code, output = 1, str(exc) + "\n"
+    return {"event": "result", "id": request_id, "exit_code": code, "output": output}, False
 
-    EOF ends the command loop without stopping pre-existing processes. Callers
-    should send explicit stop requests before ending a sandbox invocation.
-    """
+
+def run_session(workspace, input_stream=None):
+    """Keep the namespace alive; EOF/close do not implicitly stop processes."""
     workspace = os.path.abspath(workspace)
     stream = input_stream if input_stream is not None else sys.stdin
     print(json.dumps({"event": "ready", "workspace": workspace}), flush=True)
     for line in stream:
         if not line.strip():
             continue
-        request_id = None
-        output = io.StringIO()
-        exit_code = 0
-        try:
-            request = json.loads(line)
-            if not isinstance(request, dict):
-                raise ValueError("Request must be an object with argv and optional id/stdin")
-            request_id = request.get("id")
-            argv = request.get("argv")
-            if not isinstance(argv, list) or not argv or not all(isinstance(arg, str) for arg in argv):
-                raise ValueError("argv must be a nonempty array of strings")
-            if argv[0] == "session" or any(arg == "--workspace" or arg.startswith("--workspace=") for arg in argv):
-                raise ValueError("Session requests cannot nest sessions or change workspace")
-            stdin_text = request.get("stdin", "")
-            if not isinstance(stdin_text, str):
-                raise ValueError("stdin must be a string")
-            previous_stdin = sys.stdin
-            try:
-                sys.stdin = io.StringIO(stdin_text)
-                with redirect_stdout(output), redirect_stderr(output):
-                    main(["--workspace", workspace, *argv])
-            finally:
-                sys.stdin = previous_stdin
-                os.chdir(workspace)
-        except SystemExit as exc:
-            exit_code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
-        except (ValueError, TypeError) as exc:
-            exit_code = 2
-            output.write(str(exc) + "\n")
-        except Exception as exc:
-            exit_code = 1
-            output.write(str(exc) + "\n")
-        print(json.dumps({"event": "result", "id": request_id, "exit_code": exit_code,
-                          "output": output.getvalue()}, ensure_ascii=False), flush=True)
+        reply, close = dispatch_session_request(line, workspace)
+        print(json.dumps(reply, ensure_ascii=False), flush=True)
+        if close:
+            break
 
 
 def resolve_command_input(cmd_args, file_path=None, force_lua=False):
@@ -137,7 +142,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Unified Nanos World Middleware Tooling")
     parser.add_argument("--workspace", help="Stable server workspace (default: auto-detect)")
     subparsers = parser.add_subparsers(dest="component", help="Component tool to run")
-    subparsers.add_parser("session", help="Keep one sandbox invocation alive; accept JSON-line argv/stdin requests")
+    session_parser = subparsers.add_parser("session", help="Keep one sandbox invocation alive; accept JSON-line argv/stdin requests")
+    session_parser.add_argument("--request-file", help="Append-only JSONL requests inside the workspace")
+    session_parser.add_argument("--response-file", help="Append-only JSONL replies inside the workspace")
+    session_parser.add_argument("--partial-timeout", type=float, default=30, help="Reject a trailing partial line after this many seconds without growth")
 
     # --- Server Subcommands ---
     server_parser = subparsers.add_parser("server", help="Server management")
@@ -152,6 +160,7 @@ def main(argv=None):
     server_start.add_argument("--extra-args", type=str, default="", help="Extra arbitrary CLI arguments to pass to NanosWorldServer (e.g. '--enable_unsafe_libs --map \"my-map\"')")
 
     server_exec = server_sub.add_parser("exec", help="Execute server console command")
+    server_exec.add_argument("--verbose", action="store_true", help="Show IPC retry diagnostics")
     server_exec.add_argument("cmd", nargs="*", help="Console command to execute")
     server_exec.add_argument("--file", "-f", type=str, default=None, help="Execute commands or Lua code from a file")
     server_exec.add_argument("--lua", "-l", action="store_true", help="Treat input as Lua source (default command: lua_run)")
@@ -167,6 +176,7 @@ def main(argv=None):
 
     # --- Direct Exec Shortcut ---
     exec_parser = subparsers.add_parser("exec", help="Execute server console command")
+    exec_parser.add_argument("--verbose", action="store_true", help="Show IPC retry diagnostics")
     exec_parser.add_argument("cmd", nargs="*", help="Console command to execute")
     exec_parser.add_argument("--file", "-f", type=str, default=None, help="Execute commands or Lua code from a file")
     exec_parser.add_argument("--lua", "-l", action="store_true", help="Treat input as Lua source (default command: lua_run)")
@@ -192,7 +202,8 @@ def main(argv=None):
     client_stop = client_sub.add_parser("stop", help="Stop NanosWorld client(s)")
     client_stop.add_argument("--pid", type=int, default=None, help="Specific PID to stop (default: all)")
 
-    client_sub.add_parser("status", help="Check NanosWorld client status")
+    client_status = client_sub.add_parser("status", help="Check NanosWorld client status")
+    client_status.add_argument("--verbose", action="store_true", help="Show all historical auto-stop notes")
 
     client_cache_clear = client_sub.add_parser("cache-clear", help="Clear a package's client-side cache so deletions sync on next join")
     client_cache_clear.add_argument("--package", type=str, default=None, help="Package name to clear (e.g. collider)")
@@ -261,7 +272,17 @@ def main(argv=None):
         parser.error(str(exc))
 
     if args.component == "session":
-        run_session(os.getcwd())
+        if bool(args.request_file) != bool(args.response_file):
+            session_parser.error("--request-file and --response-file must be supplied together")
+        if args.request_file:
+            import session_transport
+            try:
+                session_transport.run_file_session(os.getcwd(), args.request_file, args.response_file,
+                                                   dispatch_session_request, args.partial_timeout)
+            except (OSError, ValueError) as exc:
+                session_parser.error(str(exc))
+        else:
+            run_session(os.getcwd())
         return
 
     if args.component in ("webui", "windows"):
@@ -301,6 +322,8 @@ def main(argv=None):
             except (OSError, UnicodeError, ValueError) as error:
                 server_exec.error(str(error))
             execute_options = {"wait_for": args.wait_for, "wait_timeout": args.timeout}
+            if args.verbose:
+                execute_options["verbose"] = True
             if args.wait_for_file:
                 execute_options.update(wait_for_file=args.wait_for_file, wait_for_file_max_age=args.wait_for_file_max_age)
             if args.wait_for_file_max_age is not None and not args.wait_for_file:
@@ -326,6 +349,8 @@ def main(argv=None):
         except (OSError, UnicodeError, ValueError) as error:
             exec_parser.error(str(error))
         execute_options = {"wait_for": args.wait_for, "wait_timeout": args.timeout}
+        if args.verbose:
+            execute_options["verbose"] = True
         if args.wait_for_file:
             execute_options.update(wait_for_file=args.wait_for_file, wait_for_file_max_age=args.wait_for_file_max_age)
         if args.wait_for_file_max_age is not None and not args.wait_for_file:
@@ -351,7 +376,7 @@ def main(argv=None):
             client.stop_clients(target_pid=args.pid)
             signals.collect_signals()
         elif args.action == "status":
-            client.client_status()
+            client.client_status(verbose=args.verbose)
         elif args.action == "cache-clear":
             client.clear_client_cache(package_name=args.package, all_packages=args.all)
         else:

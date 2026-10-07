@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import subprocess
 import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
@@ -25,10 +26,11 @@ class SessionTests(SandboxTestCase):
             runner.run_session(os.getcwd(), stream)
         return [json.loads(line) for line in output.getvalue().splitlines()]
 
-    def test_dispatches_in_process_and_continues_after_failure(self):
-        with patch("runner.server.start_server", return_value=False), patch(
-            "runner.server.execute_command", return_value=True
-        ) as execute:
+    def test_dispatches_workers_and_continues_after_failure(self):
+        with patch("runner.subprocess.run", side_effect=[
+            subprocess.CompletedProcess([], 1, "failed"),
+            subprocess.CompletedProcess([], 0, "players output")
+        ]) as execute:
             replies = self.request([
                 {"id": "start", "argv": ["server", "start"]},
                 {"id": "exec", "argv": ["exec", "players"]},
@@ -37,17 +39,18 @@ class SessionTests(SandboxTestCase):
         self.assertEqual(replies[1]["exit_code"], 1)
         self.assertEqual(replies[2]["id"], "exec")
         self.assertEqual(replies[2]["exit_code"], 0)
-        execute.assert_called_once_with("players", wait_for=None, wait_timeout=120)
+        self.assertEqual(execute.call_args_list[-1].args[0][-2:], ["exec", "players"])
+        self.assertEqual(execute.call_args.kwargs["cwd"], os.getcwd())
 
     def test_multiline_stdin_is_scoped_to_request(self):
-        with patch("runner.server.execute_command", return_value=True) as execute:
+        with patch("runner.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "")) as execute:
             replies = self.request([
                 {"argv": ["exec", "--lua", "-"], "stdin": "local x = 1\nprint(x)"},
                 {"argv": ["exec", "players"]},
             ])
         self.assertEqual(replies[-1]["exit_code"], 0)
-        self.assertEqual(execute.call_args_list[0].args[0], "lua_run local x = 1\nprint(x)")
-        self.assertEqual(execute.call_args_list[1].args[0], "players")
+        self.assertEqual(execute.call_args_list[0].kwargs["input"], "local x = 1\nprint(x)")
+        self.assertEqual(execute.call_args_list[1].kwargs["input"], "")
 
     def test_invalid_requests_do_not_dispatch(self):
         with patch("runner.server.start_server") as start:

@@ -322,6 +322,7 @@ def run_command_daemon(server_pid):
                 sys.exit(1)
             time.sleep(0.2)
 
+    replies = {}  # v2 request IDs make one lost-response retry safe.
     while True:
         # Check if target server PID is still alive
         pids = find_running_server_pids()
@@ -360,6 +361,18 @@ def run_command_daemon(server_pid):
                     conn.close()
                     continue
 
+                request_id = None
+                if cmd_data.startswith("__NAT_REQUEST__"):
+                    envelope = json.loads(cmd_data[len("__NAT_REQUEST__"):])
+                    request_id, cmd_data = envelope["id"], envelope["command"]
+                    if not isinstance(request_id, str) or not isinstance(cmd_data, str):
+                        raise ValueError("Invalid IPC request envelope")
+                    if request_id in replies:
+                        conn.sendall(replies[request_id])
+                        continue
+                    replies[request_id] = b"Error: IPC request delivery/completion unknown; reserved ID will not be replayed."
+                    if len(replies) > 128:
+                        del replies[next(iter(replies))]
                 if cmd_data:
                     cmd_data = format_console_command(cmd_data)
                     # Record log size before writing command
@@ -372,9 +385,10 @@ def run_command_daemon(server_pid):
                     sys.stdout.flush()
 
                     # Poll the log until output settles (no growth for 0.6s)
-                    # instead of a fixed sleep, so slow/large outputs are not
-                    # truncated.
-                    wait_deadline = time.time() + 15.0
+                    # with a two-second ceiling so continuous log activity
+                    # cannot occupy the IPC queue beyond the client deadline.
+                    # Longer jobs use --wait-for/--wait-for-file for completion.
+                    wait_deadline = time.time() + 2.0
                     quiet_checks = 0
                     last_size = start_offset
                     while time.time() < wait_deadline:
@@ -399,7 +413,10 @@ def run_command_daemon(server_pid):
                     if not output:
                         output = f"[Command sent: {cmd_data}]"
 
-                    conn.sendall(output.encode("utf-8", errors="ignore"))
+                    encoded = output.encode("utf-8", errors="ignore")
+                    if request_id is not None:
+                        replies[request_id] = encoded[:262144] + (b"\n[Cached output truncated; inspect server log.]" if len(encoded) > 262144 else b"")
+                    conn.sendall(encoded)
         except Exception:
             pass
         finally:
@@ -452,7 +469,7 @@ def format_console_command(command: str) -> str:
 
 
 def execute_command(command_str, wait_for=None, wait_timeout=120, ipc_timeout=5.0,
-                    wait_for_file=None, wait_for_file_max_age=None):
+                    wait_for_file=None, wait_for_file_max_age=None, verbose=False):
     """Sends a console command to the running server via authenticated IPC socket.
 
     When `wait_for` is set, after the command's output is captured the middleware
@@ -478,6 +495,9 @@ def execute_command(command_str, wait_for=None, wait_timeout=120, ipc_timeout=5.
         return False
 
     sock = None
+    send_attempted = False
+    delivery_path = Path(".logs/server_stdout.log")
+    delivery_offset = delivery_path.stat().st_size if delivery_path.exists() else 0
     try:
         import read_logs
 
@@ -492,44 +512,63 @@ def execute_command(command_str, wait_for=None, wait_timeout=120, ipc_timeout=5.
             if wait_log_path and os.path.exists(wait_log_path):
                 wait_start_offset = os.path.getsize(wait_log_path)
 
-        ipc_deadline = time.monotonic() + ipc_timeout
-        # Engine readiness can precede the daemon's bind. Retry only before
-        # sending: replaying a sent command could duplicate its side effects.
-        while True:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            remaining = ipc_deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError("Server IPC daemon did not become ready")
-            sock.settimeout(remaining)
-            try:
-                sock.connect(("127.0.0.1", CMD_PORT))
-                break
-            except ConnectionRefusedError:
-                sock.close()
-                sock = None
-                if time.monotonic() >= ipc_deadline:
-                    raise
-                time.sleep(min(0.1, max(0, ipc_deadline - time.monotonic())))
-        
         initial_stamp = read_logs.file_stamp(wait_for_file) if wait_for_file else None
         if wait_log_path and os.path.exists(wait_log_path):
             wait_start_offset = os.path.getsize(wait_log_path)
-        payload = f"{token}\n{command_str}"
-        sock.sendall(payload.encode("utf-8", errors="ignore"))
-        # Signal end of request; the daemon replies and closes the connection.
-        sock.shutdown(socket.SHUT_WR)
-
-        # Receive until EOF so large command outputs are not truncated.
-        response = b""
-        while True:
-            remaining = ipc_deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError("Server command IPC timed out")
-            sock.settimeout(remaining)
-            chunk = sock.recv(65536)
-            if not chunk:
+        supports_retry = runtime.read_state().get("ipc_protocol") == 2
+        wire_command = command_str
+        if supports_retry:
+            wire_command = "__NAT_REQUEST__" + json.dumps({"id": uuid.uuid4().hex, "command": command_str})
+        payload = f"{token}\n{wire_command}".encode("utf-8", errors="ignore")
+        for attempt in range(2 if supports_retry else 1):
+            ipc_deadline = time.monotonic() + ipc_timeout
+            try:
+                # Engine readiness can precede the daemon bind. Only unsent
+                # legacy commands are retried; v2 retries reuse a cached ID.
+                while True:
+                    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    remaining = ipc_deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("Server IPC daemon did not become ready")
+                    sock.settimeout(remaining)
+                    try:
+                        sock.connect(("127.0.0.1", CMD_PORT))
+                        break
+                    except ConnectionRefusedError:
+                        sock.close()
+                        sock = None
+                        if time.monotonic() >= ipc_deadline:
+                            raise
+                        if verbose:
+                            print("[IPC] Connection refused; retrying before delivery.")
+                        time.sleep(min(0.1, max(0, ipc_deadline - time.monotonic())))
+                if not send_attempted:
+                    delivery_offset = delivery_path.stat().st_size if delivery_path.exists() else 0
+                send_attempted = True
+                sock.sendall(payload)
+                sock.shutdown(socket.SHUT_WR)
+                response = b""
+                while True:
+                    remaining = ipc_deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("Server command IPC timed out")
+                    sock.settimeout(remaining)
+                    chunk = sock.recv(65536)
+                    if not chunk:
+                        break
+                    response += chunk
+                if not response:
+                    raise ConnectionError("IPC closed without a response")
                 break
-            response += chunk
+            except OSError:
+                if not supports_retry or attempt == 1:
+                    raise
+                if sock is not None:
+                    sock.close()
+                    sock = None
+                if verbose:
+                    print("[IPC] Retrying once with the same request ID; daemon suppresses duplicate delivery.")
+                time.sleep(0.1)
 
         print(f"=== Command Output ('{command_str}') ===")
         decoded = response.decode("utf-8", errors="ignore").strip()
@@ -560,7 +599,24 @@ def execute_command(command_str, wait_for=None, wait_timeout=120, ipc_timeout=5.
         return True
     except Exception as e:
         print(f"Error executing command via IPC: {e}")
-        print(runtime.unavailable_message())
+        echo = False
+        try:
+            with delivery_path.open("rb") as log:
+                log.seek(delivery_offset)
+                fresh = log.read().decode("utf-8", errors="replace")
+            echo = all(f"CONSOLE: '{line}'" in fresh for line in command_str.splitlines() if line.strip())
+        except OSError:
+            pass
+        if echo and send_attempted:
+            print("Delivery: delivered (response lost); fresh console echo found. Do not replay automatically.")
+        elif send_attempted:
+            print("Delivery: delivery unknown (no fresh console echo); absence of a buffered echo cannot prove non-delivery. Inspect logs before retrying.")
+        else:
+            print("Delivery: not delivered (request was not sent).")
+        if owned_running_pids():
+            print("Tracked server is alive; IPC failure does not establish an engine exit.")
+        else:
+            print(runtime.unavailable_message())
         return False
     finally:
         if sock is not None:
@@ -712,6 +768,7 @@ def start_server(timeout=300, offline=False, exe_path=None, port=None, custom_se
         "ports": runtime.configured_ports(port),
         "detached": True,
         "ipc_port": CMD_PORT,
+        "ipc_protocol": 2,
         "ipc_pid": daemon_pid,
         "start_time": time.time(),
         "timeout": timeout,
@@ -733,6 +790,9 @@ def start_server(timeout=300, offline=False, exe_path=None, port=None, custom_se
         print("Error: Current-session authenticated IPC daemon did not become ready; inspect .logs/ipc_daemon.log.")
         stop_server()
         return False
+    import client
+    if client.load_clients_state():
+        print("Tracked clients may be disconnected (server restarted); run 'client stop' then 'client start' to reconnect tracked clients.")
     print(f"Server launched with PID {server_pid}; engine readiness has not been checked.")
     print("Wait for readiness: python3 nanos-middleware/scripts/runner.py signals wait --server-ready")
 

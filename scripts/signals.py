@@ -327,6 +327,15 @@ def client_failures(signals):
             pass
         if health and health.get("code"):
             failures.append(health)
+        elif client.connection_state(entry, signals).startswith("DISCONNECTED (server restarted)"):
+            if running is None:
+                running = client.find_running_client_pids()
+            if pid in running:
+                failures.append({"code": "CLIENT_DISCONNECTED", "pid": pid,
+                                 "detail": "DISCONNECTED (server restarted); " + client.RECONNECT_HINT})
+            else:
+                failures.append({"code": "CLIENT_EXITED", "pid": pid,
+                                 "detail": "Tracked process terminated; exit code unavailable."})
         elif not health or time.time() - health.get("checked_at", 0) > 3:
             if running is None:
                 running = client.find_running_client_pids()
@@ -393,8 +402,7 @@ def wait_for(wait_flags, count, timeout):
                 if signals.get("clients_connected", 0) == 0:
                     try:
                         import client
-                        for event in client.recent_auto_stops():
-                            print(f"Note: {event}")
+                        client.print_auto_stop_notes()
                     except Exception:
                         pass
             return 1
