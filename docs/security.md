@@ -13,3 +13,19 @@ The server tool (`scripts/server.py`) hosts a command listener daemon on `127.0.
 - The token is persisted in the server state file (`.logs/server_state.json`) and removed on `server stop`.
 
 The middleware (`runner.py`) manages authentication automatically — callers never need to supply the token manually.
+
+## Windows host bridge
+
+The optional WSL bridge exchanges atomic request/reply files beneath
+`.logs/windows-host/`, with a random token per host run, unique request IDs and
+bounded expiry. The Linux bootstrap restricts this directory to its owner. This
+protects against other local users; trusted processes with access to the workspace
+and token can perform the exposed operations. No network listener is opened.
+
+The bridge accepts process/Steam inspection, launch of the configured client,
+identity-verified stopping, monitoring, timeout supervision and scoped window
+operations. It has no arbitrary command/script execution endpoint. Requests are
+claimed before dispatch and never replayed after host interruption. A launch
+timeout means delivery is unknown; the launch marker remains tracked for recovery.
+Windows process identity is checked again on the host before stopping a game or
+scoping windows. Native watchers cannot mutate shared Linux tracking files.

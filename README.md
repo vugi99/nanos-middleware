@@ -430,6 +430,52 @@ Once host inspection works again, status/start/stop can resolve a unique process
 with the saved launch marker. This recovery does not retroactively schedule a
 timeout watcher; stop that recovered client explicitly when finished.
 
+### Durable Windows host for WSL sandboxes
+
+If sandboxed Windows commands fail with `UtilBindVsockAnyPort ... socket failed 1`,
+bootstrap the host bridge **outside the sandbox**, using Linux Python in WSL:
+
+```bash
+python3 nanos-middleware/scripts/runner.py host start
+python3 nanos-middleware/scripts/runner.py host status
+```
+
+In Codex, use an allowed `exec_command` with `sandbox_permissions: require_escalated`
+for `host start`. It starts detached Windows Python once. Subsequent sandbox
+client and window commands automatically use authenticated workspace files;
+they no longer need direct Windows interoperability. Client identity checks,
+launch markers, ownership contexts and WSL connect-address rewriting still apply.
+Steam checks, game launch/stop, window operations, health monitoring and timeout
+watchers run on Windows. The host and its watchers survive Linux launcher exits
+and disposable sandboxes. Server operations still require a retained session.
+
+The host permits only the client executable selected at startup. Select Windows
+Python with `host start --python-exe PATH` or `NAT_WINDOWS_PYTHON`, and select a
+client with `host start --exe PATH`. Use `host stop` before changing the configured
+client. `host stop` stops the bridge without killing game processes or their
+watchers; stop owned clients first. Bootstrap again after Windows/WSL restarts.
+Heartbeat failure preserves tracking and reports host unavailability. Timed-out
+launches preserve their marker for reconciliation; requests are never replayed.
+
+Native timeout watchers stop verified games without editing shared tracking files:
+Windows and Linux locks cannot coordinate over a WSL UNC share. The next Linux
+`client stop` or `client start` retires confirmed dead records. Native Windows
+clients without the bridge retain their existing watcher behavior.
+
+Run the WSL live regression **inside a retained sandbox invocation**:
+
+```bash
+python3 -u nanos-middleware/scripts/tests/wsl_e2e.py --require-blocked-interop
+```
+
+This manual suite requires the bridge and real server/client installations. It
+checks that direct WSL interoperability fails while real clients reach readiness,
+then verifies status, native windows, two independent contexts, isolated stopping,
+and watcher/monitor survival after launcher exit. It temporarily loads only the
+`middleware` package, restores `Config.toml`, and stops its own clients/server.
+Omit the flag in unrestricted WSL. Run unit/sandbox and live suites sequentially;
+their servers share ports.
+
 ### Agent tool sessions
 
 For tool sandboxes that create a fresh PID namespace per invocation, keep one

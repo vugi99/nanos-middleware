@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import runtime
+import windows_host
 
 
 def exited(pid):
@@ -31,6 +32,11 @@ def exited(pid):
 
 def snapshot():
     """Return PID -> identity, or None when Windows host inspection failed."""
+    if windows_host.available():
+        try:
+            return {int(row['pid']): row for row in windows_host.request('snapshot')}
+        except (windows_host.HostError, ValueError, KeyError, TypeError):
+            return None
     script = """$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $items = @(Get-CimInstance Win32_Process -Filter "Name = 'NanosWorld.exe' OR Name = 'NanosWorld-Win64-Shipping.exe'" |

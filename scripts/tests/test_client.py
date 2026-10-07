@@ -377,7 +377,7 @@ class ClientStatusTests(SandboxTestCase):
         self.assertIn("auto-stop in 0s", out.getvalue())
 
 
-class SteamRunningTests(unittest.TestCase):
+class SteamRunningTests(SandboxTestCase):
     def test_windows_and_wsl_query_windows_steam(self):
         for platform, command in (("win32", "tasklist"), ("linux", "tasklist.exe")):
             with self.subTest(platform=platform), patch("client.sys.platform", platform), \

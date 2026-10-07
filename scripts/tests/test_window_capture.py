@@ -15,7 +15,7 @@ import windows_capture_host as host
 from support import SandboxTestCase
 
 
-class WindowCaptureTests(unittest.TestCase):
+class WindowCaptureTests(SandboxTestCase):
     def test_descendants_are_scoped_and_root_must_be_launcher(self):
         processes = [{"pid": 1, "parent": 0, "name": "NanosWorld.exe"},
                      {"pid": 2, "parent": 1, "name": "NanosWorld-Win64-Shipping.exe"},

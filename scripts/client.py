@@ -40,6 +40,7 @@ from functools import wraps
 
 import client_processes
 import runtime
+import windows_host
 
 DEFAULT_CLIENT_PATH_WIN = r"C:\Program Files (x86)\Steam\steamapps\common\nanos-world\NanosWorld.exe"
 PLAYTEST_CLIENT_PATH_WIN = r"C:\Program Files (x86)\Steam\steamapps\common\nanos-world-playtest\NanosWorld.exe"
@@ -252,6 +253,8 @@ def stop_clients(target_pid=None, launch_marker=None):
         try:
             if sys.platform == "win32":
                 close_pid_gracefully_win32(pid)
+            elif windows_host.available():
+                windows_host.request('stop', {'entry': entry})
             else:
                 subprocess.run([taskkill, "/PID", str(pid)], capture_output=True, timeout=5)
             deadline = time.monotonic() + 4
@@ -264,7 +267,10 @@ def stop_clients(target_pid=None, launch_marker=None):
             verified = client_processes.matches(entry, client_processes.snapshot())
             if verified is True:
                 print(f"Forcing taskkill for remaining client PID: {pid}...")
-                subprocess.run([taskkill, "/F", "/T", "/PID", str(pid)], capture_output=True, timeout=5, **runtime.hidden_process_options())
+                if windows_host.available():
+                    windows_host.request('stop', {'entry': entry, 'force': True})
+                else:
+                    subprocess.run([taskkill, "/F", "/T", "/PID", str(pid)], capture_output=True, timeout=5, **runtime.hidden_process_options())
                 verified = client_processes.matches(entry, client_processes.snapshot())
             if verified is False:
                 print(f"Client PID {pid} exited.")
@@ -414,8 +420,13 @@ def steam_running(exe_path):
     Windows executables launched through WSL require Windows Steam; a Linux
     Steam process cannot satisfy that prerequisite.
     """
-    windows_host = sys.platform == "win32" or exe_path.lower().endswith(".exe")
-    if windows_host:
+    is_windows_host = sys.platform == "win32" or exe_path.lower().endswith(".exe")
+    if windows_host.available() and is_windows_host:
+        try:
+            return windows_host.request('steam')
+        except windows_host.HostError:
+            return None
+    if is_windows_host:
         tasklist = "tasklist" if sys.platform == "win32" else "tasklist.exe"
         cmd = [tasklist, "/FI", "IMAGENAME eq steam.exe", "/FO", "CSV", "/NH"]
     else:
@@ -424,7 +435,7 @@ def steam_running(exe_path):
         result = subprocess.run(cmd, capture_output=True, errors="replace", timeout=5, **runtime.hidden_process_options())
     except (OSError, subprocess.TimeoutExpired):
         return None
-    if windows_host:
+    if is_windows_host:
         if result.returncode != 0:
             return None
         return any(len(row) > 1 and row[0].casefold() == "steam.exe" and row[1].isdigit()
@@ -463,7 +474,8 @@ def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None
     processes = client_processes.snapshot()
     if processes is None:
         print("CLIENT_HOST_UNAVAILABLE: Windows process inspection failed (including possible WSL interop/socket failure). "
-              "Use an allowed Windows host context; no client was launched and state is preserved.")
+              "Run runner.py host start from an allowed host context, then retry; "
+              "the durable bridge restores sandbox client operations. No client was launched and state is preserved.")
         return False
     known_pids = set(processes)
     # A new launch begins a new attempt; retire dead clients from older attempts.
@@ -492,9 +504,20 @@ def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None
         # Detach stdio: the Windows exe (via WSL interop) inherits and holds the
         # parent's stdout/stderr pipes, which would hang the caller until exit.
         try:
-            proc = subprocess.Popen(cmd, start_new_session=True,
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if windows_host.available():
+                from types import SimpleNamespace
+
+                import window_capture
+                host_cmd = [window_capture._windows_path(exe_path), *cmd[1:]]
+                proc = SimpleNamespace(**windows_host.request('launch', {'argv': host_cmd}))
+            else:
+                proc = subprocess.Popen(cmd, start_new_session=True,
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError as exc:
+            # A host timeout can happen after launch; keep the marker for reconciliation.
+            if isinstance(exc, windows_host.HostError):
+                clients_state.append({'pid': None, 'launch_marker': marker,
+                                      'spawn_time': time.time(), 'attribution': 'unresolved'})
             save_clients_state(clients_state)
             print(f"CLIENT_LAUNCH_FAILED: {exc}; existing client records preserved.")
             return False
@@ -522,7 +545,14 @@ def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None
             "light": light,
             "extra_args": extra_args if isinstance(extra_args, str) else " ".join(extra_args)
         }
-        client_info["health_monitor"] = start_health_monitor(client_pid, client_info["spawn_time"])
+        if windows_host.available():
+            try:
+                client_info['health_monitor'] = windows_host.request('monitor', {'entry': client_info})
+            except windows_host.HostError as exc:
+                client_info['health_monitor'] = False
+                print(f'Warning: Native client health monitor unavailable: {exc}')
+        else:
+            client_info["health_monitor"] = start_health_monitor(client_pid, client_info["spawn_time"])
         if light or any(arg.casefold() == "-log" for arg in parsed_extra):
             print("[client] Disabling console QuickEdit via native monitor; avoid clicking/selecting text until protected. "
                   "If frozen, press Enter/Escape or restart the client.")
@@ -532,6 +562,9 @@ def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None
 
         if timeout > 0:
             try:
+                if windows_host.available():
+                    windows_host.request('watch', {'entry': client_info, 'context': client_context()})
+                    continue
                 watcher_log_path = os.path.join(".logs", f"watcher_{client_pid}.log")
                 with open(watcher_log_path, "w", buffering=1, encoding="utf-8") as watcher_log_file:
                     subprocess.Popen(

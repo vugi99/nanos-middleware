@@ -121,12 +121,33 @@ Windows client crashed. Check the owned client through a context that can
 inspect the Windows host before classifying the failure.
 
 When Windows interoperability is unavailable inside the sandbox, use an
-allowed host execution context for Client launch/status/stop and native window
-inspection. Keep Server commands and `signals wait --client-ready` in the
-retained Server session. Read the host launch result before waiting for a
+allowed host execution context to run
+`python3 nanos-middleware/scripts/runner.py host start` from WSL once. With
+Codex, use `exec_command` with `sandbox_permissions: require_escalated` for this
+bootstrap. The detached Windows Python bridge then handles Client launch,
+Steam/process inspection, stop, native windows, health monitoring and timeout
+watchers through authenticated files in `.logs/windows-host/`. Ordinary sandbox
+commands select a healthy bridge automatically, including retained sessions.
+This is the preferred recovery for `UtilBindVsockAnyPort ... socket failed 1`;
+do not repeatedly attempt direct Windows launches in that sandbox. The bridge
+survives Linux runner exits and sandbox disposal; bootstrap it again after
+Windows/WSL restarts or explicit `host stop`. Use `host status` to check readiness.
+It requires Windows Python and allows only the client executable selected at
+bootstrap (`host start --exe PATH`); use `host stop` before changing it. Keep
+Server commands and `signals wait --client-ready` in the retained Server
+session. Read the client launch result before waiting for a
 Client; after connection and after `package reload all`, require a fresh
 Client-ready signal before sending Client Lua or tests. Files shared between
 contexts do not imply shared process visibility.
+
+Run the manual WSL live regression from a retained sandbox invocation after
+bootstrap: `python3 -u nanos-middleware/scripts/tests/wsl_e2e.py --require-blocked-interop`.
+It verifies the actual socket failure, readiness, native window inspection, two
+ownership contexts, isolated stopping, and Windows timeout/monitor survival
+after the Linux launchers exit. It aborts for active/inaccessible runtimes,
+temporarily loads only `middleware`, restores `Config.toml`, and cleans up its
+owned clients and server. Omit the flag when testing unrestricted WSL. This
+suite complements the native Windows `live_e2e.py` suite.
 
 Confirm `STEAM_NOT_RUNNING` before asking the user to start Steam. An
 unavailable query or WSL socket error is not that confirmation. Preserve

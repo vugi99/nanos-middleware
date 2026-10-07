@@ -5,7 +5,6 @@ import io
 import json
 import os
 import subprocess
-import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -23,7 +22,7 @@ IDENTITY = {'pid': 7, 'created': '2026-10-07T10:00:00Z',
 ENTRY = {'pid': 7, 'identity': IDENTITY, 'launch_marker': MARKER}
 
 
-class WindowsSnapshotTests(unittest.TestCase):
+class WindowsSnapshotTests(SandboxTestCase):
     def test_terminated_cim_record_is_removed_but_unknown_identity_is_preserved(self):
         missing = {'pid': 7, 'created': IDENTITY['created'], 'executable': None, 'command': None}
         result = SimpleNamespace(returncode=0, stdout=json.dumps([missing]))

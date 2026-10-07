@@ -1,0 +1,96 @@
+[PASS] durable Windows host ready
+[PASS] direct WSL interop unavailable (regression reproduced)
+Direct Windows execution blocked: True
+No running server instance found.
+Starting server: /home/alexa/nanos/paserver/NanosWorldServer.sh --offline (Timeout: 300s)...
+Server launched with PID 8; engine readiness has not been checked.
+Wait for readiness: python3 nanos-middleware/scripts/runner.py signals wait --server-ready
+[PASS] Linux offline server start
+Waiting for signals: server_ready [timeout: 60s]...
+Signals satisfied: server_ready
+=== Runtime Signals ===
+Server process: RUNNING
+Log: /home/alexa/nanos/paserver/.logs/server_stdout.log
+Offline mode: ON
+server_started:      YES (at 2026-10-07 16:14:50)
+steam_connected:     NO (at -)
+server_ready:        YES
+clients_connected:   0 (at -)
+clients_ready:       0 (at -)
+[PASS] server ready
+Info: Rewrote connect target '127.0.0.1:7777' to WSL2 IP '<REDACTED_IP>:7777' (UDP is not forwarded over WSL localhost).
+Spawning client #1: /mnt/c/Program Files (x86)/Steam/steamapps/common/nanos-world/NanosWorld.exe -NanosMiddlewareLaunch=0b834c31e9834ef68f7f77622a069792 -playtest +connect <REDACTED_IP>:7777 -nullrhi -log (Timeout: 240s)
+[client] Disabling console QuickEdit via native monitor; avoid clicking/selecting text until protected. If frozen, press Enter/Escape or restart the client.
+Successfully spawned 1 client(s) with PIDs: [3428]
+Note: Clients take 5-15 seconds to connect to the server.
+[PASS] short lived runner: client start --light --timeout 240
+Waiting for signals: client_ready (count >= 1) [timeout: 90s]...
+Signals satisfied: client_ready
+=== Runtime Signals ===
+Server process: RUNNING
+Log: /home/alexa/nanos/paserver/.logs/server_stdout.log
+Offline mode: ON
+server_started:      YES (at 2026-10-07 16:14:50)
+steam_connected:     YES (at 2026-10-07 16:14:52)
+server_ready:        YES
+clients_connected:   1 (at 2026-10-07 16:14:58) (Voltaism)
+clients_ready:       1 (at 2026-10-07 16:14:58) (Voltaism)
+connections_total:    1
+[PASS] client ready after Linux launcher exited
+[PASS] Shipping PID verified
+[PASS] health monitor active
+[PASS] local server generation recorded
+Status: RUNNING (1 tracked client process(es): [3428])
+  - PID 3428: CONNECTED, light (-nullrhi -log), connect: <REDACTED_IP>:7777, uptime: 7s, timeout: 240s, auto-stop in 233s
+[PASS] short lived runner: client status
+{"ok": true, "result": [{"hwnd": 10093970, "pid": 3428, "title": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\nanos-world\\NanosWorld\\Binaries\\Win64\\NanosWorld-Win64-Shipping.exe", "class": "ConsoleWindowClass", "kind": "other", "text": "", "rect": [182, 182, 1495, 701], "minimized": false}]}
+[PASS] short lived runner: windows list --pid 3428
+Info: Rewrote connect target '127.0.0.1:7777' to WSL2 IP '<REDACTED_IP>:7777' (UDP is not forwarded over WSL localhost).
+Spawning client #1: /mnt/c/Program Files (x86)/Steam/steamapps/common/nanos-world/NanosWorld.exe -NanosMiddlewareLaunch=d9f83e9ead064c38ad6ee3995d83d965 -playtest +connect <REDACTED_IP>:7777 -nullrhi -log (Timeout: 60s)
+[client] Disabling console QuickEdit via native monitor; avoid clicking/selecting text until protected. If frozen, press Enter/Escape or restart the client.
+Successfully spawned 1 client(s) with PIDs: [12880]
+Note: Clients take 5-15 seconds to connect to the server.
+[PASS] short lived runner: client start --light --timeout 60
+Waiting for signals: client_ready (count >= 2) [timeout: 90s]...
+Signals satisfied: client_ready
+=== Runtime Signals ===
+Server process: RUNNING
+Log: /home/alexa/nanos/paserver/.logs/server_stdout.log
+Offline mode: ON
+server_started:      YES (at 2026-10-07 16:14:50)
+steam_connected:     YES (at 2026-10-07 16:14:52)
+server_ready:        YES
+clients_connected:   2 (at 2026-10-07 16:15:09) (Voltaism, Voltaism)
+clients_ready:       2 (at 2026-10-07 16:15:09) (Voltaism, Voltaism)
+connections_total:    2
+[PASS] two clients ready
+[PASS] contexts own different clients
+Attempting graceful shutdown for client PID: 3428...
+Client PID 3428 exited.
+[PASS] short lived runner: client stop
+[PASS] first client exited
+[PASS] second context still alive
+Waiting for signals: client_disconnected [timeout: 90s]...
+Signals satisfied: client_disconnected
+=== Runtime Signals ===
+Server process: RUNNING
+Log: /home/alexa/nanos/paserver/.logs/server_stdout.log
+Offline mode: ON
+server_started:      YES (at 2026-10-07 16:14:50)
+steam_connected:     YES (at 2026-10-07 16:14:52)
+server_ready:        YES
+clients_connected:   0 (at 2026-10-07 16:15:09)
+clients_ready:       0 (at 2026-10-07 16:15:09)
+connections_total:    2
+[PASS] durable watcher disconnects client
+[PASS] second client exited
+[PASS] short lived runner: client stop
+[PASS] watcher removed owned state
+[PASS] durable monitor recorded exit
+[PASS] host survives all Linux launchers
+[PASS] Config.toml restored
+ALL WSL LIVE CHECKS PASSED
+No running target NanosWorld client processes tracked in this context.
+No running target NanosWorld client processes tracked in this context.
+Stopping NanosWorldServer (PIDs: [8])...
+Server stopped successfully.
