@@ -14,13 +14,13 @@ Internal Behaviors & Architecture:
     to the WSL2 VM IP automatically (e.g. 172.x.x.x) when spawned from WSL.
   - Launches use the canonical `+connect <ip>:<port>` argument form.
   - `subprocess.Popen` of a Windows exe from WSL returns the /init interop
-    wrapper PID, not the real NanosWorld.exe PID; the real PID is resolved via
-    tasklist and used for tracking/stopping.
+    wrapper PID, not the real NanosWorld.exe PID; the real PID is resolved using
+    a unique launch marker and Windows process identity for tracking/stopping.
 - Graceful Shutdown Mechanism:
   - On Windows: Uses EnumWindows and AttachConsole Win32 API calls.
-  - On WSL/Linux: Invokes taskkill.exe /IM NanosWorld.exe to send WM_CLOSE to top-level client windows.
+  - On WSL/Linux: Invokes taskkill.exe /PID only for identity-verified owned clients.
   - Gives Unreal Engine up to 4 seconds to flush stdout/log buffers to disk and disconnect cleanly.
-  - Falls back to force termination (taskkill /F /T /PID) if client process fails to exit cleanly.
+  - Falls back to force termination (taskkill /F /PID) if client process fails to exit cleanly.
 - Tracks active spawned client PIDs in .logs/clients.json.
 """
 
@@ -29,11 +29,16 @@ import csv
 import io
 import json
 import os
+import re
+import tempfile
+import uuid
+from functools import wraps
 import shutil
 import subprocess
 import sys
 import time
 
+import client_processes
 import runtime
 
 DEFAULT_CLIENT_PATH_WIN = r"C:\Program Files (x86)\Steam\steamapps\common\nanos-world\NanosWorld.exe"
@@ -100,33 +105,87 @@ def resolve_client_path(client_path=None):
 def ensure_logs_dir():
     os.makedirs(".logs", exist_ok=True)
 
+def client_context():
+    context = os.environ.get("NANOS_CLIENT_CONTEXT", "standalone")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", context):
+        raise ValueError("Client context must contain 1-64 letters, digits, underscores or hyphens")
+    return context
+
+
+def clients_state_path():
+    context = client_context()
+    return CLIENTS_STATE_FILE if context == "standalone" else os.path.join(".logs", "clients", context + ".json")
+
+
+def serialized(operation):
+    """Serialize state mutations in one context, including timeout watchers."""
+    @wraps(operation)
+    def wrapped(*args, **kwargs):
+        path = clients_state_path() + ".lock"
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a+b") as lock:
+            if os.name == "nt":
+                import msvcrt
+                if lock.tell() == 0:
+                    lock.write(b"0")
+                    lock.flush()
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            return operation(*args, **kwargs)
+    return wrapped
+
+
 def load_clients_state():
-    if os.path.exists(CLIENTS_STATE_FILE):
-        try:
-            with open(CLIENTS_STATE_FILE, "r") as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return []
+    try:
+        with open(clients_state_path(), encoding="utf-8") as stream:
+            state = json.load(stream)
+            return state if isinstance(state, list) else []
+    except (OSError, ValueError):
+        return []
+
 
 def save_clients_state(clients):
-    ensure_logs_dir()
-    with open(CLIENTS_STATE_FILE, "w") as f:
-        json.dump(clients, f, indent=2)
+    path = clients_state_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump(clients, stream, indent=2)
+        os.replace(temporary, path)
+    finally:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+
 
 def find_running_client_pids():
-    pids = []
-    tasklist_cmd = "tasklist.exe" if sys.platform != "win32" else "tasklist"
-    try:
-        cmd = [tasklist_cmd, '/FI', 'IMAGENAME eq NanosWorld.exe', '/FO', 'CSV', '/NH']
-        res = subprocess.run(cmd, capture_output=True, errors='ignore')
-        if res.returncode == 0 and res.stdout:
-            for row in csv.reader(io.StringIO(res.stdout.strip())):
-                if len(row) > 1 and row[1].isdigit():
-                    pids.append(int(row[1]))
-    except Exception:
-        pass
-    return pids
+    processes = client_processes.snapshot()
+    return None if processes is None else list(processes)
+
+
+def reconcile_attribution(entries, processes):
+    """Recover unresolved launches once the owning Windows host is accessible."""
+    changed = False
+    for entry in entries:
+        if entry.get("attribution") != "unresolved" or not processes:
+            continue
+        marker = entry.get("launch_marker")
+        candidates = [identity for identity in processes.values() if marker and
+                      marker in (identity.get("command") or "") and
+                      identity.get("created") and identity.get("executable")]
+        if len(candidates) == 1:
+            identity = candidates[0]
+            entry.update(pid=identity["pid"], identity=identity, attribution="verified",
+                         context=client_context(), local_server=False)
+            changed = True
+    if changed:
+        save_clients_state(entries)
+    return entries
+
 
 def close_pid_gracefully_win32(pid):
     """Attempts Win32 window and console shutdown for a specific PID when running on native Windows."""
@@ -164,78 +223,83 @@ def close_pid_gracefully_win32(pid):
     except Exception:
         pass
 
-def stop_clients(target_pid=None):
-    """Gracefully terminates client processes, falling back to force-kill if needed."""
-    running_pids = find_running_client_pids()
-    tracked_clients = load_clients_state()
-    tracked_pids = [c["pid"] for c in tracked_clients if c.get("pid")]
+@serialized
+def stop_clients(target_pid=None, launch_marker=None):
+    """Stop only identity-verified clients owned by the selected context."""
+    processes = client_processes.snapshot()
+    tracked = reconcile_attribution(load_clients_state(), processes)
+    targets = [entry for entry in tracked if
+               (target_pid is None or entry.get("pid") == target_pid) and
+               (launch_marker is None or entry.get("launch_marker") == launch_marker)]
+    if not targets:
+        print("No running target NanosWorld client processes tracked in this context.")
+        return target_pid is None
+    succeeded = True
+    removed = set()
+    taskkill = "taskkill" if sys.platform == "win32" else "taskkill.exe"
+    for index, entry in enumerate(targets):
+        if index:
+            processes = client_processes.snapshot()
+        pid = entry.get("pid")
+        verified = client_processes.matches(entry, processes)
+        if verified is None:
+            print(f"CLIENT_HOST_UNAVAILABLE: PID {pid} cannot be verified; state preserved. "
+                  "Use the owning Windows host context. Legacy PID-only records require manual host verification.")
+            succeeded = False
+            continue
+        if not verified:
+            removed.add((pid, entry.get("launch_marker")))
+            continue
+        print(f"Attempting graceful shutdown for client PID: {pid}...")
+        try:
+            if sys.platform == "win32":
+                close_pid_gracefully_win32(pid)
+            else:
+                subprocess.run([taskkill, "/PID", str(pid)], capture_output=True, timeout=5)
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline:
+                verified = client_processes.matches(entry, client_processes.snapshot())
+                if verified is not True:
+                    break
+                time.sleep(0.5)
+            # Recheck identity immediately before escalation; never kill a reused PID.
+            verified = client_processes.matches(entry, client_processes.snapshot())
+            if verified is True:
+                print(f"Forcing taskkill for remaining client PID: {pid}...")
+                subprocess.run([taskkill, "/F", "/PID", str(pid)], capture_output=True, timeout=5)
+                verified = client_processes.matches(entry, client_processes.snapshot())
+            if verified is False:
+                print(f"Client PID {pid} exited.")
+                removed.add((pid, entry.get("launch_marker")))
+            else:
+                print(f"CLIENT_STOP_UNCONFIRMED: PID {pid}; state preserved.")
+                succeeded = False
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            print(f"CLIENT_STOP_UNCONFIRMED: PID {pid}: {exc}; state preserved.")
+            succeeded = False
+    if removed:
+        save_clients_state([entry for entry in load_clients_state()
+                            if (entry.get("pid"), entry.get("launch_marker")) not in removed])
+    return succeeded
 
-    if target_pid:
-        pids_to_stop = [target_pid]
-    elif tracked_pids:
-        pids_to_stop = [p for p in tracked_pids if p in running_pids]
-    else:
-        pids_to_stop = running_pids
 
-    if not pids_to_stop:
-        print("No running target NanosWorld client processes found.")
-        if not target_pid:
-            save_clients_state([])
-        return True
+def run_timeout_watcher(pid, timeout_seconds, launch_marker=None):
+    """Never substitute a reused PID or a client from another launch/context."""
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        entries = [entry for entry in load_clients_state() if entry.get("pid") == pid and
+                   entry.get("launch_marker") == launch_marker]
+        if not entries:
+            return
+        verified = client_processes.matches(entries[0], client_processes.snapshot())
+        if verified is False:
+            return
+        if time.monotonic() >= deadline:
+            print(f"[Auto-Stop] Client PID {pid} exceeded timeout of {timeout_seconds}s.")
+            stop_clients(target_pid=pid, launch_marker=launch_marker)
+            return
+        time.sleep(2.0)
 
-    print(f"Attempting graceful shutdown for client PIDs: {pids_to_stop}...")
-    taskkill_cmd = "taskkill.exe" if sys.platform != "win32" else "taskkill"
-
-    for pid in pids_to_stop:
-        if sys.platform == "win32":
-            close_pid_gracefully_win32(pid)
-        else:
-            try:
-                subprocess.run([taskkill_cmd, "/PID", str(pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except Exception:
-                pass
-
-    start_time = time.time()
-    while time.time() - start_time < 4:
-        remaining = [p for p in pids_to_stop if p in find_running_client_pids()]
-        if not remaining:
-            print("All target clients exited gracefully.")
-            break
-        time.sleep(0.5)
-
-    remaining = [p for p in pids_to_stop if p in find_running_client_pids()]
-    if remaining:
-        print(f"Forcing taskkill for remaining client PIDs: {remaining}...")
-        for pid in remaining:
-            try:
-                subprocess.run([taskkill_cmd, "/F", "/T", "/PID", str(pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except Exception:
-                pass
-
-    active = [c for c in load_clients_state() if c.get("pid") not in pids_to_stop]
-    save_clients_state(active)
-    return True
-
-def run_timeout_watcher(pid, timeout_seconds):
-    """Background daemon process that monitors a client PID and shuts it down after timeout_seconds."""
-    start_time = time.time()
-    try:
-        while True:
-            time.sleep(2.0)
-            pids = find_running_client_pids()
-            if pid not in pids:
-                break
-            if time.time() - start_time >= timeout_seconds:
-                print(f"\n[Auto-Stop] Client PID {pid} exceeded timeout of {timeout_seconds}s. Shutting down...")
-                stop_clients(target_pid=pid)
-                break
-    finally:
-        watcher_log_path = os.path.join(".logs", f"watcher_{pid}.log")
-        if os.path.exists(watcher_log_path) and os.path.getsize(watcher_log_path) == 0:
-            try:
-                os.remove(watcher_log_path)
-            except Exception:
-                pass
 
 def get_wsl_ip():
     """Returns the primary WSL2 VM IPv4 address, or None when not resolvable.
@@ -285,24 +349,25 @@ def resolve_connect_address(connect):
         return f"{wsl_ip}:{port}"
     return f"{wsl_ip}:7777"
 
-def resolve_real_client_pid(prev_pids):
-    """Resolves the real NanosWorld.exe Windows PID after spawning from WSL.
-
-    subprocess.Popen of a Windows exe from WSL returns the /init interop
-    wrapper PID, which tasklist does not report; the real game PID appears in
-    tasklist shortly after launch. Returns None on failure/timeout.
-    """
-    deadline = time.time() + 10
-    while time.time() < deadline:
-        current = find_running_client_pids()
-        new = [p for p in current if p not in prev_pids]
-        if new:
-            return new[0]
+def resolve_real_client_pid(prev_pids, launch_marker=None):
+    """Resolve only a unique process carrying this launch's random marker."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        processes = client_processes.snapshot()
+        if processes is None:
+            return None
+        candidates = [pid for pid, entry in processes.items() if pid not in prev_pids and
+                      launch_marker and launch_marker in (entry.get("command") or "") and
+                      entry.get("created") and entry.get("executable")]
+        if len(candidates) == 1:
+            return candidates[0]
+        if len(candidates) > 1:
+            return None
         time.sleep(0.5)
     return None
 
 def split_windows_args(args_str):
-    """Splits a Windows command-line string into a list of arguments according to Windows rules.
+    r"""Splits a Windows command-line string into a list of arguments according to Windows rules.
     Preserves Windows backslashes in paths (e.g. C:\path\to\file) and handles double-quoted arguments with spaces.
     """
     if not args_str:
@@ -373,6 +438,7 @@ def steam_running(exe_path):
     return result.returncode == 0
 
 
+@serialized
 def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None, timeout=600, extra_args="", skip_steam_check=False):
     """Spawns N client instances with specified options and optional extra Unreal Engine arguments."""
     exe_path = resolve_client_path(client_path)
@@ -398,9 +464,15 @@ def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None
     if resolved_connect != connect:
         print(f"Info: Rewrote connect target '{connect}' to WSL2 IP '{resolved_connect}' (UDP is not forwarded over WSL localhost).")
 
-    known_pids = set(find_running_client_pids())
+    processes = client_processes.snapshot()
+    if processes is None:
+        print("CLIENT_HOST_UNAVAILABLE: Windows process inspection failed (including possible WSL interop/socket failure). "
+              "Use an allowed Windows host context; no client was launched and state is preserved.")
+        return False
+    known_pids = set(processes)
     # A new launch begins a new attempt; retire dead clients from older attempts.
-    clients_state = [entry for entry in load_clients_state() if entry.get("pid") in known_pids]
+    clients_state = [entry for entry in reconcile_attribution(load_clients_state(), processes)
+                     if client_processes.matches(entry, processes) is not False]
     spawned = []
     server_state = runtime.read_state()
     # Remote targets are not members of this workspace's server generation.
@@ -409,7 +481,8 @@ def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None
 
     for i in range(count):
         parsed_extra = split_windows_args(extra_args) if extra_args else []
-        cmd = [exe_path]
+        marker = "-NanosMiddlewareLaunch=" + uuid.uuid4().hex
+        cmd = [exe_path, marker]
         if not any(arg.casefold() == "-playtest" for arg in parsed_extra):
             cmd.append("-playtest")
         cmd.extend(["+connect", resolved_connect])
@@ -422,16 +495,29 @@ def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None
         print(f"Spawning client #{i+1}: {' '.join(cmd)}" + (f" (Timeout: {timeout}s)" if timeout > 0 else ""))
         # Detach stdio: the Windows exe (via WSL interop) inherits and holds the
         # parent's stdout/stderr pipes, which would hang the caller until exit.
-        proc = subprocess.Popen(cmd, start_new_session=True,
-                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        client_pid = resolve_real_client_pid(known_pids)
-        if client_pid is None:
-            print("Warning: Could not resolve the real NanosWorld.exe PID; tracking the wrapper PID instead.")
-            client_pid = proc.pid
-        else:
-            known_pids.add(client_pid)
+        try:
+            proc = subprocess.Popen(cmd, start_new_session=True,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            save_clients_state(clients_state)
+            print(f"CLIENT_LAUNCH_FAILED: {exc}; existing client records preserved.")
+            return False
+        client_pid = resolve_real_client_pid(known_pids, marker)
+        identity = (client_processes.snapshot() or {}).get(client_pid)
+        if client_pid is None or not identity or marker not in (identity.get("command") or ""):
+            clients_state.append({"pid": None, "wrapper_pid": proc.pid, "launch_marker": marker,
+                                  "spawn_time": time.time(), "attribution": "unresolved"})
+            save_clients_state(clients_state)
+            print("CLIENT_PID_UNRESOLVED: Cannot uniquely verify the Windows client PID. "
+                  "The wrapper PID is diagnostic only; no monitor or timeout kill was scheduled. "
+                  "Launch may have succeeded; inspect the owning Windows host before retrying.")
+            return False
+        known_pids.add(client_pid)
         client_info = {
             "pid": client_pid,
+            "identity": identity,
+            "launch_marker": marker,
+            "context": client_context(),
             "spawn_time": time.time(),
             "timeout": timeout,
             "connect": resolved_connect,
@@ -446,17 +532,18 @@ def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None
                   "If frozen, press Enter/Escape or restart the client.")
         clients_state.append(client_info)
         spawned.append(client_pid)
+        save_clients_state(clients_state)
 
         if timeout > 0:
             try:
                 watcher_log_path = os.path.join(".logs", f"watcher_{client_pid}.log")
-                watcher_log_file = open(watcher_log_path, "w", buffering=1, encoding="utf-8")
-                subprocess.Popen(
-                    [sys.executable, os.path.abspath(__file__), "--watcher", str(client_pid), str(timeout)],
-                    stdout=watcher_log_file,
-                    stderr=watcher_log_file,
-                    start_new_session=True
-                )
+                with open(watcher_log_path, "w", buffering=1, encoding="utf-8") as watcher_log_file:
+                    subprocess.Popen(
+                        [sys.executable, os.path.abspath(__file__), "--watcher", str(client_pid), str(timeout), marker],
+                        stdout=watcher_log_file,
+                        stderr=watcher_log_file,
+                        start_new_session=True
+                    )
             except Exception as e:
                 print(f"Warning: Failed to launch timeout watcher for PID {client_pid}: {e}")
 
@@ -580,19 +667,28 @@ def print_auto_stop_notes(verbose=False):
         print(f"Note: {event}")
 
 
+@serialized
 def client_status(verbose=False):
-    pids = find_running_client_pids()
-    state = load_clients_state()
-    active_state = [c for c in state if c.get("pid") in pids]
-    if len(active_state) != len(state):
-        save_clients_state(active_state)
+    processes = client_processes.snapshot()
+    pids = None if processes is None else list(processes)
+    state = reconcile_attribution(load_clients_state(), processes)
+    active_state = [c for c in state if client_processes.matches(c, processes) is True]
 
-    if not pids:
+    if pids is None:
+        print("Status: INACCESSIBLE (Windows host process inspection unavailable); state preserved.")
+        return False
+    if any(entry.get("attribution") == "unresolved" for entry in state):
+        print("Status: CLIENT_PID_UNRESOLVED; inspect the owning Windows host; state preserved.")
+        return False
+    if any(client_processes.matches(c, processes) is None for c in state):
+        print("Status: INACCESSIBLE (client identity unavailable); state preserved. Verify legacy records on the Windows host.")
+        return False
+    if not active_state:
         print("Status: STOPPED (No running NanosWorld client processes found)")
         print_auto_stop_notes(verbose)
         return False
 
-    print(f"Status: RUNNING ({len(pids)} active client process(es): {pids})")
+    print(f"Status: RUNNING ({len(active_state)} tracked client process(es): {[c['pid'] for c in active_state]})")
     if active_state:
         import signals
         connection_signals = signals.collect_signals()
@@ -627,7 +723,8 @@ def _normalize_argv(argv=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Nanos World Client Management Tool")
-    parser.add_argument("--watcher", nargs=2, metavar=("PID", "TIMEOUT"), help=argparse.SUPPRESS)
+    parser.add_argument("--client-context", help="Client ownership context")
+    parser.add_argument("--watcher", nargs=3, metavar=("PID", "TIMEOUT", "MARKER"), help=argparse.SUPPRESS)
 
     subparsers = parser.add_subparsers(dest="command", help="Client command")
 
@@ -653,11 +750,18 @@ def main(argv=None):
 
     args = parser.parse_args(_normalize_argv(argv))
 
+    if args.client_context is not None:
+        os.environ["NANOS_CLIENT_CONTEXT"] = args.client_context
+    try:
+        client_context()
+    except ValueError as exc:
+        parser.error(str(exc))
+
     if args.watcher:
         try:
             pid = int(args.watcher[0])
             timeout_sec = int(args.watcher[1])
-            run_timeout_watcher(pid, timeout_sec)
+            run_timeout_watcher(pid, timeout_sec, args.watcher[2])
         except Exception:
             pass
         return
@@ -674,7 +778,8 @@ def main(argv=None):
         ):
             sys.exit(1)
     elif args.command == "stop":
-        stop_clients(target_pid=args.pid)
+        if not stop_clients(target_pid=args.pid):
+            sys.exit(1)
     elif args.command == "status":
         client_status(verbose=args.verbose)
     elif args.command == "cache-clear":

@@ -66,10 +66,10 @@ class ConnectionTests(SandboxTestCase):
 
     def test_historical_notes_bounded_and_verbose_available(self):
         output = io.StringIO()
-        with patch('client.find_running_client_pids', return_value=[]), patch('client.recent_auto_stops', return_value=['event'] * 100), redirect_stdout(output):
+        with patch('client.client_processes.snapshot', return_value={}), patch('client.recent_auto_stops', return_value=['event'] * 100), redirect_stdout(output):
             client.client_status()
         self.assertLess(len(output.getvalue().splitlines()), 10)
-        with patch('client.find_running_client_pids', return_value=[]), patch('client.recent_auto_stops', return_value=['event'] * 100), redirect_stdout(io.StringIO()):
+        with patch('client.client_processes.snapshot', return_value={}), patch('client.recent_auto_stops', return_value=['event'] * 100), redirect_stdout(io.StringIO()):
             client.client_status(verbose=True)
 
 
