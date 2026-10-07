@@ -13,6 +13,14 @@ import client
 from support import SandboxTestCase
 
 
+def process(pid=5, marker="-NanosMiddlewareLaunch=test", created="2026-10-07"):
+    return {"pid": pid, "created": created, "executable": r"C:\Games\NanosWorld.exe", "command": marker}
+
+
+def tracked(pid=5):
+    return {"pid": pid, "identity": process(pid), "launch_marker": "-NanosMiddlewareLaunch=test"}
+
+
 class SplitWindowsArgsTests(unittest.TestCase):
     def test_empty_and_none(self):
         self.assertEqual(client.split_windows_args(""), [])
@@ -146,54 +154,75 @@ class ClientsStateTests(SandboxTestCase):
 
 
 class StopClientsTests(SandboxTestCase):
-    def test_no_targets_prints_and_resets_state(self):
-        client.save_clients_state([{"pid": 1}])
-        with patch("client.find_running_client_pids", return_value=[]):
-            out = io.StringIO()
-            with redirect_stdout(out):
-                self.assertTrue(client.stop_clients())
-        self.assertIn("No running target", out.getvalue())
+    def test_no_records_never_stops_unrelated_clients(self):
+        with patch("client.client_processes.snapshot", return_value={5: process()}), \
+                patch("client.subprocess.run") as run:
+            self.assertTrue(client.stop_clients())
+            self.assertFalse(client.stop_clients(5))
+        run.assert_not_called()
+
+    def test_unavailable_query_preserves_state(self):
+        client.save_clients_state([tracked()])
+        with patch("client.client_processes.snapshot", return_value=None), \
+                patch("client.subprocess.run") as run:
+            self.assertFalse(client.stop_clients())
+        run.assert_not_called()
+        self.assertEqual(client.load_clients_state(), [tracked()])
+
+    def test_legacy_record_is_never_killed(self):
+        client.save_clients_state([{"pid": 5}])
+        with patch("client.client_processes.snapshot", return_value={5: process()}), \
+                patch("client.subprocess.run") as run:
+            self.assertFalse(client.stop_clients())
+        run.assert_not_called()
+        self.assertEqual(client.load_clients_state(), [{"pid": 5}])
+
+    def test_graceful_shutdown_targets_only_owned_pid(self):
+        client.save_clients_state([tracked()])
+        with patch("client.client_processes.snapshot", side_effect=[{5: process(), 9: process(9)}, {}, {}]), \
+                patch("client.subprocess.run") as run, patch("client.sys.platform", "linux"):
+            self.assertTrue(client.stop_clients())
+        self.assertEqual(run.call_args.args[0], ["taskkill.exe", "/PID", "5"])
         self.assertEqual(client.load_clients_state(), [])
 
-    def test_graceful_shutdown_path(self):
-        client.save_clients_state([{"pid": 5}])
-        with patch("client.find_running_client_pids", side_effect=[[5], [], []]):
-            with patch("client.subprocess.run") as run:
-                with patch("client.time.sleep", lambda s: None):
-                    with patch("client.time.time", side_effect=[100.0, 100.5, 104.0]):
-                        out = io.StringIO()
-                        with redirect_stdout(out):
-                            self.assertTrue(client.stop_clients())
-        run.assert_called_once()
-        self.assertIn("exited gracefully", out.getvalue())
-        self.assertNotIn("Forcing taskkill", out.getvalue())
-        self.assertEqual(client.load_clients_state(), [])
+    def test_reused_pid_is_not_force_killed(self):
+        client.save_clients_state([tracked()])
+        reused = {5: process(created="different")}
+        with patch("client.client_processes.snapshot", side_effect=[{5: process()}, reused, reused]), \
+                patch("client.subprocess.run") as run, patch("client.sys.platform", "linux"):
+            self.assertTrue(client.stop_clients())
+        self.assertEqual(run.call_count, 1)
 
-    def test_force_termination_path(self):
-        client.save_clients_state([{"pid": 5}])
-        with patch("client.find_running_client_pids", side_effect=[[5], [5], [5]]):
-            with patch("client.subprocess.run") as run:
-                with patch("client.time.sleep", lambda s: None):
-                    with patch("client.time.time", side_effect=[100.0, 100.5, 104.0]):
-                        out = io.StringIO()
-                        with redirect_stdout(out):
-                            self.assertTrue(client.stop_clients())
+    def test_force_failure_preserves_state(self):
+        client.save_clients_state([tracked()])
+        with patch("client.client_processes.snapshot", return_value={5: process()}), \
+                patch("client.subprocess.run") as run, \
+                patch("client.time.monotonic", side_effect=[0, 5]), patch("client.sys.platform", "linux"):
+            self.assertFalse(client.stop_clients())
         self.assertEqual(run.call_count, 2)
-        self.assertIn("Forcing taskkill", out.getvalue())
+        self.assertEqual(run.call_args.args[0], ["taskkill.exe", "/F", "/PID", "5"])
+        self.assertEqual(client.load_clients_state(), [tracked()])
 
 
 class ResolveRealClientPidTests(unittest.TestCase):
-    def test_returns_new_pid(self):
-        with patch("client.find_running_client_pids", side_effect=[[], [123]]):
-            with patch("client.time.sleep", lambda s: None):
-                with patch("client.time.time", side_effect=[100.0, 100.1, 100.2]):
-                    self.assertEqual(client.resolve_real_client_pid(prev_pids=[]), 123)
+    def test_returns_marked_pid_among_unrelated_new_processes(self):
+        with patch("client.client_processes.snapshot", return_value={5: process(), 9: process(9, "other")}), \
+                patch("client.time.monotonic", return_value=100):
+            self.assertEqual(client.resolve_real_client_pid([], "-NanosMiddlewareLaunch=test"), 5)
+
+    def test_ambiguity_returns_none(self):
+        with patch("client.client_processes.snapshot", return_value={5: process(), 9: process(9)}), \
+                patch("client.time.monotonic", return_value=100):
+            self.assertIsNone(client.resolve_real_client_pid([], "-NanosMiddlewareLaunch=test"))
+
+    def test_unavailable_returns_none(self):
+        with patch("client.client_processes.snapshot", return_value=None), \
+                patch("client.time.monotonic", return_value=100):
+            self.assertIsNone(client.resolve_real_client_pid([], "-NanosMiddlewareLaunch=test"))
 
     def test_timeout_returns_none(self):
-        with patch("client.find_running_client_pids", return_value=[]):
-            with patch("client.time.sleep", lambda s: None):
-                with patch("client.time.time", side_effect=[100.0, 111.0]):
-                    self.assertIsNone(client.resolve_real_client_pid(prev_pids=[9]))
+        with patch("client.time.monotonic", side_effect=[100, 111]):
+            self.assertIsNone(client.resolve_real_client_pid([], "marker"))
 
 
 class RecentAutoStopsTests(SandboxTestCase):
@@ -267,6 +296,10 @@ class ClearClientCacheTests(SandboxTestCase):
 
 
 class ClientStatusTests(SandboxTestCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch("client.client_processes.snapshot", return_value={}))
+
     def test_stopped(self):
         with patch("client.find_running_client_pids", return_value=[]):
             out = io.StringIO()
@@ -286,9 +319,9 @@ class ClientStatusTests(SandboxTestCase):
 
     def test_running(self):
         client.save_clients_state(
-            [{"pid": 7, "spawn_time": 1000, "timeout": 300, "light": True, "connect": "127.0.0.1:7777"}]
+            [{**tracked(7), "spawn_time": 1000, "timeout": 300, "light": True, "connect": "127.0.0.1:7777"}]
         )
-        with patch("client.find_running_client_pids", return_value=[7]):
+        with patch("client.client_processes.snapshot", return_value={7: process(7)}):
             with patch("client.time.time", return_value=1060):
                 out = io.StringIO()
                 with redirect_stdout(out):
@@ -303,7 +336,7 @@ class ClientStatusTests(SandboxTestCase):
         client.save_clients_state(
             [
                 {
-                    "pid": 7,
+                    **tracked(7),
                     "spawn_time": 1000,
                     "timeout": 300,
                     "light": True,
@@ -312,7 +345,7 @@ class ClientStatusTests(SandboxTestCase):
                 }
             ]
         )
-        with patch("client.find_running_client_pids", return_value=[7]):
+        with patch("client.client_processes.snapshot", return_value={7: process(7)}):
             with patch("client.time.time", return_value=1060):
                 out = io.StringIO()
                 with redirect_stdout(out):
@@ -322,9 +355,9 @@ class ClientStatusTests(SandboxTestCase):
 
     def test_running_auto_stop_clamped_at_zero(self):
         client.save_clients_state(
-            [{"pid": 7, "spawn_time": 1000, "timeout": 30, "light": True, "connect": "127.0.0.1:7777"}]
+            [{**tracked(7), "spawn_time": 1000, "timeout": 30, "light": True, "connect": "127.0.0.1:7777"}]
         )
-        with patch("client.find_running_client_pids", return_value=[7]):
+        with patch("client.client_processes.snapshot", return_value={7: process(7)}):
             with patch("client.time.time", return_value=2000):
                 out = io.StringIO()
                 with redirect_stdout(out):
@@ -370,6 +403,10 @@ class StartClientTests(SandboxTestCase):
     def setUp(self):
         super().setUp()
         self.steam_check = self.enterContext(patch("client.steam_running", return_value=True))
+        self.enterContext(patch("client.uuid.uuid4", return_value=SimpleNamespace(hex="test")))
+        self.enterContext(patch("client.client_processes.snapshot", return_value={pid: process(pid) for pid in (123, 11111, 22222)}))
+        self.enterContext(patch("client.start_health_monitor", return_value=True))
+
 
     def test_missing_steam_blocks_launch_without_changing_state(self):
         client.save_clients_state([{"pid": 42}])
@@ -455,7 +492,7 @@ class StartClientTests(SandboxTestCase):
                                 cmd = mock_popen.call_args_list[0][0][0]
                                 self.assertEqual(
                                     cmd,
-                                    ["/tmp/NanosWorld.exe", "-playtest", "+connect", "127.0.0.1:7777", "-nullrhi", "-log"],
+                                    ["/tmp/NanosWorld.exe", "-NanosMiddlewareLaunch=test", "-playtest", "+connect", "127.0.0.1:7777", "-nullrhi", "-log"],
                                 )
 
 
@@ -470,11 +507,3 @@ class HealthMonitorTests(SandboxTestCase):
                 self.assertFalse(client.start_health_monitor(42, 123.0))
             self.assertIn('QuickEdit', output.getvalue())
             self.assertIn('Enter/Escape', output.getvalue())
-
-    def test_hung_process_still_force_killed(self):
-        with patch('client.load_clients_state', return_value=[{'pid': 42}]), \
-                patch('client.find_running_client_pids', return_value=[42]), \
-                patch('client.save_clients_state'), patch('client.time.time', side_effect=[0, 5]), \
-                patch('client.subprocess.run') as run, redirect_stdout(io.StringIO()):
-            self.assertTrue(client.stop_clients(42))
-        self.assertTrue(any('/F' in call.args[0] and '/T' in call.args[0] for call in run.call_args_list))

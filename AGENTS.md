@@ -134,6 +134,21 @@ inaccessible state and use the owning context for recovery; do not delete state
 or force-stop a guessed PID. Protocol details and cleanup behavior are in
 [README: Agent tool sessions](README.md#agent-tool-sessions).
 
+For independent clients, select `--client-context <name>` before the runner
+subcommand or set `NANOS_CLIENT_CONTEXT`; retain that context for status, stop,
+signals and native window commands. Session workers and timeout watchers inherit
+it. The default remains `standalone`. See [client ownership contexts](README.md#client-ownership-contexts).
+Windows host inspection is required before launch. `CLIENT_HOST_UNAVAILABLE`
+blocks launch; `CLIENT_PID_UNRESOLVED` after spawn means the real client may still
+be running, and the recorded wrapper PID must never be stopped as a game PID.
+Stops require a matching launch marker, executable and creation time. Legacy
+PID-only records require manual host verification. Never infer ownership from a
+process name or an empty tracking file.
+
+Issue #23's survival guarantee requires a durable broker outside a disposable
+sandbox. Retained sessions do not survive destruction of their namespace; keep
+the session alive and preserve inaccessible state for diagnosis.
+
 ## Agent Behavior & Error Handling
 
 ### Middleware Not Working / Not Installed Properly

@@ -384,6 +384,42 @@ a persistent host execution context, and use that same host context for process
 recovery. When its state/token are readable, `exec` can use authenticated IPC even
 if the querying context cannot enumerate the server PID.
 
+If the owning sandbox namespace has been destroyed, a later invocation cannot
+re-adopt that server. A durable broker outside the sandbox would be required to
+guarantee survival across that boundary; issue #23 remains deferred for that
+scope. Keep the retained session alive for current sandbox workflows.
+
+### Client ownership contexts
+
+Select a stable context with `runner.py --client-context probe client start`
+and use the same `--client-context probe` for status, stop, signals, windows and
+session commands. `NANOS_CLIENT_CONTEXT=probe` is the equivalent environment
+setting and is inherited by session workers and timeout watchers. Names contain
+1–64 letters, digits, underscores or hyphens. Named contexts store records in
+`.logs/clients/<context>.json`; the default `standalone` context retains
+`.logs/clients.json` for existing CLI users. Contexts share the same server and
+Windows installation. Use distinct names for independent sessions.
+
+Windows/WSL launches require a successful, bounded PowerShell CIM process query.
+Each launch carries a random command-line marker; attribution requires exactly
+one new process with that marker, an executable path and creation timestamp.
+Stop and timeout verify that identity again before sending a PID-specific kill.
+Untracked clients are never stopped, even when the context has no records;
+`client stop --pid` also requires ownership by the selected context. Cache clear
+does not stop clients. State writes are atomic and context mutations are locked.
+
+`CLIENT_HOST_UNAVAILABLE` means host inspection failed, including WSL interop
+errors such as `UtilBindVsockAnyPort`; it does not establish missing Steam or a
+client exit. No launch occurs after a failed preflight. An attribution failure
+after spawning returns `CLIENT_PID_UNRESOLVED`: the wrapper PID is recorded only
+as a diagnostic, with no monitor or timeout kill scheduled. Inspect the Windows
+host before retrying, because the client may have launched. Inaccessible and
+unresolved records are preserved. Legacy PID-only records remain readable but
+cannot authorize stopping a process; verify and stop them manually on the host.
+Once host inspection works again, status/start/stop can resolve a unique process
+with the saved launch marker. This recovery does not retroactively schedule a
+timeout watcher; stop that recovered client explicitly when finished.
+
 ### Agent tool sessions
 
 For tool sandboxes that create a fresh PID namespace per invocation, keep one

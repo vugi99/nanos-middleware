@@ -141,6 +141,7 @@ def _normalize_argv(argv=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Unified Nanos World Middleware Tooling")
     parser.add_argument("--workspace", help="Stable server workspace (default: auto-detect)")
+    parser.add_argument("--client-context", help="Client ownership context (default: NANOS_CLIENT_CONTEXT or standalone)")
     subparsers = parser.add_subparsers(dest="component", help="Component tool to run")
     session_parser = subparsers.add_parser("session", help="Keep one sandbox invocation alive; accept JSON-line argv/stdin requests")
     session_parser.add_argument("--request-file", help="Append-only JSONL requests inside the workspace")
@@ -271,6 +272,13 @@ def main(argv=None):
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
 
+    if args.client_context is not None:
+        os.environ["NANOS_CLIENT_CONTEXT"] = args.client_context
+    try:
+        client.client_context()
+    except ValueError as exc:
+        parser.error(str(exc))
+
     if args.component == "session":
         if bool(args.request_file) != bool(args.response_file):
             session_parser.error("--request-file and --response-file must be supplied together")
@@ -373,7 +381,8 @@ def main(argv=None):
             ):
                 sys.exit(1)
         elif args.action == "stop":
-            client.stop_clients(target_pid=args.pid)
+            if not client.stop_clients(target_pid=args.pid):
+                sys.exit(1)
             signals.collect_signals()
         elif args.action == "status":
             client.client_status(verbose=args.verbose)

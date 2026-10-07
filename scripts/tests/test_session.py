@@ -4,6 +4,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
@@ -92,6 +93,36 @@ class SessionTests(SandboxTestCase):
             self.assertTrue(all(reply["exit_code"] == 0 for reply in replies[1:]), replies)
             self.assertIn("[stub-echo] players", replies[3]["output"])
         finally:
+            runner.server.stop_server()
+
+    @unittest.skipIf(IS_WINDOWS, "Stub server requires a POSIX shell")
+    def test_surviving_server_is_accessible_after_control_session_exit(self):
+        """Issue #23's ordinary host case; no sandbox supervisor is simulated."""
+        make_stub_server(self._sandbox_dir)
+        controller = subprocess.Popen(
+            [sys.executable, runner.__file__, '--workspace', self._sandbox_dir, 'session'],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(json.loads(controller.stdout.readline())['event'], 'ready')
+            controller.stdin.write(json.dumps({'id': 'start', 'argv': [
+                'server', 'start', '--offline', '--timeout', '60']}) + '\n')
+            controller.stdin.flush()
+            self.assertEqual(json.loads(controller.stdout.readline())['exit_code'], 0)
+            controller.terminate()
+            controller.communicate(timeout=5)
+            replies = self.request([
+                {'id': 'status', 'argv': ['server', 'status']},
+                {'id': 'ready', 'argv': ['signals', 'wait', '--server-ready', '--timeout', '15']},
+                {'id': 'exec', 'argv': ['exec', 'players', '--wait-for', '[stub-echo] players', '--timeout', '15']},
+                {'id': 'stop', 'argv': ['server', 'stop']},
+            ])
+            self.assertTrue(all(reply['exit_code'] == 0 for reply in replies[1:]), replies)
+            self.assertIn('RUNNING', replies[1]['output'])
+            self.assertIn('[stub-echo] players', replies[3]['output'])
+        finally:
+            if controller.poll() is None:
+                controller.kill()
+            controller.communicate(timeout=5)
             runner.server.stop_server()
 
 
