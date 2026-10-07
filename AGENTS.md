@@ -18,11 +18,13 @@ other file types contain console commands unless `--lua` is supplied.
 - **Agent sandbox sessions**: When tool calls have separate PID namespaces, start a persistent runner session before starting the server. Keep all Server commands in that same tool session; see [Agent Sandbox Sessions](#agent-sandbox-sessions). Windows host access is a separate prerequisite.
 - **Never Use Random Wait Times**: Do **NOT** guess arbitrary sleep/wait durations after starting the server or clients. Always block on deterministic runtime signals via `runner.py signals wait` (see [Signal-Based Waiting](#signal-based-waiting-replaces-random-waits)). Signals are detected from the server log by the middleware, not by timing guesses.
 - **Client Boot Time**: Clients take 5-15 seconds to boot and connect to the server. Wait for the `client_connected` signal (`signals wait --client-connected`) instead of a fixed sleep before checking server logs or performing tests.
+- **Client restart diagnosis**: Local client launch records carry the server instance ID. A changed instance produces `DISCONNECTED (server restarted)` in `client status` and fails client-ready/connected waits with `CLIENT_DISCONNECTED` and the `client stop` then `client start` recovery hint. Process liveness remains separate. Multi-client PID-to-player mapping and remote server connections are unknown; do not infer individual readiness from roster counts. Auto-stop notes are bounded; use `client status --verbose` for the full history.
 - **Clients Never Reconnect After a Server Restart**: A client connects exactly once, at launch, through the game's `+connect <host>:<port>` command line. Nothing re-issues it: there is no reconnect API in the middleware or the engine, and a running client process cannot be attached to another server. After any `server start`, previously tracked clients stay alive but disconnected — `client status` still reports `RUNNING`, the new server reports `clients_connected: 0`, and `signals wait --client-ready` never satisfies. Recover by restarting them: `client stop`, then `client start --count N`, then wait for `client_ready` again. A relaunched client receives a **new, higher player ID** (IDs are never reused), so re-read `list_players` before any `client_lua_run <id>` or other ID-targeted command.
 - **Client Log Reading (last resort, single-client only)**: Unreal Engine buffers client-side log writes in memory, so client log files are frequently **0 bytes or incomplete** while a client runs, and reading them does **not** work for multiple concurrent clients at all. A graceful `client stop` forces a flush, so a **single** client's log is usually complete and readable after `client stop` (a force-kill still loses buffered output). **Prefer server-side log capture** (`clogs-bridge`) or `client_lua_run` round-trips (which echo results back to the server console) for client diagnostics; use `logs --target client` only as a last resort, and only for a single client after a graceful stop.
 - **Single Server Instance & Targeted Stopping**: Only one server instance can run at a time. Starting a server first stops this workspace's tracked, verified instance. Untracked servers and occupied ports require explicit recovery: `server stop --force [--pid PID]`. Executable/script and process-identity checks protect unrelated or reused PIDs.
 - **Offline Mode Required for Multiple Local Clients**: Steam authenticates a single client per account per machine, so spawning more than one client on the same computer (`client start --count 2`) makes the additional client(s) fail to connect. Start the server with `--offline` (`runner.py server start --offline`) so every local client can connect.
 - **Auto-Stop Timeout**: Server and client instances auto-stop after the specified timeout (server default: 300s, client default: 600s). Check the remaining time with `server status` / `client status`, which report `Auto-Stop in: <n>s` so a client does not silently die mid-test.
+- **IPC timeouts**: New launches use request IDs to retry a socket failure once without repeating console delivery. `exec --verbose` exposes retries. Old daemons never replay a sent command. Failure diagnostics distinguish fresh console echoes, unsent requests, and unknown delivery; missing buffered output is not proof a command did not run. Use completion waits for jobs longer than the bounded IPC output capture.
 - **Session IPC Authentication**: The local server command daemon (`127.0.0.1:28888`) enforces random session token authentication generated per server run. `runner.py` automatically manages authentication.
 - **Server Configuration (`Config.toml`)**: The server is launched with parameters set in `Config.toml` (the middleware does not pass package names or configuration settings via CLI). Make sure `Config.toml` is correctly configured (e.g. correct loaded packages and settings) before launching the server or using the middleware. **Do not confuse this with `nanos-agent-tools/Config.md`** — the latter is the agent-tools configuration file (rule precedence, `<project-docs-dir>`), not a server setting.
 - **Steam App ID / Playtest launches**: The server uses the Playtest App ID by default. Client launches add `-playtest` automatically. The client path resolver prefers the regular Steam install (`.../common/nanos-world/NanosWorld.exe`) and falls back to the playtest-only install (`.../common/nanos-world-playtest/NanosWorld.exe`) when no regular install exists. To run the server with the normal game App ID, pass `--steam_app "game"` through `--extra-args`, for example:
@@ -73,6 +75,40 @@ If the CLI session is unavailable in an older checkout, keep one interactive
 shell invocation alive and send ordinary runner commands through its stdin.
 This is the same namespace/lifetime workaround. Test the execution context
 before changing versions; rollback alone does not solve namespace isolation.
+
+### File transport when stdin is unavailable
+
+Use a retained long-running invocation of:
+
+```bash
+python3 nanos-middleware/scripts/runner.py --workspace /absolute/path/to/server session \
+  --request-file .logs/agent-requests.jsonl --response-file .logs/agent-responses.jsonl
+```
+
+Later tool invocations append newline-terminated JSON requests to the request
+file and read the response file for a matching `event: "result"` and unique `id`.
+Inspect its exit code before sending dependent work. Both paths must be inside
+the workspace: sandbox `/tmp` mounts may be private to each invocation. Stdin
+mode is preferable when `write_stdin` is available; file mode supplies the same
+request/result protocol without a held stdin descriptor. It still needs a live
+launching invocation and working Windows host access for Windows clients.
+
+Requests run sequentially in worker processes in the retained namespace. Each
+has a 180-second watchdog, adjustable with the request's JSON `timeout` field;
+set it above any command `--timeout`. A watchdog returns `SESSION_WATCHDOG` and
+permits later requests to run; it does not prove that an engine command stopped.
+Stop owned processes explicitly before sending
+`{"id":"close","argv":["session-close"]}` or closing stdin.
+
+Do not truncate/replace active stream files or reuse request IDs. Partial lines
+wait for completion; after 30 seconds without growth, `PARTIAL_REQUEST` rejects
+the trailing fragment (null ID). Append a newline before submitting more work.
+Malformed complete lines return errors without stopping the stream. On restart,
+the response `.cursor` resumes consumption; in-flight requests return
+`SESSION_INTERRUPTED` with unknown delivery and are never replayed. Readers must
+ignore unrelated IDs and tolerate a damaged trailing response or duplicate
+interruption diagnostics. See [file session contract](README.md#file-sessions-for-tools-without-writable-stdin)
+for examples, locking, checkpoints and reader recovery.
 
 ### Windows clients from a Server session
 

@@ -34,6 +34,8 @@ import subprocess
 import sys
 import time
 
+import runtime
+
 DEFAULT_CLIENT_PATH_WIN = r"C:\Program Files (x86)\Steam\steamapps\common\nanos-world\NanosWorld.exe"
 PLAYTEST_CLIENT_PATH_WIN = r"C:\Program Files (x86)\Steam\steamapps\common\nanos-world-playtest\NanosWorld.exe"
 DEFAULT_CLIENT_PATH_WSL = r"/mnt/c/Program Files (x86)/Steam/steamapps/common/nanos-world/NanosWorld.exe"
@@ -400,6 +402,10 @@ def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None
     # A new launch begins a new attempt; retire dead clients from older attempts.
     clients_state = [entry for entry in load_clients_state() if entry.get("pid") in known_pids]
     spawned = []
+    server_state = runtime.read_state()
+    # Remote targets are not members of this workspace's server generation.
+    host, _, target_port = connect.rpartition(":")
+    local_target = host.lower() in ("127.0.0.1", "localhost", "::1", "") and target_port == str(server_state.get("port") or runtime.configured_ports()[0][1])
 
     for i in range(count):
         parsed_extra = split_windows_args(extra_args) if extra_args else []
@@ -429,6 +435,8 @@ def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None
             "spawn_time": time.time(),
             "timeout": timeout,
             "connect": resolved_connect,
+            "server_instance_id": server_state.get("instance_id") if local_target else None,
+            "local_server": local_target,
             "light": light,
             "extra_args": extra_args if isinstance(extra_args, str) else " ".join(extra_args)
         }
@@ -539,7 +547,40 @@ def clear_client_cache(package_name=None, all_packages=False):
     print("On the next join (after `package reload all`) the client will re-download the package files.")
     return True
 
-def client_status():
+RECONNECT_HINT = "run 'client stop' then 'client start' to reconnect tracked clients"
+
+
+def connection_state(entry, signals, tracked_count=1):
+    """Classify local tracked launches without guessing a PID-to-player mapping."""
+    state = runtime.read_state()
+    if entry.get("local_server") is False:
+        return "UNKNOWN (remote server connection not observed)"
+    current = state.get("instance_id")
+    launched = entry.get("server_instance_id")
+    if current and ((launched and launched != current) or
+                    (not launched and entry.get("spawn_time", float("inf")) < state.get("start_time", 0))):
+        return "DISCONNECTED (server restarted)"
+    if not signals.get("server_running", True):
+        return "DISCONNECTED (server stopped or inaccessible)"
+    connected = signals.get("clients_connected", 0)
+    if connected == 0:
+        if signals.get("connections_total", 0):
+            return "DISCONNECTED (server roster empty)"
+        return "CONNECTING"
+    if connected == tracked_count == 1:
+        return "CONNECTED"
+    return f"UNKNOWN (server has {connected} connections for {tracked_count} tracked clients)"
+
+
+def print_auto_stop_notes(verbose=False):
+    events = recent_auto_stops()
+    if len(events) > 3 and not verbose:
+        print(f"Note: {len(events)} historical auto-stop events; use client status --verbose for all.")
+    for event in events if verbose else events[-3:]:
+        print(f"Note: {event}")
+
+
+def client_status(verbose=False):
     pids = find_running_client_pids()
     state = load_clients_state()
     active_state = [c for c in state if c.get("pid") in pids]
@@ -548,12 +589,13 @@ def client_status():
 
     if not pids:
         print("Status: STOPPED (No running NanosWorld client processes found)")
-        for event in recent_auto_stops():
-            print(f"Note: {event}")
+        print_auto_stop_notes(verbose)
         return False
 
     print(f"Status: RUNNING ({len(pids)} active client process(es): {pids})")
     if active_state:
+        import signals
+        connection_signals = signals.collect_signals()
         for c in active_state:
             elapsed = int(time.time() - c.get("spawn_time", time.time()))
             light_str = "light (-nullrhi -log)" if c.get("light") else "full"
@@ -564,7 +606,8 @@ def client_status():
             else:
                 timeout_str = ""
             extra_str = f", extra_args: '{c['extra_args']}'" if c.get("extra_args") else ""
-            print(f"  - PID {c['pid']}: {light_str}, connect: {c.get('connect')}, uptime: {elapsed}s{timeout_str}{extra_str}")
+            connection = connection_state(c, connection_signals, len(active_state))
+            print(f"  - PID {c['pid']}: {connection}, {light_str}, connect: {c.get('connect')}, uptime: {elapsed}s{timeout_str}{extra_str}")
     return True
 
 def _normalize_argv(argv=None):
@@ -601,7 +644,8 @@ def main(argv=None):
     stop_parser = subparsers.add_parser("stop", help="Stop client instance(s)")
     stop_parser.add_argument("--pid", type=int, default=None, help="Specific PID to stop (default: all)")
 
-    subparsers.add_parser("status", help="Check client status")
+    status_parser = subparsers.add_parser("status", help="Check client status")
+    status_parser.add_argument("--verbose", action="store_true", help="Show all historical auto-stop notes")
 
     cache_clear_parser = subparsers.add_parser("cache-clear", help="Clear a package's client-side cache so deletions sync on next join")
     cache_clear_parser.add_argument("--package", type=str, default=None, help="Package name to clear (e.g. collider)")
@@ -632,7 +676,7 @@ def main(argv=None):
     elif args.command == "stop":
         stop_clients(target_pid=args.pid)
     elif args.command == "status":
-        client_status()
+        client_status(verbose=args.verbose)
     elif args.command == "cache-clear":
         clear_client_cache(package_name=args.package, all_packages=args.all)
     else:
