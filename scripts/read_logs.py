@@ -108,7 +108,7 @@ def get_server_log_path(fallback_latest=True):
             if os.path.exists(log_dir):
                 pattern = os.path.join(log_dir, "NanosWorldCore_*.log")
                 timestamp_files = glob.glob(pattern)
-                timestamp_files.sort(key=os.path.getmtime, reverse=True)
+                timestamp_files.sort(key=lambda path: (os.path.getmtime(path), os.path.basename(path)), reverse=True)
                 for filepath in timestamp_files:
                     if os.path.getsize(filepath) > 0:
                         return filepath, f"archived ({os.path.basename(filepath)})"

@@ -1,0 +1,49 @@
+=== Live E2E: Nanos World Middleware ===
+Platform: win32
+
+[1/5] Starting server (zero packages loaded)...
+[PASS] server start
+[2/5] Waiting for server_ready signal...
+[PASS] server_ready - wait_for exit 0
+[3/5] Starting light client...
+[PASS] client start
+[4/5] Waiting for client_connected signal...
+[PASS] client_connected - wait_for exit 0
+Spawning client #1: C:\Program Files (x86)\Steam\steamapps\common\nanos-world\NanosWorld.exe -NanosMiddlewareLaunch=b1740b32a6b948ac90fd9cfcb19681bf -playtest +connect 127.0.0.1:7777 -nullrhi -log (Timeout: 600s)
+[client] Disabling console QuickEdit via native monitor; avoid clicking/selecting text until protected. If frozen, press Enter/Escape or restart the client.
+Successfully spawned 1 client(s) with PIDs: [13904]
+Note: Clients take 5-15 seconds to connect to the server.
+[PASS] second context client start
+[PASS] distinct verified client PIDs
+Waiting for signals: client_connected (count >= 2) [timeout: 180s]...
+Signals satisfied: client_connected
+=== Runtime Signals ===
+Server process: RUNNING
+Log: C:\Users\alexa\Desktop\nanos\dev\aiserver\.logs\server_stdout.log
+Offline mode: ON
+server_started:      YES (at 2026-10-07 13:29:28)
+steam_connected:     YES (at 2026-10-07 13:29:30)
+server_ready:        YES
+clients_connected:   2 (at 2026-10-07 13:29:48) (Voltaism, Voltaism)
+clients_ready:       0 (at -)
+connections_total:    2
+[PASS] both clients connected
+Attempting graceful shutdown for client PID: 14684...
+Client PID 14684 exited.
+[PASS] stop first context
+[PASS] one client remains connected
+[PASS] second context identity remains alive
+[PASS] second context tracking unchanged
+[5/5] Stopping client, checking logs, stopping server...
+[PASS] client_disconnected - wait_for exit 0
+[PASS] client log available after stop - archived (NanosWorldCore_2026.10.07_11.54.01.log)
+[PASS] client log non-empty - C:\Users\alexa\AppData\Local\NanosWorld\Saved\Logs\NanosWorldCore_2026.10.07_11.54.01.log
+[PASS] no server processes remain
+[PASS] no client processes remain
+
+=== Live E2E finished ===
+Server log: C:\Users\alexa\Desktop\nanos\dev\aiserver\.logs\server_stdout.log
+Client log: C:\Users\alexa\AppData\Local\NanosWorld\Saved\Logs\NanosWorldCore_2026.10.07_11.54.01.log
+ALL CHECKS PASSED
+
+[cleanup] Stopping any remaining processes...

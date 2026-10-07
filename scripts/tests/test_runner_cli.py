@@ -36,7 +36,7 @@ class RunnerCliTests(unittest.TestCase):
     def test_server_start_exe(self):
         with patch("runner.server.start_server") as m:
             run_cli(["server", "start", "--exe", "/tmp/srv.sh"])
-        m.assert_called_once_with(timeout=300, offline=False, exe_path="/tmp/srv.sh", port=None, custom_settings=None, extra_args="")
+        m.assert_called_once_with(timeout=300, offline=False, exe_path=os.path.abspath("/tmp/srv.sh"), port=None, custom_settings=None, extra_args="")
 
     def test_server_start_with_port(self):
         with patch("runner.server.start_server") as m:
@@ -89,7 +89,7 @@ class RunnerCliTests(unittest.TestCase):
         m.assert_called_once_with("lua_run\nlocal x = 1\nprint(x)", wait_for=None, wait_timeout=120)
 
     def test_exec_file_flag(self):
-        with tempfile.NamedTemporaryFile("w", suffix=".lua", delete=False) as f:
+        with tempfile.NamedTemporaryFile("w", suffix=".lua", delete=False, newline="") as f:
             f.write("local a = 1\nlocal b = 2\nprint(a + b)")
             f_path = f.name
         try:
@@ -121,7 +121,7 @@ class RunnerCliTests(unittest.TestCase):
     def test_file_client_routing(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "script.lua")
-            with open(path, "w", encoding="utf-8") as script:
+            with open(path, "w", encoding="utf-8", newline="") as script:
                 script.write("return 1\n")
             with patch("runner.server.execute_command") as execute:
                 run_cli(["server", "exec", "--file", path, "client_lua_run", "2"])

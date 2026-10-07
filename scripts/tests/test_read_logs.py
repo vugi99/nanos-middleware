@@ -3,6 +3,7 @@
 
 import io
 import os
+import posixpath
 import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
@@ -121,7 +122,7 @@ class ResolveClientLogDirTests(SandboxTestCase):
                         self.assertEqual(read_logs.resolve_client_log_dir(), target)
 
     def test_users_scan_fallback(self):
-        with without_env('LOCALAPPDATA'):
+        with without_env('LOCALAPPDATA'), patch("read_logs.os.path.join", posixpath.join):
             with patch("read_logs.sys.platform", "linux"):
                 with patch("read_logs.os.path.exists", side_effect=self._fake_users_exists):
                     with patch("read_logs.os.listdir", return_value=["alexa", "other"]):
@@ -377,6 +378,6 @@ class CompletionFileTests(SandboxTestCase):
         path = Path('log.txt')
         path.write_text('old summary\n')
         offset = path.stat().st_size
-        with path.open('a') as stream:
+        with path.open('a', newline='') as stream:
             stream.write('new report path\n')
         self.assertEqual(read_logs.command_tail(path, offset), 'new report path\n')

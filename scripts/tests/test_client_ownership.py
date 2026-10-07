@@ -17,14 +17,21 @@ import runner
 import signals
 from support import SandboxTestCase
 
-
 MARKER = '-NanosMiddlewareLaunch=owned'
 IDENTITY = {'pid': 7, 'created': '2026-10-07T10:00:00Z',
-            'executable': r'C:\Games\NanosWorld.exe', 'command': MARKER}
+            'executable': r'C:\Games\NanosWorld-Win64-Shipping.exe', 'command': MARKER}
 ENTRY = {'pid': 7, 'identity': IDENTITY, 'launch_marker': MARKER}
 
 
 class WindowsSnapshotTests(unittest.TestCase):
+    def test_terminated_cim_record_is_removed_but_unknown_identity_is_preserved(self):
+        missing = {'pid': 7, 'created': IDENTITY['created'], 'executable': None, 'command': None}
+        result = SimpleNamespace(returncode=0, stdout=json.dumps([missing]))
+        for dead, expected in ((True, {}), (False, {7: missing})):
+            with patch('client_processes.subprocess.run', return_value=result), \
+                    patch('client_processes.exited', return_value=dead):
+                self.assertEqual(client_processes.snapshot(), expected)
+
     def test_success_and_empty_are_distinct_from_unavailable(self):
         for output, expected in ((json.dumps([IDENTITY]), {7: IDENTITY}), ('[]', {})):
             with patch('client_processes.subprocess.run', return_value=SimpleNamespace(returncode=0, stdout=output)) as run:
@@ -51,6 +58,15 @@ class WindowsSnapshotTests(unittest.TestCase):
 
 
 class ClientOwnershipTests(SandboxTestCase):
+    def test_legacy_launcher_record_recovers_tagged_shipping_game(self):
+        launcher = {**IDENTITY, 'pid': 42, 'executable': r'C:\Games\NanosWorld.exe'}
+        entry = {**ENTRY, 'pid': 42, 'identity': launcher, 'local_server': True}
+        client.save_clients_state([entry])
+        recovered = client.reconcile_attribution([entry], {7: IDENTITY})
+        self.assertEqual(recovered[0]['pid'], 7)
+        self.assertEqual(recovered[0]['identity'], IDENTITY)
+        self.assertTrue(recovered[0]['local_server'])
+
     def test_context_stop_leaves_other_context_and_untracked_clients(self):
         with patch.dict(os.environ, {'NANOS_CLIENT_CONTEXT': 'other'}):
             client.save_clients_state([ENTRY])
@@ -67,7 +83,7 @@ class ClientOwnershipTests(SandboxTestCase):
 
     def test_standalone_compatibility_and_context_validation(self):
         with patch.dict(os.environ, {'NANOS_CLIENT_CONTEXT': 'standalone'}):
-            self.assertEqual(client.clients_state_path(), '.logs/clients.json')
+            self.assertEqual(client.clients_state_path(), os.path.join('.logs', 'clients.json'))
         with patch.dict(os.environ, {'NANOS_CLIENT_CONTEXT': '../escape'}):
             with self.assertRaises(ValueError):
                 client.clients_state_path()

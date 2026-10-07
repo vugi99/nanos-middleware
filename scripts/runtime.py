@@ -8,6 +8,11 @@ import sys
 from pathlib import Path
 
 
+def hidden_process_options():
+    """Native console helpers must not flash windows during polling/cleanup."""
+    return {'creationflags': 0x08000000} if os.name == 'nt' else {}
+
+
 def workspace(explicit=None):
     if explicit:
         root = Path(explicit).expanduser().resolve()

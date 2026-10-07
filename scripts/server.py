@@ -164,7 +164,7 @@ def find_running_server_pids():
     tasklist_cmd = "tasklist.exe" if sys.platform != "win32" else "tasklist"
     try:
         cmd = [tasklist_cmd, "/FI", f"IMAGENAME eq {SERVER_EXE_WIN}", "/FO", "CSV", "/NH"]
-        res = subprocess.run(cmd, capture_output=True, errors="ignore")
+        res = subprocess.run(cmd, capture_output=True, errors="ignore", **runtime.hidden_process_options())
         if res.returncode == 0 and res.stdout:
             for row in csv.reader(io.StringIO(res.stdout.strip())):
                 if len(row) > 1 and row[1].isdigit():
@@ -260,7 +260,14 @@ def stop_server(force=False, target_pid=None):
             if sys.platform != "win32":
                 os.kill(pid, signal.SIGTERM)
             else:
-                subprocess.run([taskkill_cmd, "/PID", str(pid)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.run([taskkill_cmd, "/PID", str(pid)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **runtime.hidden_process_options())
+        except subprocess.CalledProcessError as exc:
+            if sys.platform != "win32":
+                print(f"Error stopping PID {pid}: {exc}")
+                return False
+            # Detached console servers cannot always accept taskkill's
+            # graceful window-close request. Continue to verified escalation.
+            print(f"Graceful shutdown unavailable for PID {pid}; checking for forced cleanup.")
         except (OSError, subprocess.SubprocessError) as exc:
             print(f"Error stopping PID {pid}: {exc}")
             return False
@@ -277,7 +284,7 @@ def stop_server(force=False, target_pid=None):
                 if sys.platform != "win32":
                     os.kill(pid, signal.SIGKILL)
                 else:
-                    subprocess.run([taskkill_cmd, "/F", "/T", "/PID", str(pid)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    subprocess.run([taskkill_cmd, "/F", "/T", "/PID", str(pid)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **runtime.hidden_process_options())
             except (OSError, subprocess.SubprocessError) as exc:
                 print(f"Error terminating PID {pid}: {exc}")
                 return False
@@ -746,7 +753,7 @@ def start_server(timeout=300, offline=False, exe_path=None, port=None, custom_se
         try:
             daemon = subprocess.Popen(
                 [sys.executable, os.path.abspath(__file__), "--daemon", str(server_pid)],
-                stdout=proc.stdin, stderr=daemon_log, start_new_session=True)
+                stdout=proc.stdin, stderr=daemon_log, start_new_session=True, **runtime.hidden_process_options())
             daemon_pid = daemon.pid
         except OSError as exc:
             proc.terminate()
@@ -800,7 +807,7 @@ def start_server(timeout=300, offline=False, exe_path=None, port=None, custom_se
         with open(os.path.join(".logs", "server_watcher.log"), "a", encoding="utf-8") as watcher_log:
             subprocess.Popen([sys.executable, os.path.abspath(__file__), "--watcher", str(server_pid),
                               str(timeout), state["instance_id"]], stdin=subprocess.DEVNULL,
-                             stdout=watcher_log, stderr=watcher_log, start_new_session=True)
+                             stdout=watcher_log, stderr=watcher_log, start_new_session=True, **runtime.hidden_process_options())
 
     return True
 

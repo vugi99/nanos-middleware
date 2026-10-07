@@ -13,6 +13,12 @@ from support import SandboxTestCase
 
 
 class RuntimeTests(SandboxTestCase):
+    def test_native_console_helpers_are_hidden(self):
+        with patch('runtime.os.name', 'nt'):
+            self.assertEqual(runtime.hidden_process_options(), {'creationflags': 0x08000000})
+        with patch('runtime.os.name', 'posix'):
+            self.assertEqual(runtime.hidden_process_options(), {})
+
     def test_workspace_resolves_from_nested_directory(self):
         Path('NanosWorldServer.sh').touch()
         root = Path.cwd()
