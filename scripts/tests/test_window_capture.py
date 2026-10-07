@@ -178,7 +178,7 @@ class CaptureWindowSelectionTests(SandboxTestCase):
         capture.capture_window("out.png", client_pid=8, frame=False)
         self.assertIs(call_host.call_args.args[0]["frame"], False)
         # The output path still goes through the host-platform translation.
-        windows_path.assert_called_once_with(Path(os.path.abspath("out.png")))
+        windows_path.assert_called_once_with(Path("out.png").resolve())
         capture.capture_window("out.png", client_pid=8)
         self.assertIs(call_host.call_args.args[0]["frame"], True)
         for bad in (0, 1, "yes", None):
@@ -193,7 +193,7 @@ class CaptureWindowSelectionTests(SandboxTestCase):
             capture.capture_window("out.jpg", client_pid=8)
         result = capture.capture_window("nested/deeper/shot.png", client_pid=8)
         self.assertTrue(os.path.isdir("nested/deeper"))
-        self.assertEqual(result["output"], os.path.abspath("nested/deeper/shot.png"))
+        self.assertEqual(result["output"], str(Path("nested/deeper/shot.png").resolve()))
 
 
 if __name__ == "__main__":
