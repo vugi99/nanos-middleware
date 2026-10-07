@@ -15,6 +15,7 @@ from pathlib import Path
 
 import client
 import runtime
+import windows_host
 
 
 class CaptureError(RuntimeError):
@@ -92,6 +93,11 @@ def _call_host(request, timeout, python_exe):
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= 120:
         raise CaptureError("Timeout must be between 0 and 120 seconds")
     request = {**request, "timeout": max(0.1, timeout - 2)}
+    if windows_host.available():
+        try:
+            return windows_host.request('capture', {'request': request, 'entries': _tracked_clients()}, timeout=timeout)
+        except windows_host.HostError as exc:
+            raise CaptureError(str(exc)) from exc
     script = Path(__file__).resolve().with_name("windows_capture_host.py")
     command = _python_command(python_exe) + [_windows_path(script)]
     try:

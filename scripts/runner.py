@@ -33,6 +33,7 @@ import server
 import signals
 import webui
 import window_capture
+import windows_host
 
 
 def dispatch_session_request(line, workspace):
@@ -143,6 +144,10 @@ def main(argv=None):
     parser.add_argument("--workspace", help="Stable server workspace (default: auto-detect)")
     parser.add_argument("--client-context", help="Client ownership context (default: NANOS_CLIENT_CONTEXT or standalone)")
     subparsers = parser.add_subparsers(dest="component", help="Component tool to run")
+    host_parser = subparsers.add_parser('host', help='Durable Windows host bridge for sandbox clients')
+    host_parser.add_argument('action', choices=['start', 'status', 'stop'])
+    host_parser.add_argument('--python-exe', help='Windows Python interpreter')
+    host_parser.add_argument('--exe', help='Client executable allowed by the bridge')
     session_parser = subparsers.add_parser("session", help="Keep one sandbox invocation alive; accept JSON-line argv/stdin requests")
     session_parser.add_argument("--request-file", help="Append-only JSONL requests inside the workspace")
     session_parser.add_argument("--response-file", help="Append-only JSONL replies inside the workspace")
@@ -278,6 +283,24 @@ def main(argv=None):
         client.client_context()
     except ValueError as exc:
         parser.error(str(exc))
+
+    if args.component == 'host':
+        try:
+            if args.action == 'start':
+                windows_host.start(args.python_exe, args.exe)
+            elif args.action == 'stop':
+                windows_host.request('shutdown', host=windows_host.endpoint(max_age=None))
+                print('Windows host bridge stopped; client processes and watchers retain ownership.')
+            else:
+                host = windows_host.endpoint()
+                print(json.dumps({'available': host is not None, 'host': {
+                    key: value for key, value in (host or {}).items() if key != 'token'}}))
+                if not windows_host.available():
+                    sys.exit(1)
+        except windows_host.HostError as exc:
+            print(f'CLIENT_HOST_UNAVAILABLE: {exc}')
+            sys.exit(1)
+        return
 
     if args.component == "session":
         if bool(args.request_file) != bool(args.response_file):
