@@ -14,7 +14,7 @@ from support import SandboxTestCase
 
 
 def process(pid=5, marker="-NanosMiddlewareLaunch=test", created="2026-10-07"):
-    return {"pid": pid, "created": created, "executable": r"C:\Games\NanosWorld.exe", "command": marker}
+    return {"pid": pid, "created": created, "executable": r"C:\Games\NanosWorld-Win64-Shipping.exe", "command": marker}
 
 
 def tracked(pid=5):
@@ -200,11 +200,23 @@ class StopClientsTests(SandboxTestCase):
                 patch("client.time.monotonic", side_effect=[0, 5]), patch("client.sys.platform", "linux"):
             self.assertFalse(client.stop_clients())
         self.assertEqual(run.call_count, 2)
-        self.assertEqual(run.call_args.args[0], ["taskkill.exe", "/F", "/PID", "5"])
+        self.assertEqual(run.call_args.args[0], ["taskkill.exe", "/F", "/T", "/PID", "5"])
         self.assertEqual(client.load_clients_state(), [tracked()])
 
 
 class ResolveRealClientPidTests(unittest.TestCase):
+    def test_shipping_child_selected_instead_of_tagged_launcher(self):
+        launcher = {**process(9), 'executable': r'C:\Games\NanosWorld.exe'}
+        with patch('client.client_processes.snapshot', return_value={9: launcher, 5: process()}), \
+                patch('client.time.monotonic', return_value=100):
+            self.assertEqual(client.resolve_real_client_pid([], '-NanosMiddlewareLaunch=test'), 5)
+
+    def test_launcher_only_is_not_a_verified_game(self):
+        launcher = {**process(9), 'executable': r'C:\Games\NanosWorld.exe'}
+        with patch('client.client_processes.snapshot', return_value={9: launcher}), \
+                patch('client.time.monotonic', side_effect=[100, 101, 111]), patch('client.time.sleep'):
+            self.assertIsNone(client.resolve_real_client_pid([], '-NanosMiddlewareLaunch=test'))
+
     def test_returns_marked_pid_among_unrelated_new_processes(self):
         with patch("client.client_processes.snapshot", return_value={5: process(), 9: process(9, "other")}), \
                 patch("client.time.monotonic", return_value=100):

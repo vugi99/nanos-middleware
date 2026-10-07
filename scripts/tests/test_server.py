@@ -44,7 +44,7 @@ class IsWslTests(unittest.TestCase):
 
         with patch("server.sys.platform", "linux"):
             with without_env("WSL_DISTRO_NAME"):
-                with patch("server.open", return_value=FakeFile()):
+                with patch("server.open", return_value=FakeFile()), patch("server.os.path.exists", return_value=True):
                     self.assertTrue(server.is_wsl())
 
     def test_false_on_plain_linux(self):
@@ -148,7 +148,7 @@ class StopServerTests(SandboxTestCase):
         os.makedirs(".logs", exist_ok=True)
         with open(server.PID_FILE, "w") as f:
             f.write("424242")
-        with patch("server.find_running_server_pids", side_effect=[[424242], []]):
+        with patch("server.sys.platform", "linux"), patch("server.find_running_server_pids", side_effect=[[424242], []]):
             with patch("server.os.kill") as kill:
                 with patch("server.time.sleep", lambda s: None):
                     with patch("server.time.monotonic", side_effect=[100.0, 100.5, 104.0]):
@@ -165,7 +165,7 @@ class StopServerTests(SandboxTestCase):
         os.makedirs(".logs", exist_ok=True)
         with open(server.PID_FILE, "w") as f:
             f.write("424242")
-        with patch("server.find_running_server_pids", side_effect=[[424242], [424242], [424242]]):
+        with patch("server.sys.platform", "linux"), patch("server.signal.SIGKILL", 9, create=True), patch("server.find_running_server_pids", side_effect=[[424242], [424242], [424242]]):
             with patch("server.os.kill") as kill:
                 with patch("server.time.sleep", lambda s: None):
                     with patch("server.time.monotonic", side_effect=[100.0, 100.5, 104.0]):
@@ -174,6 +174,28 @@ class StopServerTests(SandboxTestCase):
                             self.assertTrue(server.stop_server())
         self.assertEqual(kill.call_count, 2)
         self.assertIn("Forcing termination", out.getvalue())
+
+    def test_windows_graceful_failure_escalates_only_owned_pid(self):
+        os.makedirs('.logs', exist_ok=True)
+        with open(server.PID_FILE, 'w') as stream:
+            stream.write('424242')
+        with patch('server.sys.platform', 'win32'), \
+                patch('server.find_running_server_pids', side_effect=[[424242, 99], [424242, 99]]), \
+                patch('server.time.monotonic', side_effect=[100, 104]), \
+                patch('server.subprocess.run', side_effect=[subprocess.CalledProcessError(1, 'taskkill'), None]) as run:
+            self.assertTrue(server.stop_server())
+        self.assertEqual([call.args[0] for call in run.call_args_list],
+                         [['taskkill', '/PID', '424242'], ['taskkill', '/F', '/T', '/PID', '424242']])
+
+    def test_windows_inspection_or_launch_error_preserves_state(self):
+        os.makedirs('.logs', exist_ok=True)
+        with open(server.PID_FILE, 'w') as stream:
+            stream.write('424242')
+        with patch('server.sys.platform', 'win32'), \
+                patch('server.find_running_server_pids', return_value=[424242]), \
+                patch('server.subprocess.run', side_effect=OSError('unavailable')):
+            self.assertFalse(server.stop_server())
+        self.assertTrue(os.path.exists(server.PID_FILE))
 
 
 class ExecuteCommandTests(SandboxTestCase):

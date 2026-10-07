@@ -14,13 +14,13 @@ Internal Behaviors & Architecture:
     to the WSL2 VM IP automatically (e.g. 172.x.x.x) when spawned from WSL.
   - Launches use the canonical `+connect <ip>:<port>` argument form.
   - `subprocess.Popen` of a Windows exe from WSL returns the /init interop
-    wrapper PID, not the real NanosWorld.exe PID; the real PID is resolved using
+    wrapper PID, not the Shipping game PID; the game PID is resolved using
     a unique launch marker and Windows process identity for tracking/stopping.
 - Graceful Shutdown Mechanism:
   - On Windows: Uses EnumWindows and AttachConsole Win32 API calls.
   - On WSL/Linux: Invokes taskkill.exe /PID only for identity-verified owned clients.
   - Gives Unreal Engine up to 4 seconds to flush stdout/log buffers to disk and disconnect cleanly.
-  - Falls back to force termination (taskkill /F /PID) if client process fails to exit cleanly.
+  - Falls back to force termination (taskkill /F /T /PID) if client process fails to exit cleanly.
 - Tracks active spawned client PIDs in .logs/clients.json.
 """
 
@@ -30,13 +30,13 @@ import io
 import json
 import os
 import re
-import tempfile
-import uuid
-from functools import wraps
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+import uuid
+from functools import wraps
 
 import client_processes
 import runtime
@@ -171,16 +171,14 @@ def reconcile_attribution(entries, processes):
     """Recover unresolved launches once the owning Windows host is accessible."""
     changed = False
     for entry in entries:
-        if entry.get("attribution") != "unresolved" or not processes:
+        if not processes:
             continue
         marker = entry.get("launch_marker")
-        candidates = [identity for identity in processes.values() if marker and
-                      marker in (identity.get("command") or "") and
-                      identity.get("created") and identity.get("executable")]
-        if len(candidates) == 1:
+        candidates = client_processes.game_candidates(processes, marker)
+        if len(candidates) == 1 and (entry.get('pid') != candidates[0]['pid'] or entry.get('attribution') == 'unresolved'):
             identity = candidates[0]
             entry.update(pid=identity["pid"], identity=identity, attribution="verified",
-                         context=client_context(), local_server=False)
+                         context=client_context())
             changed = True
     if changed:
         save_clients_state(entries)
@@ -266,7 +264,7 @@ def stop_clients(target_pid=None, launch_marker=None):
             verified = client_processes.matches(entry, client_processes.snapshot())
             if verified is True:
                 print(f"Forcing taskkill for remaining client PID: {pid}...")
-                subprocess.run([taskkill, "/F", "/PID", str(pid)], capture_output=True, timeout=5)
+                subprocess.run([taskkill, "/F", "/T", "/PID", str(pid)], capture_output=True, timeout=5, **runtime.hidden_process_options())
                 verified = client_processes.matches(entry, client_processes.snapshot())
             if verified is False:
                 print(f"Client PID {pid} exited.")
@@ -356,11 +354,9 @@ def resolve_real_client_pid(prev_pids, launch_marker=None):
         processes = client_processes.snapshot()
         if processes is None:
             return None
-        candidates = [pid for pid, entry in processes.items() if pid not in prev_pids and
-                      launch_marker and launch_marker in (entry.get("command") or "") and
-                      entry.get("created") and entry.get("executable")]
+        candidates = client_processes.game_candidates(processes, launch_marker, prev_pids)
         if len(candidates) == 1:
-            return candidates[0]
+            return candidates[0]['pid']
         if len(candidates) > 1:
             return None
         time.sleep(0.5)
@@ -404,7 +400,7 @@ def start_health_monitor(pid, spawn_time):
                "--monitor", str(pid), str(spawn_time), window_capture._windows_path(output)]
         with open(output.with_suffix(".log"), "w", encoding="utf-8") as monitor_log:
             subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=monitor_log,
-                             stderr=monitor_log, start_new_session=True)
+                             stderr=monitor_log, start_new_session=True, **runtime.hidden_process_options())
         return True
     except Exception as exc:
         print(f"Warning: Native client health monitor unavailable: {exc}. "
@@ -425,7 +421,7 @@ def steam_running(exe_path):
     else:
         cmd = ["pgrep", "-x", "steam"]
     try:
-        result = subprocess.run(cmd, capture_output=True, errors="replace", timeout=5)
+        result = subprocess.run(cmd, capture_output=True, errors="replace", timeout=5, **runtime.hidden_process_options())
     except (OSError, subprocess.TimeoutExpired):
         return None
     if windows_host:
@@ -542,7 +538,8 @@ def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None
                         [sys.executable, os.path.abspath(__file__), "--watcher", str(client_pid), str(timeout), marker],
                         stdout=watcher_log_file,
                         stderr=watcher_log_file,
-                        start_new_session=True
+                        start_new_session=True,
+                        **runtime.hidden_process_options()
                     )
             except Exception as e:
                 print(f"Warning: Failed to launch timeout watcher for PID {client_pid}: {e}")

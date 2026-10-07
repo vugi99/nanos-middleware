@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import client
+import runtime
 
 
 class CaptureError(RuntimeError):
@@ -95,7 +96,7 @@ def _call_host(request, timeout, python_exe):
     command = _python_command(python_exe) + [_windows_path(script)]
     try:
         result = subprocess.run(command, input=json.dumps(request), capture_output=True,
-                                text=True, timeout=timeout, encoding="utf-8")
+                                text=True, timeout=timeout, encoding="utf-8", **runtime.hidden_process_options())
     except subprocess.TimeoutExpired as exc:
         raise CaptureError("Native window operation timed out; the target may be unresponsive") from exc
     except OSError as exc:
