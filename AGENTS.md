@@ -255,7 +255,9 @@ python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua client_lua
 python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua package run my-package
 
 # Execute a command, then block until a server log line matches a pattern
-# (e.g. wait for a long collider session to finish instead of sleep + logs polling):
+# (e.g. wait for a collider session to finish instead of sleep + logs polling):
+python3 nanos-middleware/scripts/runner.py server exec "collider ptest <package>" --wait-for "Testing Session Finished" --timeout 120
+# Alternatively, wait for the summary line:
 python3 nanos-middleware/scripts/runner.py server exec "collider ptest <package>" --wait-for "Summary:" --timeout 120
 
 # Key Console Commands for Agents:
@@ -273,13 +275,16 @@ python3 nanos-middleware/scripts/runner.py server stop
 > [!NOTE]
 > **`--wait-for` only matches lines logged *after* the command is issued.** The wait is anchored to the server log's size at command-issue time, so a pattern that already exists in the log (e.g. a previous run's `Summary:` line) can never end the wait early and make you misjudge whether the command actually completed.
 
+> [!WARNING]
+> **Never use `--wait-for "Finished in"`.** Collider outputs `=== Collider Testing Session Finished: <package> ===` followed by `Summary: <passes> passes, <errors> errors, <skips> skips`. It **never** outputs `"Finished in"` (a common external runner confusion). Waiting for nonexistent patterns will hang the runner until `--timeout` expires! Always use `--wait-for "Testing Session Finished"` or `--wait-for "Summary:"`.
+
 ### Running a Single Test File (fast iteration)
 
 For quick iteration you do **not** need a full `collider ptest` run. Run one test file directly:
 
 **Server-side** (a package's `Server/Tests/` or `Shared/Tests/` file):
 ```bash
-python3 nanos-middleware/scripts/runner.py server exec "collider testfile <pkg>/Server/Tests/MyTest.lua"
+python3 nanos-middleware/scripts/runner.py server exec "collider testfile <pkg>/Server/Tests/MyTest.lua" --wait-for "Testing Session Finished" --timeout 60
 ```
 The path must be package-qualified (`<pkg>/...` or `Packages/<pkg>/...`) — `collider testfile` loads the file relative to the **collider** package's searcher, so a bare `Server/Tests/MyTest.lua` would resolve to collider's own `Server/Tests/` folder, not the target package's.
 

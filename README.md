@@ -74,7 +74,7 @@ Run from the Nanos World Server root directory (the workspace root):
 python3 nanos-middleware/scripts/runner.py server start [--timeout 300] [--offline] [--exe PATH] [--port PORT] [--custom-settings "SETTINGS"] [--extra-args "ARGS"]
 python3 nanos-middleware/scripts/runner.py server status
 python3 nanos-middleware/scripts/runner.py server exec "<command>"  # e.g. "package reload all", lua_run, client_lua_run
-python3 nanos-middleware/scripts/runner.py server exec "<command>" --wait-for "Summary:" --timeout 120  # block until a log line matches
+python3 nanos-middleware/scripts/runner.py server exec "<command>" --wait-for "Testing Session Finished" --timeout 120  # block until test completion (or "Summary:")
 python3 nanos-middleware/scripts/runner.py server stop
 
 # Client lifecycle
@@ -645,10 +645,13 @@ Current local command markers are:
 
 | Command | Literal completion marker |
 | --- | --- |
-| `collider ptest <package>` | `Summary:` |
-| `collider testfile <package>/Server/Tests/<file>.lua` | `Summary:` |
+| `collider ptest <package>` | `Testing Session Finished` or `Summary:` |
+| `collider testfile <package>/Server/Tests/<file>.lua` | `Testing Session Finished` or `Summary:` |
 | `vnetbench <mode>` that writes a report | `[VNetBench] Report written to:` |
 | `package reload all` | Follow with `signals wait --client-ready`; no guessed log marker |
+
+> [!WARNING]
+> **Never use `--wait-for "Finished in"`.** Collider emits `=== Collider Testing Session Finished: <package> ===` and `Summary: <passes> passes, <errors> errors, <skips> skips`. It never outputs `"Finished in"` (a common external test runner misconception). Waiting for unlogged patterns will cause the runner to block until `--timeout` expires.
 
 A report's creation proves the command wrote the artifact; check its contents or
 test error count to determine whether the underlying work passed.
