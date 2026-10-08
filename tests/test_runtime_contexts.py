@@ -15,6 +15,10 @@ from nanos_middleware import Runtime, RuntimeContext, RuntimeError
 from nanos_middleware.runtime import _powershell, _write
 
 
+@unittest.skipIf(
+    os.name == "nt",
+    "POSIX runtime fixtures; native Windows scripts are tested separately",
+)
 class RuntimeTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="nm-", dir="/tmp")
@@ -58,6 +62,32 @@ for line in sys.stdin:
             if record and record.get("identity"):
                 runtime.stop_server(record)
         self.temp.cleanup()
+
+    def test_multiline_lua_preserves_source_and_refuses_console_batches(self):
+        runtime = self.runtimes[0]
+        runtime.start_server()
+        runtime.wait("server_ready", timeout=3)
+        cursor = runtime.execute('lua_run local value = "hello"\nreturn value')
+        runtime.wait("pattern", cursor=cursor, pattern="assert(load(", timeout=3)
+        self.assertNotIn("return value", runtime.logs(cursor))
+        with self.assertRaises(ValueError):
+            runtime.execute("players\nquit")
+
+    def test_heartbeat_errors_are_context_scoped_and_reset_on_reload(self):
+        a, b = self.runtimes
+        ra = a.start_server()
+        b.start_server()
+        a.wait("server_ready", timeout=3)
+        b.wait("server_ready", timeout=3)
+        with Path(ra["log"]).open("a") as stream:
+            stream.write("[middleware] Heartbeat: fixture (ID: 1) age=10.0\n")
+        self.assertEqual(a.signals()["client_errors"][0]["code"], "CLIENT_HUNG")
+        self.assertEqual(b.signals()["client_errors"], [])
+        with self.assertRaisesRegex(RuntimeError, "CLIENT_HUNG"):
+            a.wait("client_ready", timeout=0)
+        with Path(ra["log"]).open("a") as stream:
+            stream.write("[middleware] Readiness reset\n")
+        self.assertEqual(a.signals()["client_errors"], [])
 
     def test_two_roots_channels_and_staged_same_package_builds(self):
         cwd = os.getcwd()
@@ -224,7 +254,7 @@ for line in sys.stdin:
             patch("nanos_middleware.runtime.time.monotonic", side_effect=[0, 11]),
         ):
             with self.assertRaises(RuntimeError):
-                a.start_clients(1, 7001)
+                a.start_clients(1, 7001, skip_steam_check=True)
         record = a.owned_clients()[0]
         self.assertEqual(record["pid"], 234)
         self.assertEqual(a.process_status(record), "unknown")
@@ -501,7 +531,7 @@ for line in sys.stdin:
             ),
         ):
             with self.assertRaises(RuntimeError):
-                a.start_clients(1, 7001)
+                a.start_clients(1, 7001, skip_steam_check=True)
         record = a.owned_clients()[0]
         self.assertEqual(a.process_status(record), "unknown")
         self.assertTrue(record["ownership_uncertain"])

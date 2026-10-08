@@ -1,0 +1,52 @@
+=== Server E2E: Nanos World Middleware (server only) ===
+Platform: win32
+
+[1/6] Starting server (zero packages loaded)...
+[PASS] server start
+[2/6] Waiting for server_ready signal...
+[PASS] server_ready - wait_for exit 0
+[3/6] Checking signals state file...
+[PASS] signals.json written - .logs\signals.json
+[PASS] signals.json reports server running
+[PASS] signals.json reports server_ready
+[4/6] Checking server status...
+[PASS] server status reports RUNNING - Status: RUNNING (Instance: 8dfea1b0f4c64f40afa342fd044c9c05, Owner: {'launcher_pid': 15836, 'workspace': 'C:\\Users\\alexa\\Desktop\\nanos\\dev\\aiserver'}, State: C:\Users\alexa\Desktop\nanos\dev\ais
+[PASS] server status shows PID - pid 15312
+[PASS] cross-invocation instance discovery - Status: RUNNING (Instance: 8dfea1b0f4c64f40afa342fd044c9c05, Owner: {'launcher_pid': 15836, 'workspace': 'C:\\Users\\alexa\\Desktop\\nanos\\dev\\aiserver'}, State: C:\Users\alexa\Desktop\nanos\dev\ais
+[PASS] cross-invocation authenticated exec - === Command Output ('players') ===
+2026-10-07 13:32:35    INFO  CONSOLE: 'players'.
+2026-10-07 13:32:35    INFO  There is no Player connected.
+[PASS] file-based command completion - === Command Output ('chat file-completion-fixture') ===
+2026-10-07 13:32:36    INFO  CONSOLE: 'chat file-completion-fixture'.
+2026-10-07 13:32:36    CHAT  CONSOLE: file-completion-fixture
+[wait-for-fi
+[5/6] Executing built-in console commands via IPC...
+[PASS] server exec (players) - === Command Output ('players') ===
+2026-10-07 13:32:37    INFO  CONSOLE: 'players'.
+2026-10-07 13:32:37    INFO  There is no Player connected.
+[PASS] players reports no connected players - === Command Output ('players') ===
+2026-10-07 13:32:37    INFO  CONSOLE: 'players'.
+2026-10-07 13:32:37    INFO  There is no Player connected.
+[PASS] server exec (chat) - === Command Output ('chat server-e2e-marker-1791372758') ===
+2026-10-07 13:32:38    INFO  CONSOLE: 'chat server-e2e-marker-1791372758'.
+2026-10-07 13:32:38    CHAT  CONSOLE: server-e2e-marker-17913727
+[PASS] chat marker in server log
+[PASS] server exec (log_level 2) - === Command Output ('log_level 2') ===
+2026-10-07 13:32:39    INFO  CONSOLE: 'log_level 2'.
+2026-10-07 13:32:39 SUCCESS  The log level has been changed!
+[PASS] log_level change confirmed - === Command Output ('log_level 2') ===
+2026-10-07 13:32:39    INFO  CONSOLE: 'log_level 2'.
+2026-10-07 13:32:39 SUCCESS  The log level has been changed!
+[PASS] only the default map package loaded - 1 packages loaded
+[6/6] Stopping server...
+[PASS] server stop
+[PASS] no server processes remain
+[PASS] PID file removed
+[PASS] state file removed
+[PASS] token file removed
+
+=== Server E2E finished ===
+Server log: C:\Users\alexa\Desktop\nanos\dev\aiserver\.logs\server_stdout.log
+ALL CHECKS PASSED
+
+[cleanup] Stopping any remaining processes...

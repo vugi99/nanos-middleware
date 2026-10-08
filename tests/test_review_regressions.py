@@ -1,25 +1,27 @@
 """Recovery failures do not strand healthy owned runtimes."""
 
-import builtins
 import os
 import signal
 import subprocess
 import sys
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
-import test_runtime
+import test_runtime_contexts
 
 from nanos_middleware import RuntimeError
 from nanos_middleware.recovery import abandon_client
 from nanos_middleware.runtime import _read, _write
 
 
+@unittest.skipIf(
+    os.name == "nt",
+    "POSIX runtime fixtures; native Windows scripts are tested separately",
+)
 class ReviewRegressionTests(unittest.TestCase):
-    setUp = test_runtime.RuntimeTests.setUp
-    tearDown = test_runtime.RuntimeTests.tearDown
+    setUp = test_runtime_contexts.RuntimeTests.setUp
+    tearDown = test_runtime_contexts.RuntimeTests.tearDown
 
     def test_dead_helper_can_stop_verified_engine_without_touching_other_context(self):
         a, b = self.runtimes
@@ -84,7 +86,7 @@ class ReviewRegressionTests(unittest.TestCase):
             patch.object(a, "stop_clients", side_effect=RuntimeError("cleanup failed")),
         ):
             with self.assertRaises(ValueError) as error:
-                a.start_clients(2, 7001)
+                a.start_clients(2, 7001, skip_steam_check=True)
         self.assertIs(error.exception, launch_error)
         self.assertIn("cleanup failed", launch_error.__notes__[0])
         self.assertEqual(len(_read(a.clients_path)), 2)
@@ -182,19 +184,21 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertIn("clients_ready_total", snapshot)
         self.assertIn("server_started_at", snapshot)
 
-    def test_cache_detector_fails_closed_and_uses_supported_filter(self):
+    def test_cache_detector_preserves_unknown_host_inspection(self):
         scripts = Path(__file__).resolve().parents[1] / "scripts"
         with patch.object(sys, "path", [str(scripts), *sys.path]):
             import client
-        with patch(
-            "client.subprocess.run",
-            return_value=SimpleNamespace(returncode=1, stdout="", stderr="bad filter"),
+        cache = self.base / "saved/Packages"
+        cache.mkdir(parents=True)
+        with (
+            patch("read_logs.resolve_client_saved_dir", return_value=str(cache.parent)),
+            patch("client.client_processes.snapshot", return_value=None),
         ):
-            with self.assertRaisesRegex(builtins.RuntimeError, "inspect"):
-                client.find_running_client_pids()
-        result = SimpleNamespace(
-            returncode=0, stdout='"NanosWorldWebUIHelper.exe","123"', stderr=""
-        )
-        with patch("client.subprocess.run", return_value=result) as run:
+            self.assertIsNone(client.find_running_client_pids())
+            self.assertFalse(client.clear_client_cache(all_packages=True))
+        with (
+            patch("read_logs.resolve_client_saved_dir", return_value=str(cache.parent)),
+            patch("client.client_processes.snapshot", return_value={123: {}}),
+        ):
             self.assertEqual(client.find_running_client_pids(), [123])
-            self.assertIn("IMAGENAME eq NanosWorld*", run.call_args.args[0])
+            self.assertFalse(client.clear_client_cache(all_packages=True))

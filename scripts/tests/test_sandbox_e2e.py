@@ -179,8 +179,8 @@ class SandboxE2ETests(SandboxTestCase):
 
         with open(server.TOKEN_FILE, "w") as f:
             f.write("tampered-token")
-        ok, output = exec_until_ok("lua_run print(1)")
-        self.assertTrue(ok)
+        ok, output = exec_until_ok("lua_run print(1)", attempts=1)
+        self.assertFalse(ok)
         self.assertIn("Authentication failed", output)
 
         # Restore the correct token and the command goes through.

@@ -8,8 +8,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from nanos_middleware import Runtime, RuntimeContext
 
-runtime = Runtime(RuntimeContext(Path(sys.argv[1]), Path(sys.argv[2])))
 record = json.loads(sys.argv[3])
+runtime = Runtime(
+    RuntimeContext(
+        Path(sys.argv[1]),
+        Path(sys.argv[2]),
+        windows_host_dir=record.get("windows_host_dir"),
+    )
+)
 deadline = record["spawn_time"] + record["timeout"]
 while True:
     records = runtime.owned_clients()

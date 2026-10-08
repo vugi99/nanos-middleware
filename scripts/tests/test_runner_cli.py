@@ -5,6 +5,7 @@ import io
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
@@ -21,6 +22,12 @@ def run_cli(argv):
 
 
 class RunnerCliTests(unittest.TestCase):
+    def test_server_start_failure_exits_nonzero(self):
+        with patch("runner.server.start_server", return_value=False):
+            with self.assertRaises(SystemExit) as raised:
+                run_cli(["server", "start"])
+        self.assertEqual(raised.exception.code, 1)
+
     def test_server_start(self):
         with patch("runner.server.start_server") as m:
             run_cli(["server", "start", "--timeout", "10", "--offline"])
@@ -29,7 +36,7 @@ class RunnerCliTests(unittest.TestCase):
     def test_server_start_exe(self):
         with patch("runner.server.start_server") as m:
             run_cli(["server", "start", "--exe", "/tmp/srv.sh"])
-        m.assert_called_once_with(timeout=300, offline=False, exe_path="/tmp/srv.sh", port=None, custom_settings=None, extra_args="")
+        m.assert_called_once_with(timeout=300, offline=False, exe_path=os.path.abspath("/tmp/srv.sh"), port=None, custom_settings=None, extra_args="")
 
     def test_server_start_with_port(self):
         with patch("runner.server.start_server") as m:
@@ -76,6 +83,63 @@ class RunnerCliTests(unittest.TestCase):
             run_cli(["exec", "--wait-for", "ready", "client_lua_run", "print(2)"])
         m.assert_called_once_with("client_lua_run print(2)", wait_for="ready", wait_timeout=120)
 
+    def test_exec_multiline_arg(self):
+        with patch("runner.server.execute_command") as m:
+            run_cli(["exec", "lua_run\nlocal x = 1\nprint(x)"])
+        m.assert_called_once_with("lua_run\nlocal x = 1\nprint(x)", wait_for=None, wait_timeout=120)
+
+    def test_exec_file_flag(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".lua", delete=False, newline="") as f:
+            f.write("local a = 1\nlocal b = 2\nprint(a + b)")
+            f_path = f.name
+        try:
+            with patch("runner.server.execute_command") as m:
+                run_cli(["exec", "--file", f_path])
+            m.assert_called_once_with("lua_run local a = 1\nlocal b = 2\nprint(a + b)", wait_for=None, wait_timeout=120)
+        finally:
+            os.remove(f_path)
+
+    def test_exec_stdin_dash(self):
+        with patch("sys.stdin", io.StringIO("local a = 10\nprint(a)")):
+            with patch("runner.server.execute_command") as m:
+                run_cli(["exec", "--lua", "-"])
+        m.assert_called_once_with("lua_run local a = 10\nprint(a)", wait_for=None, wait_timeout=120)
+
+    def test_explicit_lua_stdin_preserves_command_like_source(self):
+        source = "lua_run = function() return 42 end\nlua_run()"
+        with patch("sys.stdin", io.StringIO(source)):
+            with patch("runner.server.execute_command") as execute:
+                run_cli(["exec", "--lua", "-"])
+        execute.assert_called_once_with("lua_run " + source, wait_for=None, wait_timeout=120)
+
+    def test_inline_lua_preserves_command_like_source(self):
+        source = "lua_run = function() return 42 end\nreturn lua_run()"
+        with patch("runner.server.execute_command") as execute:
+            run_cli(["exec", "--lua", source])
+        execute.assert_called_once_with("lua_run " + source, wait_for=None, wait_timeout=120)
+
+    def test_file_client_routing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "script.lua")
+            with open(path, "w", encoding="utf-8", newline="") as script:
+                script.write("return 1\n")
+            with patch("runner.server.execute_command") as execute:
+                run_cli(["server", "exec", "--file", path, "client_lua_run", "2"])
+        execute.assert_called_once_with("client_lua_run 2\nreturn 1\n", wait_for=None, wait_timeout=120)
+
+    def test_invalid_input_reports_cli_error(self):
+        for component in (["exec"], ["server", "exec"]):
+            for flags in (["--file", "/missing/middleware-script.lua"], ["--file", "unused", "-"], ["-"]):
+                with self.subTest(component=component, flags=flags):
+                    with patch("sys.stdin", io.StringIO("")):
+                        with patch("runner.server.execute_command") as execute:
+                            with redirect_stdout(io.StringIO()):
+                                with patch("sys.stderr", io.StringIO()):
+                                    with self.assertRaises(SystemExit) as error:
+                                        run_cli(component + flags)
+                    self.assertEqual(error.exception.code, 2)
+                    execute.assert_not_called()
+
     def test_server_stop(self):
         with patch("runner.server.stop_server"):
             with patch("runner.signals.collect_signals"):
@@ -88,14 +152,34 @@ class RunnerCliTests(unittest.TestCase):
     def test_client_start(self):
         with patch("runner.client.start_client") as m:
             run_cli(["client", "start", "--count", "2", "--full"])
-        m.assert_called_once_with(connect="127.0.0.1:7777", light=False, count=2, client_path=None, timeout=600, extra_args="")
+        m.assert_called_once_with(connect="127.0.0.1:7777", light=False, count=2, client_path=None, timeout=600, extra_args="", skip_steam_check=False)
 
     def test_client_start_extra_args(self):
         with patch("runner.client.start_client") as m:
             run_cli(["client", "start", "--extra-args", "-windowed -ResX=1280 -nosound"])
         m.assert_called_once_with(
-            connect="127.0.0.1:7777", light=True, count=1, client_path=None, timeout=600, extra_args="-windowed -ResX=1280 -nosound"
+            connect="127.0.0.1:7777", light=True, count=1, client_path=None, timeout=600, extra_args="-windowed -ResX=1280 -nosound", skip_steam_check=False
         )
+
+    def test_client_start_bypass(self):
+        with patch("runner.client.start_client", return_value=True) as launch:
+            run_cli(["client", "start", "--skip-steam-check"])
+        self.assertTrue(launch.call_args.kwargs["skip_steam_check"])
+
+    def test_client_start_failure_exits_nonzero(self):
+        with patch("runner.client.start_client", return_value=False), self.assertRaises(SystemExit) as raised:
+            run_cli(["client", "start"])
+        self.assertEqual(raised.exception.code, 1)
+
+    def test_standalone_client_start_failure_exits_nonzero(self):
+        with patch("runner.client.start_client", return_value=False), self.assertRaises(SystemExit) as raised:
+            runner.client.main(["start"])
+        self.assertEqual(raised.exception.code, 1)
+
+    def test_standalone_client_start_bypass(self):
+        with patch("runner.client.start_client", return_value=True) as launch:
+            runner.client.main(["start", "--skip-steam-check"])
+        self.assertTrue(launch.call_args.kwargs["skip_steam_check"])
 
     def test_client_stop(self):
         with patch("runner.client.stop_clients") as m:
@@ -148,6 +232,29 @@ class RunnerCliTests(unittest.TestCase):
                 with self.assertRaises(SystemExit) as cm:
                     runner.main()
         self.assertEqual(cm.exception.code, 1)
+
+    def test_signals_wait_aliases(self):
+        with patch("runner.signals.wait_for", return_value=0) as m:
+            with patch.object(
+                sys,
+                "argv",
+                ["runner.py", "signals", "wait", "--player-join", "--player-ready", "--player-leave"],
+            ):
+                with self.assertRaises(SystemExit) as cm:
+                    runner.main()
+        self.assertEqual(cm.exception.code, 0)
+        args = m.call_args[0]
+        self.assertEqual(
+            args[0],
+            {
+                "server_started": False,
+                "steam_connected": False,
+                "server_ready": False,
+                "client_connected": True,
+                "client_ready": True,
+                "client_disconnected": True,
+            },
+        )
 
     def test_signals_status(self):
         with patch("runner.signals.print_status"):
@@ -207,3 +314,32 @@ class RunnerCliSmokeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class NewLifecycleCliTests(unittest.TestCase):
+    def test_file_wait_is_dispatched_and_failure_exits_nonzero(self):
+        with patch('runner.server.execute_command', return_value=False) as execute:
+            with self.assertRaises(SystemExit) as exit_status:
+                run_cli(['exec', 'benchmark', '--wait-for-file', 'report.json', '--wait-for-file-max-age', '5'])
+        self.assertEqual(exit_status.exception.code, 1)
+        execute.assert_called_once_with('benchmark', wait_for=None, wait_timeout=120,
+                                       wait_for_file='report.json', wait_for_file_max_age=5.0)
+
+    def test_safe_force_stop_selector(self):
+        with patch('runner.server.stop_server', return_value=True) as stop, patch('runner.signals.collect_signals'):
+            run_cli(['server', 'stop', '--force', '--pid', '42'])
+        stop.assert_called_once_with(force=True, target_pid=42, kill=False, stale_session=False)
+
+    def test_immediate_kill_stop_selector(self):
+        with patch('runner.server.stop_server', return_value=True) as stop, patch('runner.signals.collect_signals'):
+            run_cli(['server', 'stop', '--force', '--kill', '--pid', '42'])
+        stop.assert_called_once_with(force=True, target_pid=42, kill=True, stale_session=False)
+
+    def test_stale_session_recovery_selector(self):
+        with patch('runner.server.stop_server', return_value=True) as stop, patch('runner.signals.collect_signals'):
+            run_cli(['server', 'stop', '--force', '--stale-session'])
+        stop.assert_called_once_with(force=True, target_pid=None, kill=False, stale_session=True)
+
+    def test_incompatible_wait_modes_are_usage_error(self):
+        with patch('runner.server.execute_command') as execute, self.assertRaises(SystemExit):
+            run_cli(['exec', 'benchmark', '--wait-for', 'Summary', '--wait-for-file', 'report.json'])
+        execute.assert_not_called()

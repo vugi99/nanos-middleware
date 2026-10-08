@@ -108,7 +108,7 @@ def get_server_log_path(fallback_latest=True):
             if os.path.exists(log_dir):
                 pattern = os.path.join(log_dir, "NanosWorldCore_*.log")
                 timestamp_files = glob.glob(pattern)
-                timestamp_files.sort(key=os.path.getmtime, reverse=True)
+                timestamp_files.sort(key=lambda path: (os.path.getmtime(path), os.path.basename(path)), reverse=True)
                 for filepath in timestamp_files:
                     if os.path.getsize(filepath) > 0:
                         return filepath, f"archived ({os.path.basename(filepath)})"
@@ -332,3 +332,43 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def file_stamp(path):
+    """Return a regular file's nanosecond mtime, or None if absent."""
+    from pathlib import Path
+    try:
+        target = Path(path)
+        return target.stat().st_mtime_ns if target.is_file() else None
+    except OSError:
+        return None
+
+
+def wait_for_file(path, timeout_seconds, initial_stamp=None, max_age=None, poll_interval=0.5):
+    """Wait for creation or an mtime advance relative to command issue."""
+    if max_age is not None and max_age < 0:
+        raise ValueError('File maximum age must be nonnegative')
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        stamp = file_stamp(path)
+        changed = stamp is not None and (initial_stamp is None or stamp > initial_stamp)
+        fresh = stamp is not None and (max_age is None or time.time() - stamp / 1e9 <= max_age)
+        if changed and fresh:
+            return True, str(path)
+        if time.monotonic() >= deadline:
+            return False, None
+        time.sleep(min(poll_interval, max(0, deadline - time.monotonic())))
+
+
+def command_tail(log_path, start_offset, lines=20):
+    """Bound timeout diagnostics to output produced after command issue."""
+    if not log_path:
+        return '(No current command log available)'
+    try:
+        with open(log_path, 'rb') as stream:
+            stream.seek(0, os.SEEK_END)
+            stream.seek(max(start_offset, stream.tell() - 16384))
+            text = stream.read(16384).decode('utf-8', errors='replace')
+        return ''.join(text.splitlines(keepends=True)[-lines:]) or '(No log output after command issue)'
+    except OSError as exc:
+        return f'(Command log unavailable: {exc})'
