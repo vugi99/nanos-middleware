@@ -33,6 +33,10 @@ from nanos_middleware.console import (  # noqa: E402
 )
 from nanos_middleware.console import format_console_command
 
+SIGKILL = getattr(signal, "SIGKILL", 9)
+if not hasattr(signal, "SIGKILL"):
+    signal.SIGKILL = SIGKILL
+
 SERVER_SCRIPT_LINUX = "NanosWorldServer.sh"
 SERVER_BIN_LINUX = "NanosWorldServer"
 SERVER_EXE_WIN = "NanosWorldServer.exe"
@@ -279,7 +283,7 @@ def stop_stale_session():
         print("Error: Session or server generation changed; state preserved.")
         return False
     try:
-        os.kill(pid, signal.SIGKILL)
+        os.kill(pid, SIGKILL)
     except OSError as exc:
         print(f"Error killing stale session PID {pid}: {exc}")
         return False
@@ -382,7 +386,7 @@ def stop_server(force=False, target_pid=None, kill=False, stale_session=False):
         for pid in remaining:
             try:
                 if sys.platform != "win32":
-                    os.kill(pid, signal.SIGKILL)
+                    os.kill(pid, SIGKILL)
                 else:
                     subprocess.run([taskkill_cmd, "/F", "/T", "/PID", str(pid)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **runtime.hidden_process_options())
             except (OSError, subprocess.SubprocessError) as exc:

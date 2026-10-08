@@ -194,10 +194,11 @@ class StopServerTests(SandboxTestCase):
         with open(server.PID_FILE, 'w') as stream:
             stream.write('424242')
         with patch('server.sys.platform', 'linux'), \
+                patch('server.signal.SIGKILL', 9, create=True), \
                 patch('server.find_running_server_pids', side_effect=[[424242], [424242], []]), \
                 patch('server.os.kill') as kill:
             self.assertTrue(server.stop_server(kill=True))
-        kill.assert_called_once_with(424242, server.signal.SIGKILL)
+        kill.assert_called_once_with(424242, server.SIGKILL)
         self.assertFalse(os.path.exists(server.PID_FILE))
 
     def test_kill_rejects_unverified_pid(self):
@@ -210,11 +211,12 @@ class StopServerTests(SandboxTestCase):
         with open(server.PID_FILE, 'w') as stream:
             stream.write('424242')
         with patch('server.sys.platform', 'linux'), \
+                patch('server.signal.SIGKILL', 9, create=True), \
                 patch('server.find_running_server_pids', return_value=[424242]), \
                 patch('server.time.monotonic', side_effect=[100, 100, 101, 105]), \
                 patch('server.os.kill') as kill:
             self.assertFalse(server.stop_server(kill=True))
-        kill.assert_called_once_with(424242, server.signal.SIGKILL)
+        kill.assert_called_once_with(424242, server.SIGKILL)
         self.assertTrue(os.path.exists(server.PID_FILE))
 
     def test_windows_inspection_or_launch_error_preserves_state(self):
@@ -250,7 +252,7 @@ class StaleSessionTests(SandboxTestCase):
             })
             with patch('server.runtime.port_conflicts', return_value=[]):
                 self.assertTrue(server.stop_server(force=True, stale_session=True))
-            self.assertEqual(proc.wait(timeout=5), -server.signal.SIGKILL)
+            self.assertEqual(proc.wait(timeout=5), -server.SIGKILL)
             self.assertFalse(Path(server.STATE_FILE).exists())
         finally:
             if proc.poll() is None:
