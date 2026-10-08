@@ -208,8 +208,104 @@ def save_session_token(token):
         f.write(token)
     os.chmod(TOKEN_FILE, 0o600)
 
-def stop_server(force=False, target_pid=None):
+def stop_stale_session():
+    """Recover an idle retained Linux session identified by server ownership."""
+    state = runtime.read_state()
+    if not state:
+        print("No stale tracked session found.")
+        return True
+    owner = state.get('owner', {})
+    current = runtime.owner_context()
+    if (not state.get('instance_id') or not state.get('process_identity')
+            or not owner.get('pid_namespace') or not owner.get('boot_id')
+            or owner['boot_id'] != current.get('boot_id')
+            or owner.get('workspace') != str(Path.cwd())):
+        print("Error: Cannot verify stale session ownership on this host; state preserved.")
+        return False
+    if runtime.port_conflicts(state.get('port')):
+        print("Error: Server ports are occupied; stop the server before recovering its session.")
+        return False
+    namespace_pids = []
+    sessions = []
+    runner_path = Path(__file__).with_name('runner.py').resolve()
+    for process in Path('/proc').glob('[0-9]*'):
+        try:
+            if os.readlink(process / 'ns/pid') != owner['pid_namespace']:
+                continue
+            pid = int(process.name)
+            namespace_pids.append(pid)
+            args = (process / 'cmdline').read_bytes().decode().strip('\0').split('\0')
+            cwd = Path(os.readlink(process / 'cwd'))
+            if is_server_cmdline(shlex.join(args)):
+                print("Error: Server is still running in the owning namespace; state preserved.")
+                return False
+            if len(args) < 3 or cwd != Path.cwd() or (cwd / args[1]).resolve() != runner_path:
+                continue
+            command = args[2:]
+            while len(command) >= 2 and command[0] in ('--workspace', '--client-context'):
+                command = command[2:]
+            if command and command[0] == 'session' and pid != os.getpid():
+                sessions.append((pid, runtime.identity(pid)))
+        except (OSError, UnicodeError, ValueError):
+            continue
+    if not namespace_pids:
+        print("Error: Owning namespace is not visible; run --stale-session from the host. State preserved.")
+        return False
+    if len(sessions) != 1 or not sessions[0][1]:
+        print("Error: Cannot uniquely verify the retained session; state preserved.")
+        return False
+    pid, identity = sessions[0]
+    try:
+        if int(identity) > int(state['process_identity']):
+            print("Error: Retained session is newer than the recorded server; state preserved.")
+            return False
+    except ValueError:
+        print("Error: Invalid recorded process identity; state preserved.")
+        return False
+    # Session commands execute in direct child workers. Do not interrupt one.
+    for child in namespace_pids:
+        try:
+            fields = Path(f'/proc/{child}/stat').read_text().rsplit(')', 1)[1].split()
+            if int(fields[1]) == pid and fields[0] != 'Z':
+                print("Error: Session has an active worker; state preserved.")
+                return False
+        except (OSError, ValueError, IndexError):
+            continue
+    if runtime.read_state().get('instance_id') != state.get('instance_id') or runtime.identity(pid) != identity:
+        print("Error: Session or server generation changed; state preserved.")
+        return False
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError as exc:
+        print(f"Error killing stale session PID {pid}: {exc}")
+        return False
+    deadline = time.monotonic() + 4
+    while runtime.identity(pid) == identity:
+        try:
+            if Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0] == 'Z':
+                break
+        except OSError:
+            break
+        if time.monotonic() >= deadline:
+            print("Error: Session did not exit; state preserved.")
+            return False
+        time.sleep(0.1)
+    if runtime.read_state().get('instance_id') != state.get('instance_id'):
+        print("Error: Server generation changed during cleanup; state preserved.")
+        return False
+    for path in (PID_FILE, STATE_FILE, TOKEN_FILE):
+        Path(path).unlink(missing_ok=True)
+    print(f"Killed stale middleware session PID {pid}; removed stale server tracking.")
+    return True
+
+
+def stop_server(force=False, target_pid=None, kill=False, stale_session=False):
     """Stop an owned instance or an explicitly selected, verified server."""
+    if stale_session:
+        if not force or target_pid is not None:
+            print("Error: --stale-session requires --force and cannot be combined with --pid.")
+            return False
+        return stop_stale_session()
     state = runtime.read_state()
     tracked_pid = state.get("pid")
     if not tracked_pid:
@@ -255,7 +351,7 @@ def stop_server(force=False, target_pid=None):
         return True
     print(f"Stopping NanosWorldServer (PIDs: {pids})...")
     taskkill_cmd = "taskkill.exe" if sys.platform != "win32" else "taskkill"
-    for pid in pids:
+    for pid in ([] if kill else pids):
         try:
             if sys.platform != "win32":
                 os.kill(pid, signal.SIGTERM)
@@ -271,7 +367,7 @@ def stop_server(force=False, target_pid=None):
         except (OSError, subprocess.SubprocessError) as exc:
             print(f"Error stopping PID {pid}: {exc}")
             return False
-    deadline = time.monotonic() + 4
+    deadline = time.monotonic() + (0 if kill else 4)
     while True:
         remaining = [pid for pid in pids if pid in find_running_server_pids()]
         if not remaining or time.monotonic() >= deadline:
@@ -288,6 +384,15 @@ def stop_server(force=False, target_pid=None):
             except (OSError, subprocess.SubprocessError) as exc:
                 print(f"Error terminating PID {pid}: {exc}")
                 return False
+        deadline = time.monotonic() + 4
+        while True:
+            remaining = [pid for pid in pids if pid in find_running_server_pids()]
+            if not remaining or time.monotonic() >= deadline:
+                break
+            time.sleep(0.1)
+        if remaining:
+            print(f"Error: Server PIDs still running after forced termination: {remaining}; state preserved.")
+            return False
     if tracked_pid in pids:
         for path in (PID_FILE, STATE_FILE, TOKEN_FILE):
             Path(path).unlink(missing_ok=True)
@@ -909,6 +1014,8 @@ def main(argv=None):
 
     stop_parser = subparsers.add_parser("stop", help="Stop the server")
     stop_parser.add_argument("--force", action="store_true", help="Recover a verified untracked server")
+    stop_parser.add_argument("--kill", action="store_true", help="Terminate immediately without graceful shutdown (combine with --force for recovery)")
+    stop_parser.add_argument("--stale-session", action="store_true", help="Kill the recorded idle middleware session and clear stale tracking (requires --force and Linux host visibility)")
     stop_parser.add_argument("--pid", type=int, help="Explicit verified server PID")
     subparsers.add_parser("status", help="Check server status")
 
@@ -937,7 +1044,7 @@ def main(argv=None):
                                wait_for_file=args.wait_for_file, wait_for_file_max_age=args.wait_for_file_max_age):
             sys.exit(1)
     elif args.command == "stop":
-        if not stop_server(force=args.force, target_pid=args.pid):
+        if not stop_server(force=args.force, target_pid=args.pid, kill=args.kill, stale_session=args.stale_session):
             sys.exit(1)
     elif args.command == "status":
         server_status()

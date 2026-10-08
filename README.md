@@ -614,6 +614,11 @@ python3 nanos-middleware/scripts/runner.py server stop
 python3 nanos-middleware/scripts/runner.py server stop --force
 # Target a known, verified server PID explicitly.
 python3 nanos-middleware/scripts/runner.py server stop --force --pid 1234
+# Kill a verified stale server immediately, skipping graceful shutdown.
+python3 nanos-middleware/scripts/runner.py server stop --force --kill --pid 1234
+# Recover the recorded idle middleware session after its server has exited.
+# Run from the Linux host if the session belongs to another sandbox namespace.
+python3 nanos-middleware/scripts/runner.py server stop --force --stale-session
 ```
 
 Default stop/start do not stop untracked servers. Recovery verifies the process
@@ -621,6 +626,14 @@ is a server executable or server script, rejects unrelated PIDs and reused
 tracked PIDs, and signals exact PIDs. If port owners are hidden or inaccessible,
 repeat recovery in the owning PID namespace/host with sufficient permissions.
 Avoid `pkill -f` patterns, which can match an agent's invoking shell.
+`--kill` sends SIGKILL on Linux or uses `taskkill /F /T` on Windows and confirms
+the server has exited before clearing its tracked state. It retains the same
+process verification and namespace checks as ordinary stopping; use the owning
+host context when the server is invisible inside an agent sandbox.
+`--stale-session` discovers the retained runner using the recorded namespace
+and workspace, kills that session, and clears stale server tracking. It refuses
+recovery while a server, occupied game port, or active session worker remains,
+and preserves state when host visibility or process ownership cannot be verified.
 
 ### Completion files and timeout diagnostics
 
