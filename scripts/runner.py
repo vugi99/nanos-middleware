@@ -177,6 +177,8 @@ def main(argv=None):
 
     server_stop = server_sub.add_parser("stop", help="Stop NanosWorldServer")
     server_stop.add_argument("--force", action="store_true", help="Recover a verified untracked server")
+    server_stop.add_argument("--kill", action="store_true", help="Terminate immediately without graceful shutdown (combine with --force for recovery)")
+    server_stop.add_argument("--stale-session", action="store_true", help="Kill the recorded idle middleware session and clear stale tracking (requires --force and Linux host visibility)")
     server_stop.add_argument("--pid", type=int, help="Explicit verified server PID")
     server_sub.add_parser("status", help="Check NanosWorldServer status")
 
@@ -386,7 +388,7 @@ def main(argv=None):
             if not server.execute_command(cmd_str, **execute_options):
                 sys.exit(1)
         elif args.action == "stop":
-            if not server.stop_server(force=args.force, target_pid=args.pid):
+            if not server.stop_server(force=args.force, target_pid=args.pid, kill=args.kill, stale_session=args.stale_session):
                 sys.exit(1)
             signals.collect_signals()
         elif args.action == "status":

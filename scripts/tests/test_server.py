@@ -5,8 +5,10 @@ import io
 import os
 import re
 import subprocess
+import sys
 import unittest
 from contextlib import redirect_stdout
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -165,10 +167,10 @@ class StopServerTests(SandboxTestCase):
         os.makedirs(".logs", exist_ok=True)
         with open(server.PID_FILE, "w") as f:
             f.write("424242")
-        with patch("server.sys.platform", "linux"), patch("server.signal.SIGKILL", 9, create=True), patch("server.find_running_server_pids", side_effect=[[424242], [424242], [424242]]):
+        with patch("server.sys.platform", "linux"), patch("server.signal.SIGKILL", 9, create=True), patch("server.find_running_server_pids", side_effect=[[424242], [424242], [424242], []]):
             with patch("server.os.kill") as kill:
                 with patch("server.time.sleep", lambda s: None):
-                    with patch("server.time.monotonic", side_effect=[100.0, 100.5, 104.0]):
+                    with patch("server.time.monotonic", side_effect=[100.0, 100.5, 104.0, 104.1]):
                         out = io.StringIO()
                         with redirect_stdout(out):
                             self.assertTrue(server.stop_server())
@@ -180,12 +182,40 @@ class StopServerTests(SandboxTestCase):
         with open(server.PID_FILE, 'w') as stream:
             stream.write('424242')
         with patch('server.sys.platform', 'win32'), \
-                patch('server.find_running_server_pids', side_effect=[[424242, 99], [424242, 99]]), \
-                patch('server.time.monotonic', side_effect=[100, 104]), \
+                patch('server.find_running_server_pids', side_effect=[[424242, 99], [424242, 99], [99]]), \
+                patch('server.time.monotonic', side_effect=[100, 104, 104.1]), \
                 patch('server.subprocess.run', side_effect=[subprocess.CalledProcessError(1, 'taskkill'), None]) as run:
             self.assertTrue(server.stop_server())
         self.assertEqual([call.args[0] for call in run.call_args_list],
                          [['taskkill', '/PID', '424242'], ['taskkill', '/F', '/T', '/PID', '424242']])
+
+    def test_kill_skips_graceful_shutdown(self):
+        os.makedirs('.logs', exist_ok=True)
+        with open(server.PID_FILE, 'w') as stream:
+            stream.write('424242')
+        with patch('server.sys.platform', 'linux'), \
+                patch('server.find_running_server_pids', side_effect=[[424242], [424242], []]), \
+                patch('server.os.kill') as kill:
+            self.assertTrue(server.stop_server(kill=True))
+        kill.assert_called_once_with(424242, server.signal.SIGKILL)
+        self.assertFalse(os.path.exists(server.PID_FILE))
+
+    def test_kill_rejects_unverified_pid(self):
+        with patch('server.find_running_server_pids', return_value=[]), patch('server.os.kill') as kill:
+            self.assertFalse(server.stop_server(force=True, target_pid=42, kill=True))
+        kill.assert_not_called()
+
+    def test_kill_preserves_state_when_process_remains(self):
+        os.makedirs('.logs', exist_ok=True)
+        with open(server.PID_FILE, 'w') as stream:
+            stream.write('424242')
+        with patch('server.sys.platform', 'linux'), \
+                patch('server.find_running_server_pids', return_value=[424242]), \
+                patch('server.time.monotonic', side_effect=[100, 100, 101, 105]), \
+                patch('server.os.kill') as kill:
+            self.assertFalse(server.stop_server(kill=True))
+        kill.assert_called_once_with(424242, server.signal.SIGKILL)
+        self.assertTrue(os.path.exists(server.PID_FILE))
 
     def test_windows_inspection_or_launch_error_preserves_state(self):
         os.makedirs('.logs', exist_ok=True)
@@ -196,6 +226,57 @@ class StopServerTests(SandboxTestCase):
                 patch('server.subprocess.run', side_effect=OSError('unavailable')):
             self.assertFalse(server.stop_server())
         self.assertTrue(os.path.exists(server.PID_FILE))
+
+
+class StaleSessionTests(SandboxTestCase):
+    def test_requires_explicit_force(self):
+        with patch('server.stop_stale_session') as recover:
+            self.assertFalse(server.stop_server(stale_session=True))
+            self.assertFalse(server.stop_server(force=True, stale_session=True, target_pid=42))
+        recover.assert_not_called()
+
+    @unittest.skipIf(IS_WINDOWS, 'Linux namespace recovery')
+    def test_discovers_and_kills_real_idle_session(self):
+        runner = str(Path(server.__file__).with_name('runner.py'))
+        proc = subprocess.Popen([sys.executable, runner, '--workspace', os.getcwd(), 'session'],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True)
+        try:
+            self.assertIn('"event": "ready"', proc.stdout.readline())
+            write_state_file(os.getcwd(), {
+                'instance_id': 'stale-session-test',
+                'process_identity': server.runtime.identity(proc.pid),
+                'owner': server.runtime.owner_context(),
+            })
+            with patch('server.runtime.port_conflicts', return_value=[]):
+                self.assertTrue(server.stop_server(force=True, stale_session=True))
+            self.assertEqual(proc.wait(timeout=5), -server.signal.SIGKILL)
+            self.assertFalse(Path(server.STATE_FILE).exists())
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.communicate(timeout=5)
+
+    def test_occupied_ports_preserve_state(self):
+        write_state_file(os.getcwd(), {
+            'instance_id': 'test', 'process_identity': '123',
+            'owner': server.runtime.owner_context(),
+        })
+        with patch('server.runtime.port_conflicts', return_value=[{'port': 7777}]), \
+                patch('server.os.kill') as kill:
+            self.assertFalse(server.stop_server(force=True, stale_session=True))
+        kill.assert_not_called()
+        self.assertTrue(Path(server.STATE_FILE).exists())
+
+    def test_invisible_namespace_preserves_state(self):
+        write_state_file(os.getcwd(), {
+            'instance_id': 'test', 'process_identity': '123',
+            'owner': dict(server.runtime.owner_context(), pid_namespace='pid:[invisible]'),
+        })
+        with patch('server.runtime.port_conflicts', return_value=[]), patch('server.os.kill') as kill:
+            self.assertFalse(server.stop_server(force=True, stale_session=True))
+        kill.assert_not_called()
+        self.assertTrue(Path(server.STATE_FILE).exists())
 
 
 class ExecuteCommandTests(SandboxTestCase):

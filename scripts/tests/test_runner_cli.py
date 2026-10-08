@@ -327,7 +327,17 @@ class NewLifecycleCliTests(unittest.TestCase):
     def test_safe_force_stop_selector(self):
         with patch('runner.server.stop_server', return_value=True) as stop, patch('runner.signals.collect_signals'):
             run_cli(['server', 'stop', '--force', '--pid', '42'])
-        stop.assert_called_once_with(force=True, target_pid=42)
+        stop.assert_called_once_with(force=True, target_pid=42, kill=False, stale_session=False)
+
+    def test_immediate_kill_stop_selector(self):
+        with patch('runner.server.stop_server', return_value=True) as stop, patch('runner.signals.collect_signals'):
+            run_cli(['server', 'stop', '--force', '--kill', '--pid', '42'])
+        stop.assert_called_once_with(force=True, target_pid=42, kill=True, stale_session=False)
+
+    def test_stale_session_recovery_selector(self):
+        with patch('runner.server.stop_server', return_value=True) as stop, patch('runner.signals.collect_signals'):
+            run_cli(['server', 'stop', '--force', '--stale-session'])
+        stop.assert_called_once_with(force=True, target_pid=None, kill=False, stale_session=True)
 
     def test_incompatible_wait_modes_are_usage_error(self):
         with patch('runner.server.execute_command') as execute, self.assertRaises(SystemExit):
