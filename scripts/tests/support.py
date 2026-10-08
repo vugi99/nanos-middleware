@@ -16,6 +16,7 @@ Sandboxing:
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -29,6 +30,8 @@ if SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, SCRIPTS_DIR)
 
 IS_WINDOWS = sys.platform.startswith("win")
+if not hasattr(signal, "SIGKILL"):
+    signal.SIGKILL = 9
 
 STUB_SERVER_SCRIPT = """#!/usr/bin/env bash
 # Nanos World server stub used by the middleware test suite.
