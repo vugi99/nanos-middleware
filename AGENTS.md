@@ -5,14 +5,7 @@ Python middleware for controlling the Nanos World Server and Client, executing c
 - **Entry point**: `nanos-middleware/scripts/runner.py`
 
 > [!NOTE]
-> When working inside `nanos-agent-tools`, agents should invoke the `nanos-middleware` skill (via the `skill` tool), which points to this file. This document is the single source of truth for the middleware's runtime operations.
-
-A multiline request beginning with `lua_run`, `client_lua_run [id]`, or
-`package run <package>` is one complete Lua script. Its source is encoded into a
-single console line and loaded in text mode with the execution environment.
-Use separate requests for a Lua script and subsequent console commands.
-Ordinary console files remain one command per line. `.lua` files contain raw Lua;
-other file types contain console commands unless `--lua` is supplied.
+> When working inside `nanos-agent-tools`, agents should invoke the `nanos-middleware` skill, which points to this file. This document is the single source of truth for the middleware's runtime operations.
 
 ## Operational Rules
 - **Agent sandbox sessions**: When tool calls have separate PID namespaces, start a persistent runner session before starting the server. Keep all Server commands in that same tool session; see [Agent Sandbox Sessions](#agent-sandbox-sessions). Windows host access is a separate prerequisite.
@@ -44,19 +37,16 @@ from a different namespace.
 
 1. Open one long-lived tool invocation:
    `python3 /absolute/path/to/nanos-middleware/scripts/runner.py --workspace /absolute/path/to/server session`.
-   With Codex `exec_command`, use `tty: true` and a short `yield_time_ms` so it
-   returns a running tool `session_id`. Keep this invocation open.
-2. Use `write_stdin` with that **same tool session_id** for every JSON request.
-   Finish each request with a newline. The JSON `id` correlates replies and is
-   different from the tool's `session_id`.
+   In agent environments supporting persistent background processes (e.g. bash interactive sessions or stdin pipes), keep this invocation open and retain its session/command handle.
+2. Send newline-terminated JSON requests to the process's standard input using that **same persistent session handle**. The JSON `id` correlates replies and is independent of the agent runner's process handle.
 3. Wait for the initial `{"event":"ready",...}` reply. Send `server start`,
    inspect its matching `event: "result"` and `exit_code`, then send the Server
    readiness wait. Only send dependent commands after the preceding result
    succeeds. A successful launch alone does not establish engine readiness.
-4. Run Server status, readiness, console commands and stop through this retained
-   invocation. Starting another `exec_command` for those operations creates
-   another namespace and loses the benefit. Filesystem reads can use separate
-   calls. Poll the retained invocation with `write_stdin` to collect output;
+4. Run Server status, readiness, console commands, and stop through this retained
+   invocation. Spawning a new isolated command for those operations creates
+   another namespace and loses the session benefit. Filesystem reads can use separate
+   calls. Poll or read stdout from the retained invocation to collect output;
    starting another runner process does not resume the session.
 5. Stop the processes started for the work before closing stdin. EOF exits the
    command loop without performing cleanup, and the sandbox supervisor may
@@ -89,7 +79,7 @@ Later tool invocations append newline-terminated JSON requests to the request
 file and read the response file for a matching `event: "result"` and unique `id`.
 Inspect its exit code before sending dependent work. Both paths must be inside
 the workspace: sandbox `/tmp` mounts may be private to each invocation. Stdin
-mode is preferable when `write_stdin` is available; file mode supplies the same
+mode is preferable when interactive standard input is available; file mode supplies the same
 request/result protocol without a held stdin descriptor. It still needs a live
 launching invocation and working Windows host access for Windows clients.
 
@@ -122,8 +112,8 @@ inspect the Windows host before classifying the failure.
 
 When Windows interoperability is unavailable inside the sandbox, use an
 allowed host execution context to run
-`python3 nanos-middleware/scripts/runner.py host start` from WSL once. With
-Codex, use `exec_command` with `sandbox_permissions: require_escalated` for this
+`python3 nanos-middleware/scripts/runner.py host start` from WSL once. When
+running inside a restricted sandbox, use an escalated host execution context or direct host shell for this
 bootstrap. The detached Windows Python bridge then handles Client launch,
 Steam/process inspection, stop, native windows, health monitoring and timeout
 watchers through authenticated files in `.logs/windows-host/`. Ordinary sandbox
@@ -248,17 +238,24 @@ python3 nanos-middleware/scripts/runner.py server exec "<command>"
 # Shortcut:
 python3 nanos-middleware/scripts/runner.py exec "<command>"
 
+### Multiline Lua & Script Execution
+A multiline request beginning with `lua_run`, `client_lua_run [id]`, or `package run <package>` is treated as one complete Lua script. Its source is encoded into a single console line and loaded in text mode with the execution environment. Use separate requests for a Lua script and subsequent console commands. Ordinary console files remain one command per line; `.lua` files contain raw Lua, while other file types contain console commands unless `--lua` is supplied.
+
+```bash
 # Multiline Lua: .lua files select lua_run automatically; '-' reads stdin.
 python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua
 python3 nanos-middleware/scripts/runner.py exec --lua - < /tmp/probe.lua
 python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua client_lua_run 1
 python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua package run my-package
+```
 
+### Running Tests & Commands
+```bash
 # Execute a command, then block until a server log line matches a pattern
 # (e.g. wait for a collider session to finish instead of sleep + logs polling):
-python3 nanos-middleware/scripts/runner.py server exec "collider ptest <package>" --wait-for "Testing Session Finished" --timeout 120
+python3 nanos-middleware/scripts/runner.py exec "collider ptest <package>" --wait-for "Testing Session Finished" --timeout 120
 # Alternatively, wait for the summary line:
-python3 nanos-middleware/scripts/runner.py server exec "collider ptest <package>" --wait-for "Summary:" --timeout 120
+python3 nanos-middleware/scripts/runner.py exec "collider ptest <package>" --wait-for "Summary:" --timeout 120
 
 # Key Console Commands for Agents:
 # - "package reload all" : Instantly reloads all Lua packages across server and client without restarting the server.
@@ -284,17 +281,21 @@ For quick iteration you do **not** need a full `collider ptest` run. Run one tes
 
 **Server-side** (a package's `Server/Tests/` or `Shared/Tests/` file):
 ```bash
-python3 nanos-middleware/scripts/runner.py server exec "collider testfile <pkg>/Server/Tests/MyTest.lua" --wait-for "Testing Session Finished" --timeout 60
+python3 nanos-middleware/scripts/runner.py exec "collider testfile Packages/<pkg>/Server/Tests/MyTest.lua" --wait-for "Testing Session Finished" --timeout 60
 ```
-The path must be package-qualified (`<pkg>/...` or `Packages/<pkg>/...`) — `collider testfile` loads the file relative to the **collider** package's searcher, so a bare `Server/Tests/MyTest.lua` would resolve to collider's own `Server/Tests/` folder, not the target package's.
+The path must be package-qualified with `Packages/<pkg>/...` — collider's path parser expects `Packages/` to resolve the owning package reliably. Bare paths like `Server/Tests/MyTest.lua` resolve to collider's own folder.
 
-**Client-side** (a package's `Client/Tests/` or `Shared/Tests/` file): the middleware only reaches the server console, so dispatch the file through `client_lua_run`:
+**Client-side** (a package's `Client/Tests/` or `Shared/Tests/` file):
 ```bash
 # First sync the latest files to the client (clients cache package Lua files):
-python3 nanos-middleware/scripts/runner.py server exec "package reload all"
+python3 nanos-middleware/scripts/runner.py exec "package reload all"
 python3 nanos-middleware/scripts/runner.py signals wait --client-ready --count 1 --timeout 90
 
-python3 nanos-middleware/scripts/runner.py server exec "client_lua_run Collider.RunTestFile('<pkg>/Client/Tests/MyClientTest.lua')"
+# Option A (Recommended): Use collider clientfile to run and aggregate test results:
+python3 nanos-middleware/scripts/runner.py exec "collider clientfile Packages/<pkg>/Client/Tests/MyClientTest.lua" --wait-for "Testing Session Finished" --timeout 60
+
+# Option B: Direct client evaluation via client_lua_run (requires agent-tools):
+python3 nanos-middleware/scripts/runner.py exec "client_lua_run Collider.RunTestFile('Packages/<pkg>/Client/Tests/MyClientTest.lua')"
 ```
 The client echoes back a pass/fail boolean; the per-file pass/error counts are logged to the client console (visible server-side via `clogs-bridge`, or `logs --target client` after a graceful `client stop`).
 
