@@ -225,9 +225,31 @@ def main(argv=None):
     signals_wait.add_argument("--server-started", action="store_true", help="Wait until the server log shows 'Server started!'")
     signals_wait.add_argument("--steam-connected", action="store_true", help="Wait until the server is connected to Steam")
     signals_wait.add_argument("--server-ready", action="store_true", help="Wait until the server is ready (started + Steam, or started in offline mode)")
-    signals_wait.add_argument("--client-connected", action="store_true", help="Wait until at least --count clients have connected to the server")
-    signals_wait.add_argument("--client-ready", action="store_true", help="Wait until at least --count clients are ready (packages loaded + local player available)")
-    signals_wait.add_argument("--client-disconnected", action="store_true", help="Wait until all connected clients have disconnected")
+    signals_wait.add_argument(
+        "--client-connected",
+        "--player-connected",
+        "--client-join",
+        "--player-join",
+        dest="client_connected",
+        action="store_true",
+        help="Wait until at least --count clients have connected to the server",
+    )
+    signals_wait.add_argument(
+        "--client-ready",
+        "--player-ready",
+        dest="client_ready",
+        action="store_true",
+        help="Wait until at least --count clients are ready (packages loaded + local player available)",
+    )
+    signals_wait.add_argument(
+        "--client-disconnected",
+        "--player-disconnected",
+        "--client-leave",
+        "--player-leave",
+        dest="client_disconnected",
+        action="store_true",
+        help="Wait until all connected clients have disconnected",
+    )
     signals_wait.add_argument("--count", type=int, default=1, help="Required number of connected clients (default: 1)")
     signals_wait.add_argument("--timeout", type=int, default=120, help="Timeout in seconds (default: 120)")
 

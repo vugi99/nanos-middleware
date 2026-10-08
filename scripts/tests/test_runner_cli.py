@@ -233,6 +233,29 @@ class RunnerCliTests(unittest.TestCase):
                     runner.main()
         self.assertEqual(cm.exception.code, 1)
 
+    def test_signals_wait_aliases(self):
+        with patch("runner.signals.wait_for", return_value=0) as m:
+            with patch.object(
+                sys,
+                "argv",
+                ["runner.py", "signals", "wait", "--player-join", "--player-ready", "--player-leave"],
+            ):
+                with self.assertRaises(SystemExit) as cm:
+                    runner.main()
+        self.assertEqual(cm.exception.code, 0)
+        args = m.call_args[0]
+        self.assertEqual(
+            args[0],
+            {
+                "server_started": False,
+                "steam_connected": False,
+                "server_ready": False,
+                "client_connected": True,
+                "client_ready": True,
+                "client_disconnected": True,
+            },
+        )
+
     def test_signals_status(self):
         with patch("runner.signals.print_status"):
             run_cli(["signals", "status"])
