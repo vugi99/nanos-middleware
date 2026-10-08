@@ -237,6 +237,7 @@ python3 nanos-middleware/scripts/runner.py server status
 python3 nanos-middleware/scripts/runner.py server exec "<command>"
 # Shortcut:
 python3 nanos-middleware/scripts/runner.py exec "<command>"
+```
 
 ### Multiline Lua & Script Execution
 A multiline request beginning with `lua_run`, `client_lua_run [id]`, or `package run <package>` is treated as one complete Lua script. Its source is encoded into a single console line and loaded in text mode with the execution environment. Use separate requests for a Lua script and subsequent console commands. Ordinary console files remain one command per line; `.lua` files contain raw Lua, while other file types contain console commands unless `--lua` is supplied.
