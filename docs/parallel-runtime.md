@@ -229,3 +229,17 @@ all recorded identities in client history. Delayed watchers refuse to stop or
 re-persist an abandoned record. For manager-owned contexts, stop the manager
 and use its offline session recovery command instead. No normal stop command
 automatically discards uncertain ownership.
+
+## Master workflow compatibility
+
+`Runtime.execute` accepts multiline Lua requests with `lua_run`, targeted `client_lua_run`, or `package run <name>` headers. The shared encoder preserves UTF-8 and line endings in one physical console command. Other multiline batches are rejected; send their commands separately. The standalone CLI also supports `--file`, stdin, `--lua`, completion-file waits and client/player signal aliases.
+
+New helpers advertise request-ID support. A failed console connection is retried once with the same authenticated ID; the helper returns the original checkpoint without repeating stdin delivery. It retains bounded replies/unknown-delivery tombstones for sixty seconds, and rejects expired retry requests before fresh dispatch. Old helpers receive no automatic replay. An unconfirmed result reports delivery unknown and requires log inspection. `--verbose` displays a retry. `stop_server(kill=True)` skips graceful engine shutdown after exact identity verification and still verifies owned-helper/group cleanup. Standalone `--force --pid` can select only its already-owned PID; untracked PID adoption and legacy `--stale-session` recovery are unavailable on this route.
+
+Standalone `--workspace` resolves the explicit root before installing the adapter. `--client-context NAME` selects a private `.logs/contexts/NAME` runtime; the default remains `.logs/standalone`. A `runner.py session` handle retains a sandbox invocation, while a manager handle owns an application runtime. Concurrent managed development always uses the manager route. Console sessions, source worktrees and manager handles are separate resources.
+
+Client records retain their server run ID. Readiness waits report stale-run disconnection, unavailable ownership, exited clients and session-scoped heartbeat hangs before timing out. They never infer a process-to-player mapping. Shared cache deletion fails closed if any Windows game is active or inspection is unavailable.
+
+For sandboxed WSL clients without direct Windows interoperability, an operator starts `runner.py --workspace <host-workspace> host start` outside the sandbox. Set `RuntimeContext.windows_host_dir` to that workspace's absolute `.logs/windows-host` directory; the manager exposes the same operator setting. The reusable package sends authenticated, bounded file requests without changing cwd or invoking local PowerShell. It supports launch, full process snapshots, pinned identity actions, Steam preflight and native client health monitoring. A configured but unavailable host never falls back to another launch path. Each runtime keeps its own launch intents, client identities and timeout watcher; the watcher retains the explicit bridge path across manager restarts. Bridge stop actions are limited to recorded identities inside the configured client installation. The operator must update the host script alongside the reusable API.
+
+Native host monitoring supplies crash/modal/Steam diagnostics and protects client console QuickEdit. Heartbeats supply game-thread hang evidence in both direct and bridge routes. Native monitoring without the bridge and native Windows server execution require separate verification. No new process-to-player attribution guarantee is introduced.

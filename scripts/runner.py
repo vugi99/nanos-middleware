@@ -21,14 +21,107 @@ Usage:
 
 import argparse
 import json
+import math
+import os
+import subprocess
 import sys
 
 import client
 import read_logs
+import runtime
 import server
 import signals
 import webui
 import window_capture
+import windows_host
+
+
+def dispatch_session_request(line, workspace):
+    """Run one bounded worker in the retained session's namespace."""
+    request_id = None
+    try:
+        request = json.loads(line)
+        if not isinstance(request, dict):
+            raise ValueError("Request must be an object with argv and optional id/stdin/timeout")
+        request_id = request.get("id")
+        argv = request.get("argv")
+        if not isinstance(argv, list) or not argv or not all(isinstance(arg, str) for arg in argv):
+            raise ValueError("argv must be a nonempty array of strings")
+        if argv == ["session-close"]:
+            return {"event": "result", "id": request_id, "exit_code": 0, "output": "Session closed; processes are not stopped.\n"}, True
+        if argv[0] == "session" or any(arg == "--workspace" or arg.startswith("--workspace=") for arg in argv):
+            raise ValueError("Session requests cannot nest sessions or change workspace")
+        stdin_text = request.get("stdin", "")
+        if not isinstance(stdin_text, str):
+            raise ValueError("stdin must be a string")
+        timeout = request.get("timeout", 180)
+        if isinstance(timeout, bool) or not isinstance(timeout, (float, int)) or not 0 < timeout <= 86400 or not math.isfinite(timeout):
+            raise ValueError("timeout must be a positive finite number of seconds (maximum 86400)")
+        completed = subprocess.run(
+            [sys.executable, os.path.abspath(__file__), "--workspace", workspace, *argv],
+            input=stdin_text, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace", cwd=workspace, timeout=timeout)
+        code, output = completed.returncode, completed.stdout
+    except subprocess.TimeoutExpired as exc:
+        code = 1
+        partial = exc.stdout or ""
+        if isinstance(partial, bytes):
+            partial = partial.decode("utf-8", errors="replace")
+        output = partial + "\nSESSION_WATCHDOG: request worker terminated; command delivery/completion may be unknown. Inspect logs before retrying.\n"
+    except (ValueError, TypeError) as exc:
+        code, output = 2, str(exc) + "\n"
+    except OSError as exc:
+        code, output = 1, str(exc) + "\n"
+    return {"event": "result", "id": request_id, "exit_code": code, "output": output}, False
+
+
+def run_session(workspace, input_stream=None):
+    """Keep the namespace alive; EOF/close do not implicitly stop processes."""
+    workspace = os.path.abspath(workspace)
+    stream = input_stream if input_stream is not None else sys.stdin
+    print(json.dumps({"event": "ready", "workspace": workspace}), flush=True)
+    for line in stream:
+        if not line.strip():
+            continue
+        reply, close = dispatch_session_request(line, workspace)
+        print(json.dumps(reply, ensure_ascii=False), flush=True)
+        if close:
+            break
+
+
+def resolve_command_input(cmd_args, file_path=None, force_lua=False):
+    """Resolves and combines command arguments, optional script file, and stdin input."""
+    if file_path and cmd_args and cmd_args[-1] == "-":
+        raise ValueError("--file and stdin input cannot be combined")
+    if file_path:
+        with open(file_path, "r", encoding="utf-8", newline="") as f:
+            content = f.read()
+        if cmd_args:
+            prefix = " ".join(cmd_args).strip()
+            command_str = f"{prefix}\n{content}"
+        else:
+            command_str = content
+    elif cmd_args == ["-"] or (cmd_args and cmd_args[-1] == "-"):
+        stdin_content = sys.stdin.read()
+        if len(cmd_args) > 1:
+            prefix = " ".join(cmd_args[:-1]).strip()
+            command_str = f"{prefix}\n{stdin_content}"
+        else:
+            command_str = stdin_content
+    elif cmd_args:
+        command_str = " ".join(cmd_args)
+    else:
+        command_str = ""
+
+    if force_lua or (file_path and file_path.lower().endswith(".lua")):
+        has_external_source = file_path or (cmd_args and cmd_args[-1] == "-")
+        has_explicit_header = has_external_source and cmd_args != ["-"] and server.LUA_COMMAND_HEADER.match(" ".join(cmd_args))
+        if not has_explicit_header:
+            command_str = f"lua_run {command_str}"
+
+    if not command_str.strip() or command_str.strip() == "lua_run":
+        raise ValueError("command input is empty")
+    return command_str
 
 
 def _normalize_argv(argv=None):
@@ -48,7 +141,17 @@ def _normalize_argv(argv=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Unified Nanos World Middleware Tooling")
+    parser.add_argument("--workspace", help="Stable server workspace (default: auto-detect)")
+    parser.add_argument("--client-context", help="Client ownership context (default: NANOS_CLIENT_CONTEXT or standalone)")
     subparsers = parser.add_subparsers(dest="component", help="Component tool to run")
+    host_parser = subparsers.add_parser('host', help='Durable Windows host bridge for sandbox clients')
+    host_parser.add_argument('action', choices=['start', 'status', 'stop'])
+    host_parser.add_argument('--python-exe', help='Windows Python interpreter')
+    host_parser.add_argument('--exe', help='Client executable allowed by the bridge')
+    session_parser = subparsers.add_parser("session", help="Keep one sandbox invocation alive; accept JSON-line argv/stdin requests")
+    session_parser.add_argument("--request-file", help="Append-only JSONL requests inside the workspace")
+    session_parser.add_argument("--response-file", help="Append-only JSONL replies inside the workspace")
+    session_parser.add_argument("--partial-timeout", type=float, default=30, help="Reject a trailing partial line after this many seconds without growth")
 
     # --- Server Subcommands ---
     server_parser = subparsers.add_parser("server", help="Server management")
@@ -63,17 +166,31 @@ def main(argv=None):
     server_start.add_argument("--extra-args", type=str, default="", help="Extra arbitrary CLI arguments to pass to NanosWorldServer (e.g. '--enable_unsafe_libs --map \"my-map\"')")
 
     server_exec = server_sub.add_parser("exec", help="Execute server console command")
-    server_exec.add_argument("cmd", nargs="+", help="Console command to execute")
-    server_exec.add_argument("--wait-for", type=str, default=None, help="After executing, block until a server log line matches this substring")
+    server_exec.add_argument("--verbose", action="store_true", help="Show IPC retry diagnostics")
+    server_exec.add_argument("cmd", nargs="*", help="Console command to execute")
+    server_exec.add_argument("--file", "-f", type=str, default=None, help="Execute commands or Lua code from a file")
+    server_exec.add_argument("--lua", "-l", action="store_true", help="Treat input as Lua source (default command: lua_run)")
+    server_exec.add_argument("--wait-for", type=str, default=None, help="After executing, wait for this literal substring (not a regex) in the server log")
+    server_exec.add_argument("--wait-for-file", help="Wait for a completion file to appear or advance its mtime")
+    server_exec.add_argument("--wait-for-file-max-age", type=float, help="Maximum age in seconds for the completion file")
     server_exec.add_argument("--timeout", type=int, default=120, help="Timeout in seconds for --wait-for (default: 120)")
 
-    server_sub.add_parser("stop", help="Stop NanosWorldServer")
+    server_stop = server_sub.add_parser("stop", help="Stop NanosWorldServer")
+    server_stop.add_argument("--force", action="store_true", help="Recover a verified untracked server")
+    server_stop.add_argument("--kill", action="store_true", help="Terminate immediately without graceful shutdown (combine with --force for recovery)")
+    server_stop.add_argument("--stale-session", action="store_true", help="Kill the recorded idle middleware session and clear stale tracking (requires --force and Linux host visibility)")
+    server_stop.add_argument("--pid", type=int, help="Explicit verified server PID")
     server_sub.add_parser("status", help="Check NanosWorldServer status")
 
     # --- Direct Exec Shortcut ---
     exec_parser = subparsers.add_parser("exec", help="Execute server console command")
-    exec_parser.add_argument("cmd", nargs="+", help="Console command to execute")
-    exec_parser.add_argument("--wait-for", type=str, default=None, help="After executing, block until a server log line matches this substring")
+    exec_parser.add_argument("--verbose", action="store_true", help="Show IPC retry diagnostics")
+    exec_parser.add_argument("cmd", nargs="*", help="Console command to execute")
+    exec_parser.add_argument("--file", "-f", type=str, default=None, help="Execute commands or Lua code from a file")
+    exec_parser.add_argument("--lua", "-l", action="store_true", help="Treat input as Lua source (default command: lua_run)")
+    exec_parser.add_argument("--wait-for", type=str, default=None, help="After executing, wait for this literal substring (not a regex) in the server log")
+    exec_parser.add_argument("--wait-for-file", help="Wait for a completion file to appear or advance its mtime")
+    exec_parser.add_argument("--wait-for-file-max-age", type=float, help="Maximum age in seconds for the completion file")
     exec_parser.add_argument("--timeout", type=int, default=120, help="Timeout in seconds for --wait-for (default: 120)")
 
     # --- Client Subcommands ---
@@ -81,18 +198,20 @@ def main(argv=None):
     client_sub = client_parser.add_subparsers(dest="action", help="Client action")
 
     client_start = client_sub.add_parser("start", help="Start NanosWorld client(s)")
-    client_start.add_argument("--connect", type=str, default="127.0.0.1:7777", help="Server address (default: 127.0.0.1:7777)")
-    client_start.add_argument("--light", action="store_true", default=True, help="Enable lightweight mode (-nullrhi -log)")
+    client_start.add_argument("--connect", type=str, default="127.0.0.1:7777", help="Server address to join (default: 127.0.0.1:7777)")
+    client_start.add_argument("--light", "--lightweight", action="store_true", default=True, help="Enable lightweight mode (-nullrhi -log)")
     client_start.add_argument("--full", action="store_false", dest="light", help="Disable lightweight mode (full graphics)")
     client_start.add_argument("--count", type=int, default=1, help="Number of clients to spawn (default: 1)")
     client_start.add_argument("--timeout", type=int, default=600, help="Auto-stop timeout in seconds (default: 600)")
     client_start.add_argument("--exe", type=str, default=None, help="Custom path to NanosWorld.exe")
+    client_start.add_argument("--skip-steam-check", action="store_true", help="Bypass Steam preflight for mock/custom environments")
     client_start.add_argument("--extra-args", type=str, default="", help="Extra CLI arguments to pass to NanosWorld client(s) (e.g. '-windowed -ResX=1280 -ResY=720 -nosound')")
 
     client_stop = client_sub.add_parser("stop", help="Stop NanosWorld client(s)")
     client_stop.add_argument("--pid", type=int, default=None, help="Specific PID to stop (default: all)")
 
-    client_sub.add_parser("status", help="Check NanosWorld client status")
+    client_status = client_sub.add_parser("status", help="Check NanosWorld client status")
+    client_status.add_argument("--verbose", action="store_true", help="Show all historical auto-stop notes")
 
     client_cache_clear = client_sub.add_parser("cache-clear", help="Clear a package's client-side cache so deletions sync on next join")
     client_cache_clear.add_argument("--package", type=str, default=None, help="Package name to clear (e.g. collider)")
@@ -108,9 +227,31 @@ def main(argv=None):
     signals_wait.add_argument("--server-started", action="store_true", help="Wait until the server log shows 'Server started!'")
     signals_wait.add_argument("--steam-connected", action="store_true", help="Wait until the server is connected to Steam")
     signals_wait.add_argument("--server-ready", action="store_true", help="Wait until the server is ready (started + Steam, or started in offline mode)")
-    signals_wait.add_argument("--client-connected", action="store_true", help="Wait until at least --count clients have connected to the server")
-    signals_wait.add_argument("--client-ready", action="store_true", help="Wait until at least --count clients are ready (packages loaded + local player available)")
-    signals_wait.add_argument("--client-disconnected", action="store_true", help="Wait until all connected clients have disconnected")
+    signals_wait.add_argument(
+        "--client-connected",
+        "--player-connected",
+        "--client-join",
+        "--player-join",
+        dest="client_connected",
+        action="store_true",
+        help="Wait until at least --count clients have connected to the server",
+    )
+    signals_wait.add_argument(
+        "--client-ready",
+        "--player-ready",
+        dest="client_ready",
+        action="store_true",
+        help="Wait until at least --count clients are ready (packages loaded + local player available)",
+    )
+    signals_wait.add_argument(
+        "--client-disconnected",
+        "--player-disconnected",
+        "--client-leave",
+        "--player-leave",
+        dest="client_disconnected",
+        action="store_true",
+        help="Wait until all connected clients have disconnected",
+    )
     signals_wait.add_argument("--count", type=int, default=1, help="Required number of connected clients (default: 1)")
     signals_wait.add_argument("--timeout", type=int, default=120, help="Timeout in seconds (default: 120)")
 
@@ -138,7 +279,7 @@ def main(argv=None):
     windows_sub = windows_parser.add_subparsers(dest="action", required=True)
     for action in ("list", "screenshot"):
         action_parser = windows_sub.add_parser(action)
-        action_parser.add_argument("--pid", type=int, help="Tracked client PID (Shipping process when available)")
+        action_parser.add_argument("--pid", type=int, help="Tracked client game PID")
         action_parser.add_argument("--timeout", type=float, default=15)
         if action == "screenshot":
             action_parser.add_argument("--hwnd", type=lambda value: int(value, 0), help="Window handle from windows list")
@@ -149,6 +290,59 @@ def main(argv=None):
             action_parser.add_argument("--output", required=True, help="PNG file path")
 
     args = parser.parse_args(_normalize_argv(argv))
+    for name in ("file", "exe"):
+        value = getattr(args, name, None)
+        if value and value != "-":
+            setattr(args, name, os.path.abspath(value))
+    if getattr(args, "wait_for_file_max_age", None) is not None and args.wait_for_file_max_age < 0:
+        parser.error("--wait-for-file-max-age must be nonnegative")
+    try:
+        os.chdir(runtime.workspace(args.workspace))
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
+
+    if args.client_context is not None:
+        os.environ["NANOS_CLIENT_CONTEXT"] = args.client_context
+    try:
+        client.client_context()
+    except ValueError as exc:
+        parser.error(str(exc))
+
+    if __name__ == "__main__":
+        from standalone import install
+        install()
+
+    if args.component == 'host':
+        try:
+            if args.action == 'start':
+                windows_host.start(args.python_exe, args.exe)
+            elif args.action == 'stop':
+                windows_host.request('shutdown', host=windows_host.endpoint(max_age=None))
+                print('Windows host bridge stopped; client processes and watchers retain ownership.')
+            else:
+                host = windows_host.endpoint()
+                print(json.dumps({'available': host is not None, 'host': {
+                    key: value for key, value in (host or {}).items() if key != 'token'}}))
+                if not windows_host.available():
+                    sys.exit(1)
+        except windows_host.HostError as exc:
+            print(f'CLIENT_HOST_UNAVAILABLE: {exc}')
+            sys.exit(1)
+        return
+
+    if args.component == "session":
+        if bool(args.request_file) != bool(args.response_file):
+            session_parser.error("--request-file and --response-file must be supplied together")
+        if args.request_file:
+            import session_transport
+            try:
+                session_transport.run_file_session(os.getcwd(), args.request_file, args.response_file,
+                                                   dispatch_session_request, args.partial_timeout)
+            except (OSError, ValueError) as exc:
+                session_parser.error(str(exc))
+        else:
+            run_session(os.getcwd())
+        return
 
     if args.component in ("webui", "windows"):
         try:
@@ -169,7 +363,7 @@ def main(argv=None):
 
     if args.component == "server":
         if args.action == "start":
-            success = server.start_server(
+            started = server.start_server(
                 timeout=args.timeout,
                 offline=args.offline,
                 exe_path=args.exe,
@@ -177,13 +371,28 @@ def main(argv=None):
                 custom_settings=args.custom_settings,
                 extra_args=args.extra_args,
             )
-            if not success:
+            if not started:
                 sys.exit(1)
         elif args.action == "exec":
-            if not server.execute_command(" ".join(args.cmd), wait_for=args.wait_for, wait_timeout=args.timeout):
+            if not args.cmd and not getattr(args, "file", None):
+                server_exec.error("the following arguments are required: cmd (or --file)")
+            try:
+                cmd_str = resolve_command_input(args.cmd, file_path=args.file, force_lua=args.lua)
+            except (OSError, UnicodeError, ValueError) as error:
+                server_exec.error(str(error))
+            execute_options = {"wait_for": args.wait_for, "wait_timeout": args.timeout}
+            if args.verbose:
+                execute_options["verbose"] = True
+            if args.wait_for_file:
+                execute_options.update(wait_for_file=args.wait_for_file, wait_for_file_max_age=args.wait_for_file_max_age)
+            if args.wait_for_file_max_age is not None and not args.wait_for_file:
+                server_exec.error("--wait-for-file-max-age requires --wait-for-file")
+            if args.wait_for and args.wait_for_file:
+                server_exec.error("Choose --wait-for or --wait-for-file")
+            if not server.execute_command(cmd_str, **execute_options):
                 sys.exit(1)
         elif args.action == "stop":
-            if not server.stop_server():
+            if not server.stop_server(force=args.force, target_pid=args.pid, kill=args.kill, stale_session=args.stale_session):
                 sys.exit(1)
             signals.collect_signals()
         elif args.action == "status":
@@ -192,27 +401,42 @@ def main(argv=None):
             server_parser.print_help()
 
     elif args.component == "exec":
-        if not server.execute_command(" ".join(args.cmd), wait_for=args.wait_for, wait_timeout=args.timeout):
+        if not args.cmd and not getattr(args, "file", None):
+            exec_parser.error("the following arguments are required: cmd (or --file)")
+        try:
+            cmd_str = resolve_command_input(args.cmd, file_path=args.file, force_lua=args.lua)
+        except (OSError, UnicodeError, ValueError) as error:
+            exec_parser.error(str(error))
+        execute_options = {"wait_for": args.wait_for, "wait_timeout": args.timeout}
+        if args.verbose:
+            execute_options["verbose"] = True
+        if args.wait_for_file:
+            execute_options.update(wait_for_file=args.wait_for_file, wait_for_file_max_age=args.wait_for_file_max_age)
+        if args.wait_for_file_max_age is not None and not args.wait_for_file:
+            exec_parser.error("--wait-for-file-max-age requires --wait-for-file")
+        if args.wait_for and args.wait_for_file:
+            exec_parser.error("Choose --wait-for or --wait-for-file")
+        if not server.execute_command(cmd_str, **execute_options):
             sys.exit(1)
 
     elif args.component == "client":
         if args.action == "start":
-            success = client.start_client(
+            if not client.start_client(
                 connect=args.connect,
                 light=args.light,
                 count=args.count,
                 client_path=args.exe,
                 timeout=args.timeout,
                 extra_args=args.extra_args,
-            )
-            if not success:
+                skip_steam_check=args.skip_steam_check,
+            ):
                 sys.exit(1)
         elif args.action == "stop":
             if not client.stop_clients(target_pid=args.pid):
                 sys.exit(1)
             signals.collect_signals()
         elif args.action == "status":
-            client.client_status()
+            client.client_status(verbose=args.verbose)
         elif args.action == "cache-clear":
             if not client.clear_client_cache(package_name=args.package, all_packages=args.all):
                 sys.exit(1)
@@ -236,10 +460,11 @@ def main(argv=None):
             signals_parser.print_help()
 
     elif args.component == "logs":
+        if not server.find_running_server_pids():
+            print("Instance: " + runtime.unavailable_message())
         if args.clean:
             read_logs.clean_logs()
         elif args.list:
-            import os
             print("=== Server Log ===")
             server_log, s_status = read_logs.get_server_log_path()
             if server_log and os.path.exists(server_log):
@@ -263,6 +488,4 @@ def main(argv=None):
         parser.print_help()
 
 if __name__ == "__main__":
-    from standalone import install
-    install()
     main()

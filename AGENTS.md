@@ -5,13 +5,16 @@ Python middleware for controlling the Nanos World Server and Client, executing c
 - **Entry point**: `nanos-middleware/scripts/runner.py`
 
 > [!NOTE]
-> When working inside `nanos-agent-tools`, agents should invoke the `nanos-middleware` skill (via the `skill` tool), which points to this file. This document is the single source of truth for the middleware's runtime operations.
+> When working inside `nanos-agent-tools`, agents should invoke the `nanos-middleware` skill, which points to this file. This document is the single source of truth for the middleware's runtime operations.
 
 Read [the explicit runtime/operator guide](docs/parallel-runtime.md) for API contracts, fresh reload checkpoints, staged worktree builds, ownership/failure rules, cache limitations and a complete standalone workflow. Independent user sessions do not require delegation; NAT worktrees, manager staging/ports and middleware runtime contexts have separate responsibilities.
 
 ## Operational Rules
+- **Agent sandbox sessions**: When tool calls have separate PID namespaces, start a persistent runner session before starting the server. Keep all Server commands in that same tool session; see [Agent Sandbox Sessions](#agent-sandbox-sessions). Windows host access is a separate prerequisite.
 - **Never Use Random Wait Times**: Do **NOT** guess arbitrary sleep/wait durations after starting the server or clients. Always block on deterministic runtime signals via `runner.py signals wait` (see [Signal-Based Waiting](#signal-based-waiting-replaces-random-waits)). Signals are detected from the server log by the middleware, not by timing guesses.
 - **Client Boot Time**: Clients take 5-15 seconds to boot and connect to the server. Wait for the `client_connected` signal (`signals wait --client-connected`) instead of a fixed sleep before checking server logs or performing tests.
+- **Client restart diagnosis**: Local client launch records carry the server instance ID. A changed instance produces `DISCONNECTED (server restarted)` in `client status` and fails client-ready/connected waits with `CLIENT_DISCONNECTED` and the `client stop` then `client start` recovery hint. Process liveness remains separate. Multi-client PID-to-player mapping and remote server connections are unknown; do not infer individual readiness from roster counts. Auto-stop notes are bounded; use `client status --verbose` for the full history.
+- **Clients Never Reconnect After a Server Restart**: A client connects exactly once, at launch, through the game's `+connect <host>:<port>` command line. Nothing re-issues it: there is no reconnect API in the middleware or the engine, and a running client process cannot be attached to another server. After any `server start`, previously tracked clients stay alive but disconnected — `client status` reports a disconnected connection state, and readiness waits fail with `CLIENT_DISCONNECTED`. Recover by restarting them: `client stop`, then `client start --count N`, then wait for `client_ready` again. A relaunched client receives a **new, higher player ID** (IDs are never reused), so re-read `list_players` before any `client_lua_run <id>` or other ID-targeted command.
 - **Client Log Reading (last resort, single-client only)**: Unreal Engine buffers client-side log writes in memory, so client log files are frequently **0 bytes or incomplete** while a client runs, and reading them does **not** work for multiple concurrent clients at all. A graceful `client stop` forces a flush, so a **single** client's log is usually complete and readable after `client stop` (a force-kill still loses buffered output). **Prefer server-side log capture** (`clogs-bridge`) or `client_lua_run` round-trips (which echo results back to the server console) for client diagnostics; use `logs --target client` only as a last resort, and only for a single client after a graceful stop.
 - **Explicit Contexts & Targeted Stopping**: Parallel runtimes use `nanos_middleware.Runtime(RuntimeContext(root, state_dir))`. Standalone `runner.py` replaces only its own `.logs/standalone/` server. Stop requires exact process identity; never stop every Nanos process or adopt an unrelated PID. Manager sessions obtain ports from the manager.
 - **Offline Mode Required for Multiple Local Clients**: Steam authenticates a single client per account per machine, so spawning more than one client on the same computer (`client start --count 2`) makes the additional client(s) fail to connect. Start the server with `--offline` (`runner.py server start --offline`) so every local client can connect.
@@ -25,6 +28,140 @@ Read [the explicit runtime/operator guide](docs/parallel-runtime.md) for API con
   Steam launch options can also add `-playtest` outside the middleware, so account for configured launch options when diagnosing app ID behavior.
 - **`middleware` Is Mandatory for NAT Runtime Work**: Load `Packages/middleware/` in the server's `Config.toml` `[game].packages`. It supplies the client readiness handshake used by `signals wait --client-ready` and the agent WebUI inspection bridge.
 - **`agent-tools` Is Optional, Highly Recommended**: Load it for its `lua_run` / `client_lua_run` diagnostics. Client readiness and WebUI commands work without it. Dynamic Lua and JavaScript evaluation grant arbitrary execution privileges; use these development packages only on trusted development and testing servers.
+
+The explicit runtime guide describes shared multiline encoding, deduplicated IPC retries, completion-file waits, owned immediate shutdown, current client health signals and the operator-configured Windows bridge. Legacy untracked-PID/session recovery is not available through the standalone adapter; preserve uncertain ownership and use operator recovery.
+
+## Agent Sandbox Sessions
+
+Use this workflow when separate tool calls report `INACCESSIBLE or stale tracked
+instance`, or a server launched in one call disappears in the next. Start the
+session before starting a new server; it cannot adopt an inaccessible process
+from a different namespace.
+
+1. Open one long-lived tool invocation:
+   `python3 /absolute/path/to/nanos-middleware/scripts/runner.py --workspace /absolute/path/to/server session`.
+   In agent environments supporting persistent background processes (e.g. bash interactive sessions or stdin pipes), keep this invocation open and retain its session/command handle.
+2. Send newline-terminated JSON requests to the process's standard input using that **same persistent session handle**. The JSON `id` correlates replies and is independent of the agent runner's process handle.
+3. Wait for the initial `{"event":"ready",...}` reply. Send `server start`,
+   inspect its matching `event: "result"` and `exit_code`, then send the Server
+   readiness wait. Only send dependent commands after the preceding result
+   succeeds. A successful launch alone does not establish engine readiness.
+4. Run Server status, readiness, console commands, and stop through this retained
+   invocation. Spawning a new isolated command for those operations creates
+   another namespace and loses the session benefit. Filesystem reads can use separate
+   calls. Poll or read stdout from the retained invocation to collect output;
+   starting another runner process does not resume the session.
+5. Stop the processes started for the work before closing stdin. EOF exits the
+   command loop without performing cleanup, and the sandbox supervisor may
+   terminate descendants when the tool invocation ends.
+
+Example requests, sent **one at a time after inspecting each reply**:
+
+```json
+{"id":"start","argv":["server","start","--offline","--timeout","600"]}
+{"id":"ready","argv":["signals","wait","--server-ready","--timeout","30"]}
+{"id":"exec","argv":["exec","list_players"]}
+{"id":"stop","argv":["server","stop"]}
+```
+
+If the CLI session is unavailable in an older checkout, keep one interactive
+shell invocation alive and send ordinary runner commands through its stdin.
+This is the same namespace/lifetime workaround. Test the execution context
+before changing versions; rollback alone does not solve namespace isolation.
+
+### File transport when stdin is unavailable
+
+Use a retained long-running invocation of:
+
+```bash
+python3 nanos-middleware/scripts/runner.py --workspace /absolute/path/to/server session \
+  --request-file .logs/agent-requests.jsonl --response-file .logs/agent-responses.jsonl
+```
+
+Later tool invocations append newline-terminated JSON requests to the request
+file and read the response file for a matching `event: "result"` and unique `id`.
+Inspect its exit code before sending dependent work. Both paths must be inside
+the workspace: sandbox `/tmp` mounts may be private to each invocation. Stdin
+mode is preferable when interactive standard input is available; file mode supplies the same
+request/result protocol without a held stdin descriptor. It still needs a live
+launching invocation and working Windows host access for Windows clients.
+
+Requests run sequentially in worker processes in the retained namespace. Each
+has a 180-second watchdog, adjustable with the request's JSON `timeout` field;
+set it above any command `--timeout`. A watchdog returns `SESSION_WATCHDOG` and
+permits later requests to run; it does not prove that an engine command stopped.
+Stop owned processes explicitly before sending
+`{"id":"close","argv":["session-close"]}` or closing stdin.
+
+Do not truncate/replace active stream files or reuse request IDs. Partial lines
+wait for completion; after 30 seconds without growth, `PARTIAL_REQUEST` rejects
+the trailing fragment (null ID). Append a newline before submitting more work.
+Malformed complete lines return errors without stopping the stream. On restart,
+the response `.cursor` resumes consumption; in-flight requests return
+`SESSION_INTERRUPTED` with unknown delivery and are never replayed. Readers must
+ignore unrelated IDs and tolerate a damaged trailing response or duplicate
+interruption diagnostics. See [file session contract](README.md#file-sessions-for-tools-without-writable-stdin)
+for examples, locking, checkpoints and reader recovery.
+
+### Windows clients from a Server session
+
+A persistent Linux session fixes Server lifetime and namespace continuity. It
+cannot restore Windows interoperability. Errors such as
+`WSL ... UtilBindVsockAnyPort ... socket failed 1`, failed host process queries,
+or a launcher falling back to a short-lived wrapper PID mean Windows host
+access needs diagnosis. A wrapper exit alone does not establish that a real
+Windows client crashed. Check the owned client through a context that can
+inspect the Windows host before classifying the failure.
+
+When Windows interoperability is unavailable inside the sandbox, use an
+allowed host execution context to run
+`python3 nanos-middleware/scripts/runner.py host start` from WSL once. When
+running inside a restricted sandbox, use an escalated host execution context or direct host shell for this
+bootstrap. The detached Windows Python bridge then handles Client launch,
+Steam/process inspection, stop, native windows, health monitoring and timeout
+watchers through authenticated files in `.logs/windows-host/`. Ordinary sandbox
+commands select a healthy bridge automatically, including retained sessions.
+This is the preferred recovery for `UtilBindVsockAnyPort ... socket failed 1`;
+do not repeatedly attempt direct Windows launches in that sandbox. The bridge
+survives Linux runner exits and sandbox disposal; bootstrap it again after
+Windows/WSL restarts or explicit `host stop`. Use `host status` to check readiness.
+It requires Windows Python and allows only the client executable selected at
+bootstrap (`host start --exe PATH`); use `host stop` before changing it. Keep
+Server commands and `signals wait --client-ready` in the retained Server
+session. Read the client launch result before waiting for a
+Client; after connection and after `package reload all`, require a fresh
+Client-ready signal before sending Client Lua or tests. Files shared between
+contexts do not imply shared process visibility.
+
+Run the manual WSL live regression from a retained sandbox invocation after
+bootstrap: `python3 -u nanos-middleware/scripts/tests/wsl_e2e.py --require-blocked-interop`.
+It verifies the actual socket failure, readiness, native window inspection, two
+ownership contexts, isolated stopping, and Windows timeout/monitor survival
+after the Linux launchers exit. It aborts for active/inaccessible runtimes,
+temporarily loads only `middleware`, restores `Config.toml`, and cleans up its
+owned clients and server. Omit the flag when testing unrestricted WSL. This
+suite complements the native Windows `live_e2e.py` suite.
+
+Confirm `STEAM_NOT_RUNNING` before asking the user to start Steam. An
+unavailable query or WSL socket error is not that confirmation. Preserve
+inaccessible state and use the owning context for recovery; do not delete state
+or force-stop a guessed PID. Protocol details and cleanup behavior are in
+[README: Agent tool sessions](README.md#agent-tool-sessions).
+
+For independent clients, select `--client-context <name>` before the runner
+subcommand or set `NANOS_CLIENT_CONTEXT`; retain that context for status, stop,
+signals and native window commands. Session workers and timeout watchers inherit
+it. The default remains `standalone`. See [client ownership contexts](README.md#client-ownership-contexts).
+Windows host inspection is required before launch. `CLIENT_HOST_UNAVAILABLE`
+blocks launch; `CLIENT_PID_UNRESOLVED` after spawn means the real client may still
+be running, and the recorded wrapper PID must never be stopped as a game PID.
+Stops require a matching launch marker, executable and creation time. Legacy
+PID-only records require manual host verification. Never infer ownership from a
+process name or an empty tracking file.
+
+Issue #23's survival guarantee requires a durable broker outside a disposable
+sandbox. Retained sessions do not survive destruction of their namespace; keep
+the session alive and preserve inaccessible state for diagnosis.
 
 ## Agent Behavior & Error Handling
 
@@ -40,11 +177,54 @@ If the Nanos World client fails to start because `NanosWorld.exe` is missing or 
 - **Do Not Halt as Fatal**: Do not treat a missing client as a fatal pipeline failure.
 - **Ask User**: Inform the user that the client executable was not found, explain that client testing is optional, and ask the user how to proceed (e.g., provide a custom path via `--exe`, skip client execution, or run the client manually).
 
+### Steam Not Running / Client Launch Blocked
+`client start` checks for Steam before spawning any clients. Windows clients,
+including those launched through WSL, require `steam.exe` on the Windows host;
+native Linux custom clients check the exact `steam` process name. Missing Steam
+returns `STEAM_NOT_RUNNING` and exit code 1, preventing the "Please launch Steam
+first" modal and subsequent connection timeout. An unavailable or timed-out
+process query prints `STEAM_CHECK_UNAVAILABLE` and permits launch. The native
+monitor checks tracked client window titles and child text for a Steam-required
+dialog and reports `STEAM_NOT_RUNNING` through readiness failure diagnostics.
+
+- Ask the user to start Steam when its absence is confirmed by the process
+  check or the client's Steam-required dialog. An unavailable check alone does
+  not establish absence.
+- If useful work can continue without the client, tell the user and continue it.
+- If the remaining work requires the client, stop and wait for the user to start Steam.
+- Do not launch Steam automatically or wait for client readiness after a failed launch.
+- Use `client start --skip-steam-check` only for mock/custom environments or a manually verified prerequisite when process inspection is unavailable. The bypass does not remove the game's Steam requirement.
+- If the sandbox cannot access Windows process/window APIs, report that host
+  control is unavailable; closing/opening Steam will not repair that visibility.
+- For per-invocation PID namespaces, follow [Agent Sandbox Sessions](#agent-sandbox-sessions); keep the Server session and Windows host-access diagnosis separate.
+
 ### Server Not Working / Failures
 If the Nanos World Server fails to start, crashes, exits prematurely, or fails command execution via the IPC daemon:
 - **Collect Error Logs**: Retrieve process output, warnings, and server logs via `python3 nanos-middleware/scripts/runner.py logs --target server`.
 - **Show Error Messages & Warnings**: Display all captured error messages, warnings, and log excerpts clearly to the user.
 - **Ask User**: Ask the user how they want to proceed (e.g., troubleshoot configuration issues, restart the server, inspect full log files, or proceed without server execution).
+
+### Client Instability, Hangs, and Crash Modes
+Clients on Windows can encounter specific crash and freeze conditions that AI agents and middleware must recognize:
+
+1. **Unreal Fatal Error Modal Hang (Full Client)**:
+   - When a full client encounters an unhandled exception, assertion failure, or GPU crash, Unreal Engine typically does **not** exit immediately. Instead, it displays a modal message box (`Fatal error!` or `The UE5-... Game has crashed and will close`) and suspends its main thread.
+   - **Symptom**: The client PID remains listed as "running" in Windows Task Manager and `.logs/clients.json`, but the game is completely frozen, no network packets are sent, and `signals wait --client-ready` hangs until timeout. The process only terminates when a user manually clicks "OK" on the error dialog.
+   - **Remediation**: Middleware window enumeration (`windows_capture_host.py`) can scan top-level windows for modal dialogs (`#32770` or title matching `Fatal error`) or child processes like `CrashReportClient.exe` to fail fast and notify the agent immediately.
+
+2. **Windows Console QuickEdit Mode Hang (Light Client / `-log`)**:
+   - When running a client with a console window (default for lightweight clients or `-log`), clicking or selecting text inside the Windows command prompt window activates **QuickEdit / Mark Mode**.
+   - **Symptom**: Windows conhost.exe suspends all console I/O on the calling thread. In Unreal Engine, this freezes the main or logging thread indefinitely until a key (e.g. Enter or Escape) is pressed inside the console window.
+   - **Remediation**: The native health monitor disables QuickEdit with `SetConsoleMode` on each client console, without changing registry defaults. If protection is unavailable, launch output warns against selection. `CLIENT_HUNG` includes the Enter/Escape/restart recovery hint.
+
+3. **Light Client (`-nullrhi`) Render Pipeline Crashes**:
+   - Lightweight debugging clients run with `-nullrhi`, disabling the GPU rendering backend to conserve system resources.
+   - **Symptom**: Any engine or package feature that assumes an active RHI without null checks (e.g. tyre marks, certain decal projections, post-processing traces, or GPU particle emitters) causes an immediate null-pointer dereference (`0xC0000005` Access Violation) and crashes the client.
+   - **Remediation**: Restrict light clients to non-rendering test suites (headless logic, networking, RPCs, WebUI DOM). Use `--full` whenever testing visual or vehicle/tyre-mark subsystems.
+
+4. **Crash Detection & Fast-Fail Strategy**:
+   - Client connected/ready waits check native monitor snapshots and server-measured heartbeat age before accepting readiness. The Windows monitor polls process trees/windows every 0.5s and retains process handles to capture crash exit codes. Missing client ticks for more than eight seconds produce `CLIENT_HUNG`; exits and modals produce `CLIENT_EXITED`/`CLIENT_CRASHED`. Each failure aborts the wait with structured diagnostics and recent server log context.
+   - Native monitoring requires Windows Python; without it, liveness fallback reports death with an unavailable exit code. Heartbeats require an updated companion `middleware` package. A successful readiness wait returns immediately; it does not supervise later gameplay. Server-only and disconnect waits tolerate client exits.
 
 ## Middleware Commands
 
@@ -60,10 +240,26 @@ python3 nanos-middleware/scripts/runner.py server status
 python3 nanos-middleware/scripts/runner.py server exec "<command>"
 # Shortcut:
 python3 nanos-middleware/scripts/runner.py exec "<command>"
+```
 
+### Multiline Lua & Script Execution
+A multiline request beginning with `lua_run`, `client_lua_run [id]`, or `package run <package>` is treated as one complete Lua script. Its source is encoded into a single console line and loaded in text mode with the execution environment. Use separate requests for a Lua script and subsequent console commands. Ordinary console files remain one command per line; `.lua` files contain raw Lua, while other file types contain console commands unless `--lua` is supplied.
+
+```bash
+# Multiline Lua: .lua files select lua_run automatically; '-' reads stdin.
+python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua
+python3 nanos-middleware/scripts/runner.py exec --lua - < /tmp/probe.lua
+python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua client_lua_run 1
+python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua package run my-package
+```
+
+### Running Tests & Commands
+```bash
 # Execute a command, then block until a server log line matches a pattern
-# (e.g. wait for a long collider session to finish instead of sleep + logs polling):
-python3 nanos-middleware/scripts/runner.py server exec "collider ptest <package>" --wait-for "Summary:" --timeout 120
+# (e.g. wait for a collider session to finish instead of sleep + logs polling):
+python3 nanos-middleware/scripts/runner.py exec "collider ptest <package>" --wait-for "Testing Session Finished" --timeout 120
+# Alternatively, wait for the summary line:
+python3 nanos-middleware/scripts/runner.py exec "collider ptest <package>" --wait-for "Summary:" --timeout 120
 
 # Key Console Commands for Agents:
 # - "package reload all" : Instantly reloads all Lua packages across server and client without restarting the server.
@@ -80,22 +276,29 @@ python3 nanos-middleware/scripts/runner.py server stop
 > [!NOTE]
 > **`--wait-for` only matches lines logged *after* the command is issued.** The wait is anchored to the server log's size at command-issue time, so a pattern that already exists in the log (e.g. a previous run's `Summary:` line) can never end the wait early and make you misjudge whether the command actually completed.
 
+> [!WARNING]
+> **Never use `--wait-for "Finished in"`.** Collider outputs `=== Collider Testing Session Finished: <package> ===` followed by `Summary: <passes> passes, <errors> errors, <skips> skips`. It **never** outputs `"Finished in"` (a common external runner confusion). Waiting for nonexistent patterns will hang the runner until `--timeout` expires! Always use `--wait-for "Testing Session Finished"` or `--wait-for "Summary:"`.
+
 ### Running a Single Test File (fast iteration)
 
 For quick iteration you do **not** need a full `collider ptest` run. Run one test file directly:
 
 **Server-side** (a package's `Server/Tests/` or `Shared/Tests/` file):
 ```bash
-python3 nanos-middleware/scripts/runner.py server exec "collider testfile <pkg>/Server/Tests/MyTest.lua"
+python3 nanos-middleware/scripts/runner.py exec "collider testfile Packages/<pkg>/Server/Tests/MyTest.lua" --wait-for "Testing Session Finished" --timeout 60
 ```
-The path must be package-qualified (`<pkg>/...` or `Packages/<pkg>/...`) — `collider testfile` loads the file relative to the **collider** package's searcher, so a bare `Server/Tests/MyTest.lua` would resolve to collider's own `Server/Tests/` folder, not the target package's.
+The path must be package-qualified with `Packages/<pkg>/...` — collider's path parser expects `Packages/` to resolve the owning package reliably. Bare paths like `Server/Tests/MyTest.lua` resolve to collider's own folder.
 
-**Client-side** (a package's `Client/Tests/` or `Shared/Tests/` file): the middleware only reaches the server console, so dispatch the file through `client_lua_run`:
+**Client-side** (a package's `Client/Tests/` or `Shared/Tests/` file):
 ```bash
 # First sync the latest files to the client (clients cache package Lua files):
 python3 nanos-middleware/scripts/runner.py server exec "package reload all" --wait-for "[middleware] Player ready:" --timeout 90
 
-python3 nanos-middleware/scripts/runner.py server exec "client_lua_run Collider.RunTestFile('<pkg>/Client/Tests/MyClientTest.lua')"
+# Option A (Recommended): Use collider clientfile to run and aggregate test results:
+python3 nanos-middleware/scripts/runner.py exec "collider clientfile Packages/<pkg>/Client/Tests/MyClientTest.lua" --wait-for "Testing Session Finished" --timeout 60
+
+# Option B: Direct client evaluation via client_lua_run (requires agent-tools):
+python3 nanos-middleware/scripts/runner.py exec "client_lua_run Collider.RunTestFile('Packages/<pkg>/Client/Tests/MyClientTest.lua')"
 ```
 The client echoes back a pass/fail boolean; the per-file pass/error counts are logged to the client console (visible server-side via `clogs-bridge`, or `logs --target client` after a graceful `client stop`).
 
@@ -103,7 +306,7 @@ The client echoes back a pass/fail boolean; the per-file pass/error counts are l
 > **Reload before running client-side test files, and after deleting/renaming files.** Clients cache a package's Lua files; editing them does not push changes to a connected client. Always `package reload all` before running a client-side test file. Deleting (or renaming) a package file server-side also requires `package reload all` afterwards: the reload makes the server re-scan its `Packages/` folders and pushes the updated file list to clients, so connected clients drop the stale copies of removed files (verified live 2026-08-15: a deleted fixture kept running on the client until a reload after the deletion; the reload removed it). `client cache-clear --package <pkg>` remains the fallback when the reload does not propagate (e.g. the client was offline at reload time) — it forces a full re-download on the next join.
 
 > [!NOTE]
-> **Legacy utility root discovery**: `server start` locates `NanosWorldServer.sh` / `NanosWorldServer` / `NanosWorldServer.exe` by walking up from the current directory and from the middleware repository's parent (the workspace root). The standalone adapter uses the current server root explicitly; run from that root. Manager-backed calls use their explicit isolated root and bypass a shell launcher that changes directories.
+> **Stable workspace**: All CLI commands resolve the server root from the caller's ancestors or the middleware repository's parent. Select another installation with global `--workspace /path/to/server` before the subcommand. Config.toml, packages, state, logs, and signals use that root. Status preserves invisible instance state and reports occupied ports; process recovery requires the owning host/PID namespace. See [workspace and recovery](README.md#workspace-instance-visibility-and-recovery).
 
 ### Runtime Signals (Server Ready & Client Connected)
 Signals are deterministic runtime milestones detected by the middleware from the current-session server log. **Always use `signals wait` instead of arbitrary sleeps** after starting the server or spawning clients.
@@ -241,3 +444,5 @@ python3 nanos-middleware/scripts/runner.py logs --clean
 `--client-ready` solves this: the client's **mandatory `middleware`** package sends a "ready" handshake to the server once its scripts are loaded and the local player is available — on a first join this is deferred until `SpawnLocalPlayer` fires, and on `package reload all` it is re-sent when the reload completes. The server logs `[middleware] Player ready: ...`, which the middleware detects. Always wait for `--client-ready` before dispatching WebUI requests, `client_lua_run` (with `agent-tools` loaded), or client tests, and after reload use `exec "package reload all" --wait-for "[middleware] Player ready:"` or the API's returned cursor so an earlier ready line cannot satisfy the wait.
 
 > **Note:** `--client-ready` depends on the `middleware` package being loaded. `agent-tools` is optional. It reports a per-player **ready state** (idempotent per player), not a raw count of ready events.
+
+File-based completion is available with `exec --wait-for-file PATH [--wait-for-file-max-age SECONDS] --timeout SECONDS`. Existing files require an mtime advance after command issue. `--wait-for` remains a literal substring, not regex alternation; waits are mutually exclusive. Timeouts print recent command-era output. See [completion files](README.md#completion-files-and-timeout-diagnostics).

@@ -22,13 +22,15 @@ Two setups are supported:
 
 | Module | Responsibility |
 |--------|----------------|
-| `runner.py` | Unified CLI entry point (server / client / signals / logs / webui / windows subcommands) |
-| `server.py` | Nanos World Server lifecycle: start, stop, status, console command execution via a private authenticated per-run command helper, context ownership, and auto-stop timeout |
-| `client.py` | Nanos World Client lifecycle: spawn lightweight debugging clients (`-nullrhi -log`), WSL2 networking (`+connect` IP rewriting), real-PID resolution, graceful shutdown |
+| `runner.py` | Unified CLI entry point (`host`, `session`, `server`, `exec`, `client`, `signals`, `logs`, `webui`, `windows`) |
+| `server.py` | Nanos World Server lifecycle: start, stop, status, console command execution via an private authenticated per-run helper, context ownership, and auto-stop timeout |
+| `client.py` | Nanos World Client lifecycle: spawn lightweight debugging clients (`-nullrhi -log`), WSL2 networking (`+connect` IP rewriting), real-PID resolution, cache clearing, graceful shutdown |
 | `signals.py` | Deterministic runtime signal detection (`server_started`, `steam_connected`, `server_ready`, `client_connected`, `client_ready`, `client_disconnected`) and `signals wait` blocking |
 | `webui.py` | Requests to the runtime package for WebUI listing, DOM inspection, JavaScript expression evaluation, and DevTools windows |
 | `window_capture.py` / `windows_capture_host.py` | Windows client window discovery and PNG screenshots, with process ownership checks |
 | `read_logs.py` | Server/client log discovery, tailing, grep filtering, `--since` timestamp filtering, and cleanup with 0-byte/archived-log fallbacks |
+| `windows_host.py` | Durable Windows host bridge for sandboxed WSL clients |
+| `session_transport.py` | Long-lived tool session loops via stdin or JSONL workspace files |
 
 The middleware is designed to be run from the **Nanos World Server root directory** (the workspace root), where standalone mode writes state and logs to `.logs/standalone/` and auto-detects the server executable (`NanosWorldServer.sh` / `NanosWorldServer.exe`).
 
@@ -66,8 +68,8 @@ Run from the Nanos World Server root directory (the workspace root):
 # Server lifecycle & command execution
 python3 nanos-middleware/scripts/runner.py server start [--timeout 300] [--offline] [--exe PATH] [--port PORT] [--custom-settings "SETTINGS"] [--extra-args "ARGS"]
 python3 nanos-middleware/scripts/runner.py server status
-python3 nanos-middleware/scripts/runner.py server exec "<command>"  # e.g. "package reload all", lua_run, client_lua_run
-python3 nanos-middleware/scripts/runner.py server exec "<command>" --wait-for "Summary:" --timeout 120  # block until a log line matches
+python3 nanos-middleware/scripts/runner.py exec "<command>"  # e.g. "package reload all", lua_run, client_lua_run (alias: server exec)
+python3 nanos-middleware/scripts/runner.py exec "<command>" --wait-for "Testing Session Finished" --timeout 120  # or --wait-for-file <path>
 python3 nanos-middleware/scripts/runner.py server stop
 
 # Client lifecycle
@@ -90,6 +92,9 @@ python3 nanos-middleware/scripts/runner.py logs --list
 python3 nanos-middleware/scripts/runner.py logs --clean
 ```
 
+`server start` records an owned process identity and returns a nonzero status on an observed launch failure. Runtime state and logs are retained for diagnosis. Use `signals wait --server-ready --timeout 120` before runtime commands; launch acknowledgment alone does not establish readiness. `server stop --kill` immediately stops only the verified owned engine and checks helper/group cleanup.
+
+
 > **Client logs (single-client only, last resort).** `logs --target client` exists but is a last resort: Unreal Engine buffers client log output in memory, files are frequently 0 bytes/incomplete while a client runs, and reading does not work for multiple clients. A graceful `client stop` forces a flush, so a **single** client's log is usually complete after `client stop` (force-kill still loses output). Prefer server-side capture (`clogs-bridge`) or `client_lua_run` round-trips (results echo back to the server console).
 
 The server uses the Playtest App ID by default. To start it with the normal game App ID, pass the server option through `--extra-args`:
@@ -99,6 +104,28 @@ python3 nanos-middleware/scripts/runner.py server start --extra-args '--steam_ap
 ```
 
 Steam launch options can add `-playtest` outside the middleware, so check the account's configured options when diagnosing App ID behavior.
+
+Client launch checks Steam on the Windows host before spawning. If Steam or host inspection is unavailable, the client action fails before launch; server-only work remains available. Mock/custom environments can opt out with `client start --skip-steam-check`; this does not remove the game's Steam requirement. See [explicit runtime compatibility](docs/parallel-runtime.md#master-workflow-compatibility) for the durable Windows bridge, native health monitoring and direct-runtime limits.
+
+### Multiline Lua & Script Execution
+
+Execute Lua files or scripts directly via `exec --file` or standard input:
+
+```bash
+# Server Lua evaluation from file
+python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua
+
+# Targeted client Lua evaluation (e.g. Player ID 1)
+python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua client_lua_run 1
+
+# Package execution
+python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua package run my-package
+
+# Interactive or piped stdin stream
+python3 nanos-middleware/scripts/runner.py exec --lua - < /tmp/probe.lua
+```
+
+A multiline request beginning with `lua_run`, `client_lua_run [id]`, or `package run <package>` is treated as one complete Lua script, encoded into a single console line, and loaded in text mode with the execution environment. Separate console commands must be submitted as distinct requests. Files with `.lua` extension are automatically treated as raw Lua source; other file types are treated as console commands unless `--lua` is specified.
 
 See [AGENTS.md](AGENTS.md) for the complete command reference and operational rules.
 
@@ -217,6 +244,16 @@ python3 nanos-middleware/scripts/tests/live_e2e.py
 python3 nanos-middleware\scripts\tests\live_e2e.py
 ```
 
+To verify Windows client ownership across two contexts, run
+`python scripts/tests/live_e2e.py --client-contexts --timeout 600` from the middleware
+repository, or use its workspace-qualified path. The offline test launches two
+clients, stops the first context, verifies that the second remains connected,
+then cleans up both contexts and restores Config.toml. Tracking selects the
+uniquely tagged `NanosWorld-Win64-Shipping.exe` game process; `NanosWorld.exe`
+is its launcher. Native process queries, Taskkill, and background monitors run
+without opening helper console windows.
+Add `--context-timeout 3` to exercise the timeout watcher instead of an explicit stop.
+
 The file name deliberately has no `test_` prefix, so `unittest discover` never picks it up; invoke it explicitly.
 
 **Safety rules (read before running):**
@@ -246,6 +283,14 @@ Environment variables fall back into the flags above: `NANOS_TEST_SERVER_EXE`, `
 - **`players` reports unexpected output** (`server_e2e.py`) — expected with zero packages loaded: `There is no Player connected.`; the suite replaces `Config.toml` with a zero-package configuration for this.
 - **Sandbox tests skip on Windows** — expected: the stub-server tier needs a POSIX shell; run the live tiers instead (`server_e2e.py` needs no client).
 - **IPC startup failures** — inspect the selected run's `ipc-<run>/helper.log`; each run has its own private endpoint and cannot reuse another session's channel.
+
+---
+
+## Operational Guidelines & Agent Tool Sessions
+
+For in-depth operational architecture, client ownership contexts, persistent agent sandbox loops (stdin/JSONL file transports), crash/hang detection, and server recovery rules, consult:
+- **[AGENTS.md](AGENTS.md)** — Comprehensive runtime rules, sandbox transport protocols, and error-handling reference.
+- **[docs/security.md](docs/security.md)** — IPC authentication and Windows host bridge security architecture.
 
 ---
 

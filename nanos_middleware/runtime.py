@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from .console import format_console_command
+
 
 class RuntimeError(Exception):
     """A runtime operation could not establish safe ownership or completion."""
@@ -31,9 +33,16 @@ class RuntimeContext:
     state_dir: Path
     server_executable: Path | None = None
     client_executable: Path | None = None
+    windows_host_dir: Path | None = None
 
     def __post_init__(self):
-        for name in ("root", "state_dir", "server_executable", "client_executable"):
+        for name in (
+            "root",
+            "state_dir",
+            "server_executable",
+            "client_executable",
+            "windows_host_dir",
+        ):
             value = getattr(self, name)
             if value is not None:
                 object.__setattr__(self, name, Path(value).absolute())
@@ -77,6 +86,7 @@ def _powershell(script):
         [exe, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
         capture_output=True,
         timeout=20,
+        **({"creationflags": 0x08000000} if os.name == "nt" else {}),
     )
     stderr = (
         result.stderr.decode("utf-8", errors="replace")
@@ -247,10 +257,43 @@ def _linux_group_members(host):
 class Runtime:
     def __init__(self, context: RuntimeContext):
         self.context = context
+        from .windows_bridge import WindowsBridge
+
+        self.bridge = (
+            WindowsBridge(context.windows_host_dir)
+            if context.windows_host_dir
+            else None
+        )
         context.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.state_path = context.state_dir / "runtime_server.json"
         self.clients_path = context.state_dir / "runtime_clients.json"
         self.client_history_path = context.state_dir / "runtime_clients_history.json"
+
+    def _windows_snapshot(self, pids=None):
+        if self.bridge is None:
+            return _windows_snapshot(pids)
+        rows = self.bridge.request("runtime_snapshot", {"pids": pids})
+        if not isinstance(rows, list) or any(
+            not isinstance(row, dict) or type(row.get("pid")) is not int for row in rows
+        ):
+            raise RuntimeError("Invalid Windows host snapshot")
+        if len({row["pid"] for row in rows}) != len(rows):
+            raise RuntimeError("Duplicate PID in Windows host snapshot")
+        return {row["pid"]: row for row in rows}
+
+    def _windows_identity(self, pid):
+        return (
+            self._windows_snapshot([pid]).get(pid)
+            if self.bridge
+            else _windows_identity(pid)
+        )
+
+    def _windows_actions(self, nodes, action):
+        if self.bridge is None:
+            return _windows_actions(nodes, action)
+        return self.bridge.request(
+            "runtime_actions", {"nodes": nodes, "action": action}
+        )
 
     def _owned(self, record):
         return bool(
@@ -265,7 +308,7 @@ class Runtime:
             return "unknown"
         try:
             identity = (
-                _windows_identity(record["pid"])
+                self._windows_identity(record["pid"])
                 if record.get("platform") == "windows"
                 else _linux_identity(record["pid"])
             )
@@ -331,7 +374,7 @@ class Runtime:
                     else "unknown"
                 )
             try:
-                snapshot = _windows_snapshot(
+                snapshot = self._windows_snapshot(
                     [node["pid"] for node in record["processes"]]
                 )
                 statuses = [
@@ -382,6 +425,8 @@ class Runtime:
             "identity=$_.CreationDate.ToUniversalTime().ToString('o'); "
             "executable=$_.ExecutablePath; command=$_.CommandLine}}) | ConvertTo-Json -Compress"
         )
+        if snapshot is None and self.bridge:
+            snapshot = self._windows_snapshot()
         if snapshot is None:
             raw = _powershell(script)
             candidates = json.loads(raw) if raw else []
@@ -421,8 +466,8 @@ class Runtime:
         try:
             if snapshots is None:
                 before_at = time.time()
-                before = _windows_snapshot()
-                after = _windows_snapshot()
+                before = self._windows_snapshot()
+                after = self._windows_snapshot()
             else:
                 before_at, before, after = snapshots
         except (
@@ -545,7 +590,11 @@ class Runtime:
         if selected:
             try:
                 before_at = time.time()
-                snapshots = (before_at, _windows_snapshot(), _windows_snapshot())
+                snapshots = (
+                    before_at,
+                    self._windows_snapshot(),
+                    self._windows_snapshot(),
+                )
                 for record in selected:
                     self._refresh_client_tree(record, snapshots=snapshots)
             except (
@@ -660,7 +709,7 @@ class Runtime:
         # first, so a crash never leaves an unrecorded runtime child.
         try:
             identity = (
-                _windows_identity(helper.pid)
+                self._windows_identity(helper.pid)
                 if sys.platform == "win32"
                 else _linux_identity(helper.pid)
             )
@@ -715,37 +764,62 @@ class Runtime:
             f"Server helper startup timed out; inspect {run_dir / 'helper.log'}"
         )
 
-    def _request(self, record, command):
-        if self.process_status(record) != "alive":
-            raise RuntimeError("Target server identity is not alive")
-        transport = (
-            socket.AF_INET if record.get("transport") == "tcp" else socket.AF_UNIX
+    def _request(self, record, command, *, verbose=False):
+        request_id = secrets.token_hex(16)
+        payload = (
+            json.dumps(
+                {
+                    "token": (record or {}).get("token"),
+                    "command": command,
+                    "request_id": request_id,
+                    "expires": time.time() + 15,
+                }
+            ).encode()
+            + b"\n"
         )
-        with socket.socket(transport, socket.SOCK_STREAM) as sock:
-            sock.settimeout(5)
-            sock.connect(
-                tuple(record["channel"])
-                if transport == socket.AF_INET
-                else record["channel"]
-            )
-            sock.sendall(
-                json.dumps({"token": record["token"], "command": command}).encode()
-                + b"\n"
-            )
-            data = b""
-            while not data.endswith(b"\n"):
-                chunk = sock.recv(4096)
-                if not chunk:
-                    break
-                data += chunk
-                if len(data) > 65536:
-                    raise RuntimeError("Oversized command response")
-        reply = json.loads(data)
-        if not reply.get("ok"):
-            raise RuntimeError(reply.get("error", "Command failed"))
-        return reply
+        transport = (
+            socket.AF_INET
+            if (record or {}).get("transport") == "tcp"
+            else socket.AF_UNIX
+        )
+        for attempt in range(2):
+            if self.process_status(record) != "alive":
+                raise RuntimeError("Target server identity is not alive")
+            try:
+                with socket.socket(transport, socket.SOCK_STREAM) as sock:
+                    sock.settimeout(5)
+                    sock.connect(
+                        tuple(record["channel"])
+                        if transport == socket.AF_INET
+                        else record["channel"]
+                    )
+                    sock.sendall(payload)
+                    data = b""
+                    while not data.endswith(b"\n"):
+                        chunk = sock.recv(4096)
+                        if not chunk:
+                            raise ConnectionError(
+                                "Console channel closed before acknowledging delivery"
+                            )
+                        data += chunk
+                        if len(data) > 65536:
+                            raise RuntimeError("Oversized command response")
+                reply = json.loads(data)
+                if not reply.get("ok"):
+                    raise RuntimeError(reply.get("error", "Command failed"))
+                return reply
+            except (OSError, ConnectionError) as error:
+                if attempt or not record.get("request_ids"):
+                    raise RuntimeError(
+                        "Console delivery unknown; inspect this runtime's logs before retrying"
+                    ) from error
+            if verbose:
+                print(
+                    f"[ipc] Retrying request {request_id} after lost connection; console delivery is deduplicated"
+                )
+        raise RuntimeError("Console delivery unknown")
 
-    def stop_server(self, record=None):
+    def stop_server(self, record=None, *, kill=False):
         record = record or self._record()
         if record is None:
             return True
@@ -759,6 +833,20 @@ class Runtime:
         status = self.process_status(record)
         if status == "unknown":
             raise RuntimeError("Cannot verify server identity; refusing termination")
+        if (
+            kill
+            and record.get("platform") == "linux"
+            and self._single_process_status(record) == "alive"
+        ):
+            pidfd = os.pidfd_open(record["pid"])
+            try:
+                if self._single_process_status(record) != "alive":
+                    raise RuntimeError(
+                        "Server identity changed before immediate termination"
+                    )
+                signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+            finally:
+                os.close(pidfd)
         host = record.get("host") if record.get("platform") == "linux" else None
         if host:
             if not self._owned(host) or host.get("kind") != "server_host":
@@ -810,7 +898,7 @@ class Runtime:
         # Kill only the verified leader. The helper launched it in a private
         # process session; helper reaps its owned child and closes the channel.
         if record.get("platform") == "windows":
-            _windows_actions([record], "terminate")
+            self._windows_actions([record], "terminate")
             deadline = time.monotonic() + 5
             while (
                 time.monotonic() < deadline and self.process_status(record) == "alive"
@@ -1025,10 +1113,55 @@ class Runtime:
                 raise RuntimeError("Checkpoint log is missing")
             return ""
 
-    def execute(self, command):
-        if not command or "\n" in command or "\r" in command:
-            raise ValueError("Command must be one nonempty console line")
-        return self._request(self._record(), command)["cursor"]
+    def execute(self, command, *, verbose=False):
+        if not isinstance(command, str) or not command.strip():
+            raise ValueError("Command must be nonempty text")
+        command = format_console_command(command)
+        if "\n" in command or "\r" in command:
+            raise ValueError(
+                "Send console batches as separate requests; multiline input requires a Lua header"
+            )
+        if len(json.dumps({"command": command}).encode("utf-8")) > 65000:
+            raise ValueError("Encoded command exceeds the console transport limit")
+        return self._request(self._record(), command, verbose=verbose)["cursor"]
+
+    def client_health(self):
+        failures = []
+        server_run = (self._record() or {}).get("run_id")
+        for record in self.owned_clients():
+            status = self.process_status(record)
+            if status != "alive":
+                failures.append(
+                    {
+                        "code": "CLIENT_EXITED"
+                        if status == "dead"
+                        else "CLIENT_HOST_UNAVAILABLE",
+                        "pid": record.get("pid"),
+                        "detail": "Owned client process status: " + status,
+                    }
+                )
+            elif record.get("server_run_id") and record["server_run_id"] != server_run:
+                failures.append(
+                    {
+                        "code": "CLIENT_DISCONNECTED",
+                        "pid": record.get("pid"),
+                        "detail": "Server restarted; stop then start the owned clients",
+                    }
+                )
+            elif self.bridge:
+                try:
+                    health = self.bridge.request("runtime_health", {"entry": record})
+                    if health.get("code"):
+                        failures.append(health)
+                except (RuntimeError, OSError, ValueError) as error:
+                    failures.append(
+                        {
+                            "code": "CLIENT_HOST_UNAVAILABLE",
+                            "pid": record.get("pid"),
+                            "detail": str(error),
+                        }
+                    )
+        return failures
 
     def signals(self, cursor=None):
         text = self.logs(cursor, max_bytes=None)
@@ -1037,6 +1170,7 @@ class Runtime:
         connections = 0
         disconnections = 0
         ready_events = 0
+        heartbeat_errors = {}
         for line in text.splitlines():
             match = re.search(r"Player '([^']+)'.*has connected!", line)
             if match:
@@ -1045,6 +1179,7 @@ class Runtime:
                 connections += 1
             if "[middleware] Readiness reset" in line:
                 ready.clear()
+                heartbeat_errors.clear()
             match = re.search(r"\[middleware\] Player ready: (.+?) \(ID: (\d+)\)", line)
             if match:
                 ready.add((match[1], match[2]))
@@ -1057,6 +1192,23 @@ class Runtime:
                 if matching:
                     ready.discard(matching[0])
                 disconnections += 1
+            match = re.search(
+                r"\[middleware\] Heartbeat: (.+?) \(ID: (\d+)\) age=([\d.]+)", line
+            )
+            if match:
+                name, player_id, age = match.groups()
+                if float(age) > 8:
+                    heartbeat_errors[player_id] = {
+                        "code": "CLIENT_HUNG",
+                        "player": name,
+                        "player_id": int(player_id),
+                        "detail": f"No client ticks for {age}s; press Enter/Escape or restart the owned client.",
+                    }
+                else:
+                    heartbeat_errors.pop(player_id, None)
+            match = re.search(r"\[middleware\] Heartbeat removed: (\d+)", line)
+            if match:
+                heartbeat_errors.pop(match[1], None)
         started = bool(re.search(r"SUCCESS\s+Server started!", text))
         steam = "successfully connected to Steam" in text
         alive = self.process_status(record) if record else "dead"
@@ -1088,6 +1240,9 @@ class Runtime:
             if alive == "alive"
             else [],
             "process_status": alive,
+            "client_errors": (list(heartbeat_errors.values()) + self.client_health())
+            if alive == "alive"
+            else [],
         }
 
     def wait(self, signal, count=1, cursor=None, timeout=120, pattern=None):
@@ -1112,6 +1267,12 @@ class Runtime:
                 raise RuntimeError(
                     f"Target server is {snapshot['process_status']} while waiting for {signal}"
                 )
+            if signal in ("client_connected", "client_ready"):
+                health = self.signals() if cursor else snapshot
+                if health["client_errors"]:
+                    raise RuntimeError(
+                        "Client health failure: " + json.dumps(health["client_errors"])
+                    )
             value = (
                 sum(
                     pattern.lower() in line.lower()
@@ -1156,11 +1317,47 @@ class Runtime:
         )
 
     def start_clients(
-        self, count, game_port, light=True, timeout=0, connect=None, extra_args=""
+        self,
+        count,
+        game_port,
+        light=True,
+        timeout=0,
+        connect=None,
+        extra_args="",
+        *,
+        skip_steam_check=False,
     ):
         if count < 1 or timeout < 0 or not 1 <= int(game_port) <= 65535:
             raise ValueError("Invalid client count, timeout or port")
-        exe = self._client_path()
+        exe = (
+            self._client_path()
+            if not self.bridge or self.context.client_executable
+            else Path(".")
+        )
+        host_executable = None
+        if self.bridge:
+            host_executable = self.bridge.request("runtime_executable")
+            if self.context.client_executable:
+                expected = str(exe)
+                match = re.fullmatch(r"/mnt/([a-zA-Z])/(.*)", expected)
+                if match:
+                    expected = match[1].upper() + ":\\" + match[2].replace("/", "\\")
+                if ntpath.normcase(expected) != ntpath.normcase(host_executable):
+                    raise RuntimeError(
+                        "Configured client executable does not match Windows host"
+                    )
+            if not skip_steam_check and self.bridge.request("steam") is not True:
+                raise RuntimeError(
+                    "STEAM_NOT_RUNNING: Start Steam on the Windows host before launching clients"
+                )
+        if not self.bridge and not skip_steam_check:
+            steam = _powershell(
+                "if(Get-Process -Name steam -ErrorAction SilentlyContinue){'true'}else{'false'}"
+            )
+            if steam != "true":
+                raise RuntimeError(
+                    "STEAM_NOT_RUNNING: Start Steam on the Windows host before launching clients"
+                )
         address = connect or f"127.0.0.1:{int(game_port)}"
         if sys.platform != "win32" and (
             os.environ.get("WSL_DISTRO_NAME")
@@ -1179,7 +1376,9 @@ class Runtime:
                     raise RuntimeError("Cannot resolve WSL UDP address")
                 address = f"{ip}:{port}"
         windows_exe = str(exe)
-        if sys.platform != "win32":
+        if host_executable:
+            windows_exe = host_executable
+        elif sys.platform != "win32":
             result = subprocess.run(
                 ["wslpath", "-w", str(exe)], capture_output=True, text=True, check=True
             )
@@ -1208,17 +1407,27 @@ class Runtime:
                     "timeout": timeout,
                     "spawn_time": time.time(),
                     "light": light,
+                    "windows_host_dir": str(self.context.windows_host_dir)
+                    if self.context.windows_host_dir
+                    else None,
+                    "server_run_id": (self._record() or {}).get("run_id"),
                 }
                 records.append(uncertain)
                 _write(self.clients_path, records)
                 launch_args = args + ["-nanos-session-" + uncertain["run_id"]]
-                raw = _powershell(
-                    f"$p=Start-Process -FilePath {_psquote(windows_exe)} -ArgumentList {_psquote(subprocess.list2cmdline(launch_args))} -PassThru; $p.Id"
+                raw = (
+                    self.bridge.request(
+                        "launch", {"argv": [windows_exe, *launch_args]}
+                    )["pid"]
+                    if self.bridge
+                    else _powershell(
+                        f"$p=Start-Process -FilePath {_psquote(windows_exe)} -ArgumentList {_psquote(subprocess.list2cmdline(launch_args))} -PassThru; $p.Id"
+                    )
                 )
                 pid = int(raw)
                 uncertain["pid"] = pid
                 _write(self.clients_path, records)
-                identity = _windows_identity(pid)
+                identity = self._windows_identity(pid)
                 if (
                     identity
                     and identity.get("identity")
@@ -1255,6 +1464,8 @@ class Runtime:
                     time.sleep(0.1)
                 record = uncertain
                 spawned.append(record)
+                if self.bridge:
+                    self.bridge.request("runtime_monitor", {"entry": record})
                 _write(self.clients_path, records)
                 if timeout:
                     subprocess.Popen(
@@ -1343,7 +1554,7 @@ class Runtime:
                     )
                     == "alive"
                 ):
-                    for proof in _windows_actions([shipping], "close"):
+                    for proof in self._windows_actions([shipping], "close"):
                         if proof.get("verified_at") is not None:
                             shipping["verified_at"] = proof["verified_at"]
                     self._persist_client(record)
@@ -1382,7 +1593,7 @@ class Runtime:
                     return value
 
                 ordered = sorted(nodes, key=depth, reverse=True)
-                proofs = _windows_actions(ordered, "terminate")
+                proofs = self._windows_actions(ordered, "terminate")
                 for proof in proofs:
                     node = next(
                         (item for item in nodes if item["pid"] == proof.get("pid")),
@@ -1407,7 +1618,7 @@ class Runtime:
                         if node["pid"] not in {item["pid"] for item in nodes}
                     ]
                     for node in extra:
-                        _windows_actions([node], "terminate")
+                        self._windows_actions([node], "terminate")
                 deadline = time.monotonic() + 5
                 while (
                     time.monotonic() < deadline

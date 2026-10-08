@@ -1,0 +1,60 @@
+...............................................................................................................................usage: runner.py exec [-h] [--verbose] [--file FILE] [--lua]
+                      [--wait-for WAIT_FOR] [--wait-for-file WAIT_FOR_FILE]
+                      [--wait-for-file-max-age WAIT_FOR_FILE_MAX_AGE]
+                      [--timeout TIMEOUT]
+                      [cmd ...]
+runner.py exec: error: Choose --wait-for or --wait-for-file
+.....................................................................................................................................................................................................
+----------------------------------------------------------------------
+Ran 324 tests in 34.008s
+
+OK
+Spawning client #1: /tmp/NanosWorld.exe -NanosMiddlewareLaunch=test -playtest +connect 127.0.0.1:7777 -nullrhi -log -windowed -ResX=1280 -nosound
+[client] Disabling console QuickEdit via native monitor; avoid clicking/selecting text until protected. If frozen, press Enter/Escape or restart the client.
+Successfully spawned 1 client(s) with PIDs: [11111]
+Note: Clients take 5-15 seconds to connect to the server.
+Spawning client #1: /tmp/NanosWorld.exe -NanosMiddlewareLaunch=test -playtest +connect 127.0.0.1:7777 -nullrhi -log
+[client] Disabling console QuickEdit via native monitor; avoid clicking/selecting text until protected. If frozen, press Enter/Escape or restart the client.
+Successfully spawned 1 client(s) with PIDs: [22222]
+Note: Clients take 5-15 seconds to connect to the server.
+Attempting graceful shutdown for client PID: 5...
+Forcing taskkill for remaining client PID: 5...
+CLIENT_STOP_UNCONFIRMED: PID 5; state preserved.
+Attempting graceful shutdown for client PID: 5...
+Client PID 5 exited.
+CLIENT_HOST_UNAVAILABLE: PID 5 cannot be verified; state preserved. Use the owning Windows host context. Legacy PID-only records require manual host verification.
+No running target NanosWorld client processes tracked in this context.
+No running target NanosWorld client processes tracked in this context.
+Attempting graceful shutdown for client PID: 5...
+Client PID 5 exited.
+CLIENT_HOST_UNAVAILABLE: PID 5 cannot be verified; state preserved. Use the owning Windows host context. Legacy PID-only records require manual host verification.
+Attempting graceful shutdown for client PID: 8...
+Client PID 8 exited.
+[Auto-Stop] Client PID 7 exceeded timeout of 60s.
+Attempting graceful shutdown for client PID: 7...
+Client PID 7 exited.
+No running server instance found.
+Starting server: /tmp/mw-test-obxl_r62/NanosWorldServer.sh (Timeout: 0s)...
+Server launched with PID 93; engine readiness has not been checked.
+Wait for readiness: python3 nanos-middleware/scripts/runner.py signals wait --server-ready
+Stopping NanosWorldServer (PIDs: [93])...
+Server stopped successfully.
+Stopping NanosWorldServer (PIDs: [42])...
+Server stopped successfully.
+Error: PID 28 is not a visible, verified NanosWorldServer; refusing to signal it.
+Error: Tracked PID was reused; refusing to signal it. Inspect server status and use an explicit verified PID.
+Stopping NanosWorldServer (PIDs: [109])...
+Server stopped successfully.
+Status: INACCESSIBLE or stale tracked instance=fixture owner={}, state=/tmp/mw-test-c9mvh2di/.logs; process is not visible here. State preserved. Use the owning host/PID namespace to check it.
+No running server instance found.
+Starting server: /tmp/mw-test-mx2premw/NanosWorldServer.sh --port 7020 --custom_settings dev_mode=true --enable_unsafe_libs --map my map (Timeout: 0s)...
+Server launched with PID 12345; engine readiness has not been checked.
+Wait for readiness: python3 nanos-middleware/scripts/runner.py signals wait --server-ready
+Stopping NanosWorldServer (PIDs: [424242])...
+Graceful shutdown unavailable for PID 424242; checking for forced cleanup.
+Forcing termination for remaining server PIDs: [424242]...
+Server stopped successfully.
+Stopping NanosWorldServer (PIDs: [424242])...
+Error stopping PID 424242: unavailable
+No running server instance found.
+No running server instance found.

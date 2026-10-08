@@ -15,7 +15,30 @@ import windows_capture_host as host
 from support import SandboxTestCase
 
 
-class WindowCaptureTests(unittest.TestCase):
+class WindowCaptureTests(SandboxTestCase):
+    def test_runtime_records_use_shipping_identity_for_capture(self):
+        record = {'pid': 42, 'identity': 'creation', 'run_id': 'abc', 'verified_tree': True,
+                  'processes': [{'pid': 41, 'identity': 'launcher', 'executable': 'launcher.exe'},
+                                {'pid': 42, 'identity': 'creation', 'executable': 'shipping.exe'}]}
+        with patch('client.load_clients_state', return_value=[record]):
+            converted = capture._tracked_clients()[0]
+        self.assertEqual(converted['identity'], {'created': 'creation', 'executable': 'shipping.exe'})
+        self.assertEqual(converted['launch_marker'], '-nanos-session-abc')
+        self.assertEqual(record['identity'], 'creation')
+        with patch('client.load_clients_state', return_value=[dict(record, tree_uncertain=True)]):
+            with self.assertRaises(capture.CaptureError):
+                capture._tracked_clients()
+
+    def test_native_capture_refuses_reused_runtime_pid(self):
+        entry = {'pid': 42, 'identity': {'created': 'old', 'executable': 'shipping.exe'},
+                 'launch_marker': '-nanos-session-abc'}
+        current = {'pid': 42, 'created': 'new', 'executable': 'shipping.exe', 'command': '-nanos-session-abc'}
+        with patch('client_processes.snapshot', return_value={42: current}), \
+                patch.object(host, 'scoped_windows') as windows:
+            with self.assertRaisesRegex(ValueError, 'identity'):
+                host.handle_request({'action': 'list', 'roots': [42], 'identities': [entry]})
+        windows.assert_not_called()
+
     def test_descendants_are_scoped_and_root_must_be_launcher(self):
         processes = [{"pid": 1, "parent": 0, "name": "NanosWorld.exe"},
                      {"pid": 2, "parent": 1, "name": "NanosWorld-Win64-Shipping.exe"},
@@ -178,7 +201,7 @@ class CaptureWindowSelectionTests(SandboxTestCase):
         capture.capture_window("out.png", client_pid=8, frame=False)
         self.assertIs(call_host.call_args.args[0]["frame"], False)
         # The output path still goes through the host-platform translation.
-        windows_path.assert_called_once_with(Path(os.path.abspath("out.png")))
+        windows_path.assert_called_once_with(Path("out.png").resolve())
         capture.capture_window("out.png", client_pid=8)
         self.assertIs(call_host.call_args.args[0]["frame"], True)
         for bad in (0, 1, "yes", None):
@@ -193,8 +216,106 @@ class CaptureWindowSelectionTests(SandboxTestCase):
             capture.capture_window("out.jpg", client_pid=8)
         result = capture.capture_window("nested/deeper/shot.png", client_pid=8)
         self.assertTrue(os.path.isdir("nested/deeper"))
-        self.assertEqual(result["output"], os.path.abspath("nested/deeper/shot.png"))
+        self.assertEqual(result["output"], str(Path("nested/deeper/shot.png").resolve()))
 
 
 if __name__ == "__main__":
     unittest.main()
+
+class CrashHealthTests(unittest.TestCase):
+    def test_monitor_retains_steam_dialog_as_readiness_failure(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import MagicMock, patch
+
+        import windows_capture_host as host
+
+        kernel = MagicMock()
+        kernel.OpenProcess.return_value = 123
+        kernel.WaitForSingleObject.return_value = 258
+        processes = [{'pid': 42, 'parent': 0, 'name': 'NanosWorld.exe'}]
+        windows = [{'pid': 42, 'hwnd': 100, 'title': 'nanos world',
+                    'class': '#32770', 'text': 'Please launch Steam first.'}]
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(host.ct, 'WinDLL', return_value=kernel, create=True), \
+                patch.object(host, 'disable_quick_edit', return_value=True), \
+                patch.object(host, 'process_snapshot', return_value=processes), \
+                patch.object(host, 'scoped_windows', return_value=windows):
+            output = Path(directory, 'health.json')
+            host.monitor_client(42, 100, output)
+            state = json.loads(output.read_text())
+        self.assertEqual(state['code'], 'STEAM_NOT_RUNNING')
+        self.assertIn('Start Steam', state['detail'])
+        kernel.CloseHandle.assert_called_once_with(123)
+
+    def test_steam_launch_dialog_checks_body_and_client_scope(self):
+        from windows_capture_host import steam_diagnostic
+        processes = [
+            {'pid': 1, 'parent': 0, 'name': 'NanosWorld.exe'},
+            {'pid': 2, 'parent': 1, 'name': 'NanosWorld-Win64-Shipping.exe'},
+            {'pid': 3, 'parent': 0, 'name': 'Other.exe'},
+        ]
+        dialog = {'pid': 2, 'hwnd': 100, 'title': 'nanos world',
+                  'class': '#32770', 'text': 'Please launch Steam first.'}
+        self.assertIn('Please launch Steam first', steam_diagnostic(processes, [dialog], [1]))
+        self.assertIsNone(steam_diagnostic(processes, [{**dialog, 'pid': 3}], [1]))
+        self.assertIsNone(steam_diagnostic(processes, [{**dialog, 'text': 'Connected to Steam'}], [1]))
+
+    def test_modal_and_crash_reporter_are_scoped(self):
+        from windows_capture_host import crash_diagnostic
+        processes = [
+            {'pid': 1, 'parent': 0, 'name': 'NanosWorld.exe'},
+            {'pid': 2, 'parent': 1, 'name': 'NanosWorld-Win64-Shipping.exe'},
+            {'pid': 3, 'parent': 0, 'name': 'Other.exe'},
+        ]
+        for title, cls in [('Fatal error!', 'Other'), ('Warning', '#32770'), ('Game has crashed', 'Other')]:
+            window = {'pid': 2, 'hwnd': 100, 'title': title, 'class': cls}
+            self.assertIsNotNone(crash_diagnostic(processes, [window], [1]))
+            self.assertIsNone(crash_diagnostic(processes, [{**window, 'pid': 3}], [1]))
+        self.assertIsNotNone(crash_diagnostic(processes + [
+            {'pid': 4, 'parent': 2, 'name': 'CrashReportClient.exe'}], [], [1]))
+        self.assertIsNone(crash_diagnostic(processes + [
+            {'pid': 4, 'parent': 3, 'name': 'CrashReportClient.exe'}], [], [1]))
+
+    def test_quick_edit_guard_preserves_other_console_flags(self):
+        from unittest.mock import MagicMock
+
+        import windows_capture_host as host
+        kernel = MagicMock()
+        kernel.CreateFileW.return_value = 123
+        def read_mode(handle, mode):
+            mode._obj.value = 0x47
+            return True
+        kernel.GetConsoleMode.side_effect = read_mode
+        self.assertTrue(host.disable_quick_edit(kernel, 42))
+        kernel.SetConsoleMode.assert_called_once_with(123, 0x87)
+        kernel.CloseHandle.assert_called_once_with(123)
+        self.assertEqual(kernel.FreeConsole.call_count, 2)
+
+    def test_monitor_retains_access_violation_exit_code(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import MagicMock, patch
+
+        import windows_capture_host as host
+        kernel = MagicMock()
+        kernel.OpenProcess.return_value = 123
+        kernel.WaitForSingleObject.return_value = 0
+        def exit_code(handle, code):
+            code._obj.value = 0xC0000005
+            return True
+        kernel.GetExitCodeProcess.side_effect = exit_code
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(host.ct, 'WinDLL', return_value=kernel, create=True), \
+                patch.object(host, 'disable_quick_edit', return_value=True), \
+                patch.object(host, 'process_snapshot', return_value=[
+                    {'pid': 42, 'parent': 0, 'name': 'NanosWorld.exe'}]):
+            output = Path(directory, 'health.json')
+            host.monitor_client(42, 100, output)
+            state = json.loads(output.read_text())
+        self.assertEqual(state['code'], 'CLIENT_EXITED')
+        self.assertEqual(state['exit_code'], '0xC0000005')
+        self.assertEqual(state['quick_edit_disabled_pids'], [42])
+        kernel.CloseHandle.assert_called_once_with(123)

@@ -1,6 +1,7 @@
 """Detached stdin owner. Its per-run private socket survives manager restarts."""
 
 import json
+import math
 import os
 import secrets
 import signal
@@ -69,7 +70,9 @@ def main(path):
                     raise RuntimeError(
                         "Server exited before process identity was recorded"
                     )
+                replies = {}
                 record = dict(
+                    request_ids=True,
                     kind="server",
                     platform=launch["platform"],
                     pid=process.pid,
@@ -137,18 +140,73 @@ def main(path):
                                 or "\r" in command
                             ):
                                 raise ValueError("Expected a single console command")
-                            stat = os.stat(launch["log"])
-                            cursor = dict(
-                                run_id=launch["run_id"],
-                                inode=stat.st_ino,
-                                offset=stat.st_size,
-                            )
-                            process.stdin.write((command + "\n").encode())
-                            process.stdin.flush()
-                            reply = dict(ok=True, cursor=cursor)
+                            request_id = request.get("request_id")
+                            if request_id is not None and (
+                                not isinstance(request_id, str)
+                                or len(request_id) != 32
+                                or any(
+                                    char not in "0123456789abcdef"
+                                    for char in request_id
+                                )
+                            ):
+                                raise ValueError("Invalid request ID")
+                            now = time.monotonic()
+                            replies = {
+                                key: value
+                                for key, value in replies.items()
+                                if now - value[0] < 60
+                            }
+                            cached = replies.get(request_id) if request_id else None
+                            if cached:
+                                if cached[1] != command:
+                                    raise ValueError(
+                                        "Request ID belongs to a different command"
+                                    )
+                                reply = cached[2]
+                            else:
+                                expires = request.get("expires")
+                                if expires is not None and (
+                                    isinstance(expires, bool)
+                                    or not isinstance(expires, (int, float))
+                                    or not math.isfinite(expires)
+                                    or expires < time.time()
+                                ):
+                                    raise ValueError(
+                                        "Request expired or invalid; console command was not dispatched"
+                                    )
+                                if request_id and len(replies) >= 256:
+                                    raise ValueError(
+                                        "Too many recent commands; request was not dispatched"
+                                    )
+                                stat = os.stat(launch["log"])
+                                cursor = dict(
+                                    run_id=launch["run_id"],
+                                    inode=stat.st_ino,
+                                    offset=stat.st_size,
+                                )
+                                # Retain unknown delivery too: a write failure must never replay a partial command.
+                                reply = dict(
+                                    ok=False,
+                                    error="Console delivery unknown; inspect runtime logs",
+                                )
+                                if request_id:
+                                    replies[request_id] = (now, command, reply)
+                                process.stdin.write((command + "\n").encode())
+                                process.stdin.flush()
+                                reply = dict(ok=True, cursor=cursor)
+                                if request_id:
+                                    replies[request_id] = (
+                                        time.monotonic(),
+                                        command,
+                                        reply,
+                                    )
                         except Exception as exc:
                             reply = dict(ok=False, error=str(exc))
-                        conn.sendall(json.dumps(reply).encode() + b"\n")
+                        try:
+                            conn.sendall(json.dumps(reply).encode() + b"\n")
+                        except OSError:
+                            # The caller may retry the same request ID after a lost reply.
+                            pass
                 process.wait()
     except Exception as exc:
         record = _read(launch["state"], {})

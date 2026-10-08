@@ -18,3 +18,12 @@ Commands provide arbitrary console/Lua execution on the development server;
 use trusted local callers and development runtime packages. See the
 [explicit runtime guide](parallel-runtime.md) for ownership, restart recovery,
 uncertain Windows attribution, checkpoints and cache limitations.
+
+The durable Windows host uses a private operator-owned `.logs/windows-host`
+directory and authenticated file requests. Managed runtimes select this directory
+explicitly; they never change global cwd to find it. Runtime requests permit
+client launch with a unique session marker, process snapshots, native health
+monitoring and pinned close/terminate actions on identified client-installation
+processes. They do not accept arbitrary scripts or console commands. Keep the
+host directory and token private to the operating account. A timed-out launch
+is not replayed; the runtime retains its ownership intent for reconciliation.

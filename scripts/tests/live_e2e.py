@@ -30,13 +30,18 @@ Exit codes: 0 = all checks passed, 1 = failure, 2 = aborted (safety guard).
 import argparse
 import io
 import os
+import subprocess
 import sys
+import time
+import uuid
 from contextlib import redirect_stdout
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import support  # noqa: F401  (bootstraps sys.path for the middleware modules)
 import client
+import client_processes
 import read_logs
+import runtime
 import server
 import signals
 from support import zero_packages_config_toml
@@ -86,7 +91,13 @@ def main():
     parser.add_argument("--server-custom-settings", default=None, help="Optional server custom settings string")
     parser.add_argument("--server-extra-args", default="", help="Optional server extra CLI arguments")
     parser.add_argument("--client-extra-args", default="", help="Optional client extra CLI arguments")
+    parser.add_argument("--client-contexts", action="store_true", help="Verify two independent Windows client ownership contexts (offline only)")
+    parser.add_argument("--context-timeout", type=int, default=0, help="Expire the first context via its watcher instead of explicit stop (requires --client-contexts)")
     args = parser.parse_args(_normalize_argv())
+    if args.client_contexts and not args.offline:
+        parser.error('--client-contexts requires --offline')
+    if args.context_timeout < 0 or (args.context_timeout and not args.client_contexts):
+        parser.error('--context-timeout requires --client-contexts and a positive number')
 
     print("=== Live E2E: Nanos World Middleware ===")
     print(f"Platform: {sys.platform}")
@@ -98,6 +109,12 @@ def main():
         print("This test stops every instance it spawns and must not run on an active workspace.")
         return 2
 
+    original_context = os.environ.get('NANOS_CLIENT_CONTEXT')
+    contexts = [original_context or 'standalone']
+    if args.client_contexts:
+        prefix = 'live-' + uuid.uuid4().hex[:10]
+        contexts = [prefix + '-a', prefix + '-b']
+        os.environ['NANOS_CLIENT_CONTEXT'] = contexts[0]
     try:
         with zero_packages_config_toml():
             print("\n[1/5] Starting server (zero packages loaded)...")
@@ -143,6 +160,38 @@ def main():
             if not check("client_connected", code == 0, f"wait_for exit {code}"):
                 return 1
 
+            if args.client_contexts:
+                first = client.load_clients_state()[0]
+                os.environ['NANOS_CLIENT_CONTEXT'] = contexts[1]
+                if not check('second context client start', client.start_client(
+                        connect=args.connect, light=True, count=1, client_path=args.client_exe,
+                        timeout=args.timeout, extra_args=args.client_extra_args)):
+                    return 1
+                second = client.load_clients_state()[0]
+                check('distinct verified client PIDs', first['pid'] != second['pid'])
+                if not check('both clients connected', signals.wait_for({'client_connected': True}, 2, 180) == 0):
+                    return 1
+                os.environ['NANOS_CLIENT_CONTEXT'] = contexts[0]
+                watcher = None
+                if args.context_timeout:
+                    watcher = subprocess.Popen(
+                        [sys.executable, client.__file__, '--watcher', str(first['pid']),
+                         str(args.context_timeout), first['launch_marker']],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        **runtime.hidden_process_options())
+                else:
+                    check('stop first context', client.stop_clients())
+                deadline = time.monotonic() + args.context_timeout + 30
+                while signals.collect_signals()['clients_connected'] != 1 and time.monotonic() < deadline:
+                    time.sleep(0.25)  # Poll the actual disconnect event, not a boot delay.
+                check('one client remains connected', signals.collect_signals()['clients_connected'] == 1)
+                if watcher:
+                    check('first context timeout watcher completed', watcher.wait(timeout=15) == 0)
+                check('first game exited', client_processes.matches(first, client_processes.snapshot()) is False)
+                os.environ['NANOS_CLIENT_CONTEXT'] = contexts[1]
+                check('second context identity remains alive', client_processes.matches(second, client_processes.snapshot()) is True)
+                check('second context tracking unchanged', client.load_clients_state() == [second])
+
             print("[5/5] Stopping client, checking logs, stopping server...")
             with redirect_stdout(io.StringIO()):
                 client.stop_clients()
@@ -172,7 +221,16 @@ def main():
             return 0
     finally:
         print("\n[cleanup] Stopping any remaining processes...")
-        cleanup()
+        for context in contexts:
+            os.environ['NANOS_CLIENT_CONTEXT'] = context
+            with redirect_stdout(io.StringIO()):
+                client.stop_clients()
+        with redirect_stdout(io.StringIO()):
+            server.stop_server()
+        if original_context is None:
+            os.environ.pop('NANOS_CLIENT_CONTEXT', None)
+        else:
+            os.environ['NANOS_CLIENT_CONTEXT'] = original_context
 
 
 if __name__ == "__main__":

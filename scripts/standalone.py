@@ -18,6 +18,17 @@ def install():
 
     # Standalone state is deliberately separate from manager records.
     root = Path.cwd()
+    context_name = client.client_context()
+    state_dir = (
+        root
+        / ".logs"
+        / ("standalone" if context_name == "standalone" else "contexts/" + context_name)
+    )
+    bridge_dir = (
+        root / ".logs/windows-host"
+        if (root / ".logs/windows-host/host.json").is_file()
+        else None
+    )
 
     class LazyRuntime:
         def __init__(self):
@@ -26,7 +37,7 @@ def install():
         def __getattr__(self, name):
             if self.value is None:
                 self.value = Runtime(
-                    RuntimeContext(root, root / ".logs" / "standalone")
+                    RuntimeContext(root, state_dir, windows_host_dir=bridge_dir)
                 )
             return getattr(self.value, name)
 
@@ -55,22 +66,54 @@ def install():
             print(f"Error: {exc}")
             return False
 
-    def stop():
+    def stop(force=False, target_pid=None, kill=False, stale_session=False):
         try:
-            runtime.stop_server()
+            if stale_session:
+                raise ValueError(
+                    "Explicit runtimes have no retained control session to kill; use owned runtime recovery"
+                )
+            record = runtime.owned_server()
+            if target_pid is not None and (
+                not record or record.get("pid") != target_pid
+            ):
+                raise ValueError("PID is not owned by this standalone context")
+            runtime.stop_server(kill=kill)
             print("Owned standalone server stopped.")
             return True
         except Exception as exc:
             print(f"Error: {exc}")
             return False
 
-    def execute(command_str, wait_for=None, wait_timeout=120, ipc_timeout=5):
+    def execute(
+        command_str,
+        wait_for=None,
+        wait_timeout=120,
+        ipc_timeout=5,
+        wait_for_file=None,
+        wait_for_file_max_age=None,
+        verbose=False,
+    ):
+        cursor = None
         try:
-            cursor = runtime.execute(command_str)
+            if wait_for and wait_for_file:
+                raise ValueError("Choose --wait-for or --wait-for-file")
+            initial_stamp = (
+                read_logs.file_stamp(wait_for_file) if wait_for_file else None
+            )
+            cursor = runtime.execute(command_str, verbose=verbose)
             if wait_for:
                 runtime.wait(
                     "pattern", cursor=cursor, timeout=wait_timeout, pattern=wait_for
                 )
+            elif wait_for_file:
+                matched, filename = read_logs.wait_for_file(
+                    wait_for_file, wait_timeout, initial_stamp, wait_for_file_max_age
+                )
+                if not matched:
+                    raise TimeoutError(
+                        f"Timed out waiting for completion file: {wait_for_file}"
+                    )
+                print(f"[wait-for-file] File created/updated: {filename}")
             else:
                 # Bound waiting for actual output rather than boot-time sleeps.
                 deadline = time.monotonic() + 1
@@ -82,6 +125,9 @@ def install():
             return True
         except Exception as exc:
             print(f"Error: {exc}")
+            if cursor:
+                print("Log output after command issue:")
+                print(runtime.logs(cursor))
             return False
 
     def status():
@@ -150,12 +196,20 @@ def install():
         client_path=None,
         timeout=600,
         extra_args="",
+        skip_steam_check=False,
     ):
         try:
             port = int(connect.rpartition(":")[2])
             exe = Path(client.to_wsl_path(client_path)) if client_path else None
             client_runtime = Runtime(
-                RuntimeContext(root, runtime.context.state_dir, client_executable=exe)
+                RuntimeContext(
+                    root,
+                    runtime.context.state_dir,
+                    client_executable=exe,
+                    windows_host_dir=root / ".logs/windows-host"
+                    if (root / ".logs/windows-host/host.json").is_file()
+                    else None,
+                )
             )
             records = client_runtime.start_clients(
                 count,
@@ -164,6 +218,7 @@ def install():
                 timeout,
                 connect,
                 client.split_windows_args(extra_args),
+                skip_steam_check=skip_steam_check,
             )
             print(f"Started owned clients: {[record['pid'] for record in records]}")
             return True
@@ -187,7 +242,7 @@ def install():
             print(f"Error: {exc}")
             return False
 
-    def client_status():
+    def client_status(verbose=False):
         records = runtime.owned_clients()
         if not records:
             print("No owned standalone clients.")

@@ -16,6 +16,7 @@ Sandboxing:
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -144,8 +145,30 @@ class SandboxTestCase(unittest.TestCase):
         self._previous_cwd = os.getcwd()
         self._sandbox_dir = tempfile.mkdtemp(prefix="mw-test-")
         os.chdir(self._sandbox_dir)
+        # Unit fixtures must not inspect or share live installation ports.
+        import server
+        self._previous_cmd_port = server.CMD_PORT
+        self._previous_ipc_env = os.environ.get("NANOS_MIDDLEWARE_IPC_PORT")
+        allocated = []
+        for _ in range(3):
+            listener = socket.socket()
+            listener.bind(('127.0.0.1', 0))
+            allocated.append(listener)
+        game, query, command = [item.getsockname()[1] for item in allocated]
+        server.CMD_PORT = command
+        os.environ["NANOS_MIDDLEWARE_IPC_PORT"] = str(command)
+        with open('Config.toml', 'w', encoding='utf-8') as stream:
+            stream.write(f'[discover]\nport={game}\nquery_port={query}\n')
+        for listener in allocated:
+            listener.close()
 
     def tearDown(self):
+        import server
+        server.CMD_PORT = self._previous_cmd_port
+        if self._previous_ipc_env is None:
+            os.environ.pop("NANOS_MIDDLEWARE_IPC_PORT", None)
+        else:
+            os.environ["NANOS_MIDDLEWARE_IPC_PORT"] = self._previous_ipc_env
         os.chdir(self._previous_cwd)
         shutil.rmtree(self._sandbox_dir, ignore_errors=True)
 

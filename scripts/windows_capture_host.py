@@ -6,6 +6,7 @@ import os
 import struct
 import sys
 import threading
+import time
 import zlib
 from ctypes import wintypes as wt
 from pathlib import Path
@@ -79,6 +80,23 @@ def scoped_windows(roots):
     user.IsIconic.argtypes = [wt.HWND]
     found = []
 
+    def dialog_text(hwnd):
+        texts = []
+
+        @ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+        def read_child(child, _):
+            if len(texts) >= 32:
+                return False
+            text = ct.create_unicode_buffer(1024)
+            user.GetWindowTextW(child, text, len(text))
+            if text.value:
+                texts.append(text.value)
+            return True
+
+        user.EnumChildWindows.argtypes = [wt.HWND, ct.c_void_p, wt.LPARAM]
+        user.EnumChildWindows(hwnd, read_child, 0)
+        return "\n".join(texts)
+
     @ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
     def visit(hwnd, _):
         pid = wt.DWORD()
@@ -94,6 +112,7 @@ def scoped_windows(roots):
                 "game" if name.value.lower() in GAME_WINDOW_CLASSES else "other")
         found.append({"hwnd": hwnd, "pid": pid.value, "title": title.value,
                       "class": name.value, "kind": kind,
+                      "text": dialog_text(hwnd) if kind == "other" else "",
                       "rect": [rect.left, rect.top, rect.right, rect.bottom],
                       "minimized": bool(user.IsIconic(hwnd))})
         return True
@@ -224,6 +243,13 @@ def screenshot(window, output, frame=True):
     """
     handle = window["hwnd"]
     user = ct.WinDLL("user32", use_last_error=True)
+    try:
+        user.ShowWindow(handle, 9)
+        user.SwitchToThisWindow(handle, True)
+    except Exception:
+        pass
+    user.SetForegroundWindow(handle)
+    time.sleep(0.25)
     user.GetWindowRect.argtypes = [wt.HWND, ct.POINTER(wt.RECT)]
     user.GetClientRect.argtypes = [wt.HWND, ct.POINTER(wt.RECT)]
     user.ClientToScreen.argtypes = [wt.HWND, ct.POINTER(wt.POINT)]
@@ -268,6 +294,15 @@ def handle_request(request):
         raise ValueError("Expected bounded list of client PIDs")
     if request.get("action") not in ("list", "capture"):
         raise ValueError("Unsupported action")
+    if request.get('identities') is not None:
+        import client_processes
+        entries = request['identities']
+        snapshot = client_processes.snapshot()
+        if not isinstance(entries, list) or any(not any(
+            isinstance(entry, dict) and entry.get('pid') == pid and
+            client_processes.matches(entry, snapshot) is True for entry in entries
+        ) for pid in roots):
+            raise ValueError('Client process identity changed or unavailable; capture refused')
     windows = scoped_windows(roots)
     if request["action"] == "list":
         return windows
@@ -283,7 +318,128 @@ def handle_request(request):
     return screenshot(select_window(windows, hwnd, request.get("kind", "game")), output, frame)
 
 
+def steam_diagnostic(processes, windows, roots):
+    """Identify Steam-required launch dialogs only in the tracked client tree."""
+    scope = descendant_pids(processes, roots)
+    for window in windows:
+        if window["pid"] not in scope:
+            continue
+        message = window.get("title", "") + "\n" + window.get("text", "")
+        lowered = message.casefold()
+        if "steam" in lowered and any(phrase in lowered for phrase in (
+            "please launch", "please start", "not running", "must be running",
+            "unable to initialize steam", "failed to initialize steam", "steam must",
+        )):
+            return f"Steam-required dialog HWND {window['hwnd']}: {message.strip()}. Start Steam on the client host and retry."
+    return None
+
+
+def crash_diagnostic(processes, windows, roots):
+    """Classify only windows/processes inside the tracked client's tree."""
+    scope = descendant_pids(processes, roots)
+    for process in processes:
+        if process["pid"] in scope and process["name"].lower().startswith("crashreportclient"):
+            return f"Crash reporter PID {process['pid']} ({process['name']})"
+    for window in windows:
+        if window["pid"] in scope and (window["class"] == "#32770" or
+                any(word in window["title"].lower() for word in ("fatal error", "crash"))):
+            return f"Error modal HWND {window['hwnd']}: {window['title']} ({window['class']})"
+    return None
+
+
+def disable_quick_edit(kernel, pid):
+    """Attach to the client's console; change only that console's input mode."""
+    kernel.FreeConsole()
+    if not kernel.AttachConsole(pid):
+        return False
+    handle = None
+    try:
+        # CONIN$ works even though the monitor's stdin is redirected to NUL.
+        handle = kernel.CreateFileW("CONIN$", 0xC0000000, 3, None, 3, 0, None)
+        if handle == ct.c_void_p(-1).value:
+            return False
+        mode = wt.DWORD()
+        if not kernel.GetConsoleMode(handle, ct.byref(mode)):
+            return False
+        # ENABLE_EXTENDED_FLAGS must be set for clearing QUICK_EDIT to apply.
+        return bool(kernel.SetConsoleMode(handle, (mode.value | 0x80) & ~0x40))
+    finally:
+        if handle and handle != ct.c_void_p(-1).value:
+            kernel.CloseHandle(handle)
+        kernel.FreeConsole()
+
+
+def monitor_client(pid, spawn_time, output):
+    """Poll native health every 0.5s, retaining handles for launcher and game."""
+    kernel = ct.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+    kernel.OpenProcess.restype = wt.HANDLE
+    kernel.CloseHandle.argtypes = [wt.HANDLE]
+    kernel.GetExitCodeProcess.argtypes = [wt.HANDLE, ct.POINTER(wt.DWORD)]
+    kernel.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
+    kernel.AttachConsole.argtypes = [wt.DWORD]
+    kernel.CreateFileW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, ct.c_void_p, wt.DWORD, wt.DWORD, wt.HANDLE]
+    kernel.CreateFileW.restype = wt.HANDLE
+    kernel.GetConsoleMode.argtypes = [wt.HANDLE, ct.POINTER(wt.DWORD)]
+    kernel.SetConsoleMode.argtypes = [wt.HANDLE, wt.DWORD]
+    handles = {}
+    protected = set()
+    output = Path(output)
+    try:
+        while True:
+            processes = process_snapshot()
+            scope = descendant_pids(processes, [pid])
+            # Retain known descendants when a launcher disappears.
+            scope |= descendant_pids(processes, list(handles))
+            for process in processes:
+                child = process["pid"]
+                if child in scope and process["name"].lower() in CLIENT_PROCESS_NAMES:
+                    if child not in handles:
+                        handle = kernel.OpenProcess(0x100000 | 0x1000, False, child)
+                        if handle:
+                            handles[child] = handle
+                    if child not in protected and disable_quick_edit(kernel, child):
+                        protected.add(child)
+            state = {"pid": pid, "spawn_time": spawn_time, "checked_at": time.time(),
+                     "quick_edit_disabled_pids": sorted(protected)}
+            for child, handle in handles.items():
+                if kernel.WaitForSingleObject(handle, 0) == 0:
+                    # A launcher may exit normally after handing off to its
+                    # shipping process; keep supervising that live descendant.
+                    if child == pid and any(other != pid and kernel.WaitForSingleObject(other_handle, 0) == 258
+                                            for other, other_handle in handles.items()):
+                        continue
+                    code = wt.DWORD()
+                    exit_code = f"0x{code.value:08X}" if kernel.GetExitCodeProcess(handle, ct.byref(code)) else "unavailable"
+                    state.update(code="CLIENT_EXITED", process_pid=child, exit_code=exit_code,
+                                 detail=f"Process {child} terminated with exit code {exit_code}")
+                    break
+            if not state.get("code"):
+                windows = scoped_windows(list(scope) or [pid])
+                roots = list(handles) or [pid]
+                steam_error = steam_diagnostic(processes, windows, roots)
+                detail = crash_diagnostic(processes, windows, roots)
+                if steam_error:
+                    state.update(code="STEAM_NOT_RUNNING", detail=steam_error)
+                elif detail:
+                    state.update(code="CLIENT_CRASHED", detail=detail)
+                elif not scope:
+                    state.update(code="CLIENT_EXITED", detail="Process exited before monitor attached; exit code unavailable")
+            temporary = output.with_suffix(".tmp")
+            temporary.write_text(json.dumps(state), encoding="utf-8")
+            temporary.replace(output)
+            if state.get("code") in ("CLIENT_EXITED", "STEAM_NOT_RUNNING"):
+                break
+            time.sleep(0.5)
+    finally:
+        for handle in handles.values():
+            kernel.CloseHandle(handle)
+
+
 def main():
+    if len(sys.argv) == 5 and sys.argv[1] == "--monitor":
+        monitor_client(int(sys.argv[2]), float(sys.argv[3]), sys.argv[4])
+        return 0
     watchdog = None
     try:
         if sys.platform != "win32":
