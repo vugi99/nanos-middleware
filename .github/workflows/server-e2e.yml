@@ -2,6 +2,7 @@ name: Server E2E Tests
 
 on:
   push:
+    branches: [main, master]
     paths:
       - "scripts/**"
       - "nanos_middleware/**"

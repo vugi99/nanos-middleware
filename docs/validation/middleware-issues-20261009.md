@@ -16,3 +16,11 @@ Retained local report: `<server-workspace>/nanos-agents-output/middleware-issues
 WSL used the RSS watchdog; cgroup delegation and native Windows servers were not exercised. RSS sampling can overshoot and count shared mappings more than once. Intentionally detached descendants remain outside private process-group ownership. Managed reload honestly reported process-to-player build attribution as unavailable.
 
 Run the live harness with explicit server/package/Collider/Windows-host roots and a new output directory as documented in README.md. Early retained attempts exposed obsolete config schema, stale bridge code, client-health polling latency, misleading test-title matching, and the engine's failed-loader C placeholder. The final run includes their fixes.
+
+## Windows CI follow-up
+
+The first pushed follow-up passed Ruff and server E2E, but Windows unit tests failed in two new fixtures: the IPC test assumed AF_UNIX, and Path.write_text translated LF into CRLF while the eval assertion expected unchanged LF. The mocked IPC fixture now uses the supported loopback TCP transport; eval fixtures write explicit bytes and exercise both LF and CRLF for file/stdin inputs.
+
+The complete suite passed locally on Linux Python (401 tests, no skips) and native Windows Python (401 tests, 64 platform-specific skips). Ruff and the CI formatting scope also passed. Runtime behavior is unchanged by these fixture fixes.
+
+All three workflows restrict push triggers to main/master and retain pull_request triggers, so feature PR pushes execute one workflow run. The unit-test matrix uses fail-fast=false to preserve both platform results if either fails.

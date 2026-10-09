@@ -112,7 +112,12 @@ class DiagnosticTests(unittest.TestCase):
                     RuntimeError, expected.replace("(", r"\(").replace(")", r"\)")
                 ):
                     runtime._request(
-                        {"request_ids": True, "channel": "private", "token": "secret"},
+                        {
+                            "request_ids": True,
+                            "transport": "tcp",
+                            "channel": ["127.0.0.1", 12345],
+                            "token": "secret",
+                        },
                         "players",
                     )
                 self.assertEqual(channel.sendall.call_count, 2)

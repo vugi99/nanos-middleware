@@ -27,17 +27,18 @@ class EvalTests(SandboxTestCase):
                 self.assertEqual(execute.call_args.args[0], expected)
 
     def test_file_and_stdin_do_not_add_a_second_lua_header(self):
-        code = 'return "quoted"\n'
         source = Path(self._sandbox_dir) / "probe.lua"
-        source.write_text(code)
-        for argv in (["eval", "-f", str(source)], ["eval", "-"]):
-            with (
-                self.subTest(argv=argv),
-                patch("sys.stdin", io.StringIO(code)),
-                patch("runner.server.execute_command", return_value=True) as execute,
-            ):
-                runner.main(argv)
-                self.assertEqual(execute.call_args.args[0], "lua_run " + code)
+        for newline in ("\n", "\r\n"):
+            code = 'return "quoted"' + newline
+            source.write_bytes(code.encode("utf-8"))
+            for argv in (["eval", "-f", str(source)], ["eval", "-"]):
+                with (
+                    self.subTest(argv=argv, newline=newline),
+                    patch("sys.stdin", io.StringIO(code)),
+                    patch("runner.server.execute_command", return_value=True) as execute,
+                ):
+                    runner.main(argv)
+                    self.assertEqual(execute.call_args.args[0], "lua_run " + code)
 
     def test_failed_eval_returns_nonzero_and_memory_override_is_forwarded(self):
         with patch("runner.server.execute_command", return_value=False):
