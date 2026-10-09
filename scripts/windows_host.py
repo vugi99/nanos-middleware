@@ -97,6 +97,10 @@ def request(action, payload=None, timeout=15, host=None):
 
 
 def dispatch(action, payload, executable):
+    if action == 'runtime_installation':
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from nanos_middleware.versions import client_installation
+        return client_installation(executable)
     import client
     import client_processes
 

@@ -43,7 +43,7 @@ For full operational rules (ownership constraints, client log limitations, signa
 - **Python 3.11+** on `PATH`. No external pip dependencies required.
 - **Nanos World Server**: server executable in the workspace root (`NanosWorldServer.sh` / `NanosWorldServer` on Linux/WSL, `NanosWorldServer.exe` on Windows).
 - **`middleware` runtime package (mandatory for NAT runtime work)**: install in `Packages/middleware/` and list it in server `Config.toml` `[game].packages`. It provides the client readiness handshake and the WebUI inspection bridge.
-- **`agent-tools` package (optional, highly recommended)**: load it for `lua_run` / `client_lua_run` diagnostics. Readiness and WebUI inspection work without it.
+- **`middleware` package**: supplies Lua diagnostics, readiness, WebUI inspection and client error forwarding. The optional `agent-tools` package preserves legacy Lua API names.
 - **Nanos World Client (Windows)** — for client management only: installed via Steam at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world\NanosWorld.exe`, or at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world-playtest\NanosWorld.exe` for playtest-only accounts. The middleware prefers the regular install and falls back to the playtest install. Client launches include `-playtest`. When running under WSL, the middleware resolves `/mnt/c/...` paths and rewrites loopback connect targets to the WSL2 VM IP automatically.
 
 ---

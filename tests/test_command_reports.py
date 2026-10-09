@@ -1,0 +1,84 @@
+import json
+import unittest
+from unittest.mock import patch
+
+from nanos_middleware.commands import diagnostic_request, parse_report
+from nanos_middleware.runtime import Runtime
+
+
+class CommandReportTests(unittest.TestCase):
+    def test_lua_source_and_target_are_preserved(self):
+        source = 'local x = "a b"\nreturn x'
+        self.assertEqual(diagnostic_request("lua_run " + source)["args"], [source])
+        self.assertEqual(
+            diagnostic_request("client_lua_run all " + source)["args"], ["all", source]
+        )
+        self.assertEqual(
+            diagnostic_request("client_lua_run 7 return 4")["args"], ["7", "return 4"]
+        )
+        self.assertIsNone(diagnostic_request("package reload all"))
+        with self.assertRaises(ValueError):
+            diagnostic_request("lua_run " + "é" * 4097)
+
+    def test_completion_requires_matching_nonce_and_consistent_status(self):
+        request = diagnostic_request("lua_run return 4")
+        result = dict(
+            id=request["id"],
+            command="lua_run",
+            ok=False,
+            status="failed",
+            error="Lua error",
+        )
+        output = (
+            "\x1b[31mCOMMAND_END "
+            + request["id"]
+            + " "
+            + json.dumps(result)
+            + "\x1b[0m"
+        )
+        self.assertEqual(parse_report(output, request), result)
+        with self.assertRaises(ValueError):
+            parse_report(output, dict(request, id="f" * 32))
+        result["status"] = "completed"
+        with self.assertRaises(ValueError):
+            parse_report(
+                "COMMAND_END " + request["id"] + " " + json.dumps(result), request
+            )
+
+    def test_runtime_awaits_exact_completion_and_preserves_failure(self):
+        runtime = object.__new__(Runtime)
+        request = dict(id="a" * 32, command="lua_run", args=["error('bad')"])
+        report = dict(id=request["id"], command="lua_run", ok=False, status="failed")
+        cursor = {"offset": 100}
+        with (
+            patch("nanos_middleware.commands.diagnostic_request", return_value=request),
+            patch.object(runtime, "execute", return_value=cursor) as execute,
+            patch.object(runtime, "wait") as wait,
+            patch.object(
+                runtime,
+                "logs",
+                return_value="COMMAND_END " + request["id"] + " " + json.dumps(report),
+            ),
+        ):
+            result = runtime.execute_report("lua_run error('bad')", wait_for="success")
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(wait.call_count, 1)
+        self.assertEqual(
+            wait.call_args.kwargs["pattern"], "COMMAND_END " + request["id"] + " "
+        )
+        self.assertEqual(wait.call_args.kwargs["cursor"], cursor)
+        encoded = execute.call_args.args[0].split()[1]
+        self.assertEqual(json.loads(bytes.fromhex(encoded)), request)
+
+    def test_native_dispatch_and_wait_timeout_are_honest(self):
+        runtime = object.__new__(Runtime)
+        with (
+            patch.object(runtime, "execute", return_value={"offset": 8}),
+            patch.object(runtime, "logs", return_value=""),
+            patch.object(runtime, "wait", side_effect=TimeoutError("no result")),
+        ):
+            self.assertEqual(
+                runtime.execute_report("package reload all")["status"], "sent"
+            )
+            with self.assertRaises(TimeoutError):
+                runtime.execute_report("lua_run return 1")

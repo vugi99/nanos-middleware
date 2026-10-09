@@ -21,10 +21,17 @@ from datetime import datetime
 from pathlib import Path
 
 from .console import format_console_command
+from .versions import installation
 
 
 class RuntimeError(Exception):
     """A runtime operation could not establish safe ownership or completion."""
+
+
+class ClientPreflightError(RuntimeError):
+    def __init__(self, evidence, message):
+        super().__init__(message)
+        self.evidence = evidence
 
 
 @dataclass(frozen=True)
@@ -34,8 +41,11 @@ class RuntimeContext:
     server_executable: Path | None = None
     client_executable: Path | None = None
     windows_host_dir: Path | None = None
+    version_policy: str = "allow_unknown"
 
     def __post_init__(self):
+        if self.version_policy not in ("reject_unknown", "allow_unknown"):
+            raise ValueError("Invalid version policy")
         for name in (
             "root",
             "state_dir",
@@ -683,6 +693,7 @@ class Runtime:
             raise RuntimeError("State path is too long for a Unix command socket")
         launch = dict(
             args=args,
+            installation=installation(exe, "server"),
             root=str(self.context.root),
             state=str(self.state_path),
             context=str(self.context.state_dir),
@@ -1139,6 +1150,52 @@ class Runtime:
             raise ValueError("Encoded command exceeds the console transport limit")
         return self._request(self._record(), command, verbose=verbose)["cursor"]
 
+    def execute_report(self, command, *, wait_for=None, timeout=30):
+        """Await a nonce-bound diagnostic result; native dispatch is separately labelled."""
+        from .commands import diagnostic_request, parse_report
+
+        request = diagnostic_request(command)
+        if request is None:
+            cursor = self.execute(command)
+            if wait_for:
+                self.wait("pattern", pattern=wait_for, cursor=cursor, timeout=timeout)
+            return {
+                "cursor": cursor,
+                "output": self.logs(cursor),
+                "status": "observed" if wait_for else "sent",
+                "command": command,
+            }
+        encoded = (
+            json.dumps(request, separators=(",", ":"), ensure_ascii=False)
+            .encode("utf-8")
+            .hex()
+        )
+        if len(encoded) > 18000:
+            raise ValueError("Encoded middleware diagnostic exceeds 9000 bytes")
+        cursor = self.execute("middleware_command " + encoded)
+        deadline = time.monotonic() + timeout
+        self.wait(
+            "pattern",
+            pattern="COMMAND_END " + request["id"] + " ",
+            cursor=cursor,
+            timeout=timeout,
+        )
+        output = self.logs(cursor)
+        report = parse_report(output, request)
+        if report["ok"] and wait_for:
+            self.wait(
+                "pattern",
+                pattern=wait_for,
+                cursor=cursor,
+                timeout=max(0, deadline - time.monotonic()),
+            )
+        return {
+            "cursor": cursor,
+            "output": output,
+            "status": report["status"],
+            "report": report,
+        }
+
     def client_health(self):
         failures = []
         server_run = (self._record() or {}).get("run_id")
@@ -1355,6 +1412,76 @@ class Runtime:
             "Windows NanosWorld.exe missing; client testing is optional"
         )
 
+    def preflight_clients(self, policy=None):
+        from .versions import client_installation, compare, installation
+
+        record = self._record() or {}
+        launched = record.get("installation")
+        exe = (
+            Path(launched["path"])
+            if launched
+            else (
+                self.context.server_executable or self.context.root / "NanosWorldServer"
+            )
+        )
+        server = installation(exe, "server")
+        if record and not launched:
+            server.update(
+                status="unknown",
+                version=None,
+                detail="Server launch has no installation provenance; restart the owned server",
+            )
+        changed_server = bool(
+            launched and server["identity"] != launched.get("identity")
+        )
+        if changed_server:
+            server.update(
+                status="unknown",
+                version=None,
+                detail="Server binary changed after launch; restart the owned server",
+            )
+        try:
+            client = (
+                self.bridge.request("runtime_installation")
+                if self.bridge
+                else client_installation(self._client_path())
+            )
+        except FileNotFoundError as error:
+            client = {
+                "path": None,
+                "status": "unknown",
+                "version": None,
+                "identity": None,
+                "source": "installation_discovery",
+                "detail": str(error),
+            }
+        self._client_version_policy = policy or self.context.version_policy
+        evidence = compare(server, client, self._client_version_policy)
+        missing_client = client.get("identity") is None or (
+            "launcher" in client and client["launcher"].get("identity") is None
+        )
+        if changed_server or missing_client:
+            evidence["allowed"] = False
+        if missing_client:
+            evidence["status"] = "unknown"
+            evidence["detail"] = (
+                "Selected client executable is inaccessible; repair its installation path"
+            )
+        _write(self.context.state_dir / "client-preflight.json", evidence)
+        return evidence
+
+    def _checked_client_preflight(self):
+        evidence = self.preflight_clients(getattr(self, "_client_version_policy", None))
+        if not evidence["allowed"]:
+            raise ClientPreflightError(
+                evidence,
+                "CLIENT_VERSION_"
+                + evidence["status"].upper()
+                + ": "
+                + json.dumps(evidence),
+            )
+        return evidence
+
     def start_clients(
         self,
         count,
@@ -1368,6 +1495,7 @@ class Runtime:
     ):
         if count < 1 or timeout < 0 or not 1 <= int(game_port) <= 65535:
             raise ValueError("Invalid client count, timeout or port")
+        preflight = self._checked_client_preflight()
         exe = (
             self._client_path()
             if not self.bridge or self.context.client_executable
@@ -1432,6 +1560,7 @@ class Runtime:
         spawned = []
         try:
             for _ in range(count):
+                preflight = self._checked_client_preflight()
                 # Start-Process -PassThru resolves the actual Windows PID, not
                 # WSL's /init wrapper or an ambiguous process-name difference.
                 uncertain = {
@@ -1450,6 +1579,7 @@ class Runtime:
                     if self.context.windows_host_dir
                     else None,
                     "server_run_id": (self._record() or {}).get("run_id"),
+                    "installation_preflight": preflight,
                 }
                 records.append(uncertain)
                 _write(self.clients_path, records)

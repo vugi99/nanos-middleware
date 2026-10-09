@@ -14,6 +14,14 @@ from support import SandboxTestCase
 
 
 class HostTests(SandboxTestCase):
+    def test_runtime_installation_is_read_only_and_uses_configured_path(self):
+        evidence = {'path': '/configured/game.exe', 'version': '1.158.2', 'status': 'known'}
+        with patch('nanos_middleware.versions.client_installation', return_value=evidence) as read, \
+                patch('windows_host.subprocess.run') as launch:
+            self.assertEqual(windows_host.dispatch('runtime_installation', {}, '/configured/game.exe'), evidence)
+        read.assert_called_once_with('/configured/game.exe')
+        launch.assert_not_called()
+
     def test_stale_host_is_not_available(self):
         windows_host.publish({'token': 'secret', 'heartbeat': time.time() - 30})
         self.assertFalse(windows_host.available())

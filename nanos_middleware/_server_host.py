@@ -73,6 +73,7 @@ def main(path):
                 replies = {}
                 record = dict(
                     request_ids=True,
+                    installation=launch.get("installation"),
                     kind="server",
                     platform=launch["platform"],
                     pid=process.pid,
