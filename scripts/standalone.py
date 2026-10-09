@@ -114,8 +114,8 @@ def install():
                     verbose=verbose,
                 )
                 cursor = result["cursor"]
-                print(result["output"])
                 if result["status"] == "failed":
+                    print(result["output"])
                     return False
             else:
                 cursor = runtime.execute(command_str, verbose=verbose)

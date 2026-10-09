@@ -73,10 +73,18 @@ def compilation_failure(output):
             continue
         if active:
             continue
+        if re.search(r"\b(?:PASS|ok)\b", line, re.I):
+            continue
         if "CONSOLE:" in line or "Executing:" in line or "[echo]" in line:
             continue
         if re.search(
-            r"\b(?:S_ERR|ScriptingError|ERROR|FATAL)\b.*?(?:Syntax Error:|unexpected symbol near|Error loading[^:]*:|Lua Error on loading file)",
+            r"Failed: (?:Syntax Error:|Required Lua file could not compile:)",
+            line,
+            re.I,
+        ):
+            return line.strip()
+        if re.search(
+            r"\b(?:S_ERR|ScriptingError|ERROR|FATAL)\b.*?(?:Syntax Error:|unexpected symbol near|Error loading[^:]*:|Lua Error on loading file|could not compile)",
             line,
             re.I,
         ):

@@ -39,6 +39,15 @@ def run(args):
         "collider": args.collider_source.resolve(),
     }
     original = {name: digest(path) for name, path in sources.items()}
+    report["sources"] = {}
+    for name, path in sources.items():
+        revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=path, capture_output=True, text=True, check=False)
+        report["sources"][name] = {"path": str(path), "content": original[name],
+                                   "revision": revision.stdout.strip() if revision.returncode == 0 else None}
+    runtime_root = Path(__file__).resolve().parents[2]
+    revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=runtime_root, capture_output=True, text=True, check=False)
+    report["middleware_runtime"] = {"path": str(runtime_root), "content": digest(runtime_root),
+                                    "revision": revision.stdout.strip() if revision.returncode == 0 else None}
     config = args.server_root / "Config.toml"
     config_digest = hashlib.sha256(config.read_bytes()).hexdigest()
 
@@ -67,6 +76,7 @@ def run(args):
             {"pid": p["pid"], "identity": p.get("identity")}
             for p in snapshot.values()
             if "nanosworld" in (p.get("executable") or "").lower()
+            or "nanosworld" in (p.get("name") or "").lower()
         ]
         if args.require_blocked_interop:
             try:
@@ -134,6 +144,7 @@ def run(args):
                 'lua_run local x = "first\\nsecond"\nreturn x',
                 'client_lua_run all return "client-' + label + '"',
                 'lua_run return Package.LoadFile("middleware/Shared/ManagerBuild.lua")()',
+                'lua_run return Package.Require("middleware/Shared/ManagerBuild.lua")',
                 'client_lua_run all return Package.Require("middleware/Shared/ManagerBuild.lua")',
             ):
                 result = manager.execute(label, session["id"], command, timeout=15)
