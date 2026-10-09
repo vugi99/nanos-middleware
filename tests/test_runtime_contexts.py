@@ -321,6 +321,16 @@ for line in sys.stdin:
             "runtime_actions", {"nodes": [live], "action": "terminate"}
         )
 
+    def test_stale_refresh_cannot_reinsert_an_archived_client(self):
+        runtime = self.runtimes[0]
+        archived = {"run_id": "retired", "stop_status": "dead"}
+        _write(runtime.client_history_path, [archived])
+        _write(runtime.clients_path, [{"run_id": "live"}])
+        runtime._persist_client({"run_id": "retired", "pid": 42})
+        self.assertEqual(
+            json.loads(runtime.clients_path.read_text()), [{"run_id": "live"}]
+        )
+
     def test_windows_attribution_failure_is_retained(self):
         a = self.runtimes[0]
         exe = self.base / "NanosWorld.exe"
