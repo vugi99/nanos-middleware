@@ -27,7 +27,7 @@ Read [the explicit runtime/operator guide](docs/parallel-runtime.md) for API con
   ```
   Steam launch options can also add `-playtest` outside the middleware, so account for configured launch options when diagnosing app ID behavior.
 - **`middleware` Is Mandatory for NAT Runtime Work**: Load `Packages/middleware/` in the server's `Config.toml` `[game].packages`. It supplies the client readiness handshake used by `signals wait --client-ready` and the agent WebUI inspection bridge.
-- **`agent-tools` Is Optional, Highly Recommended**: Load it for its `lua_run` / `client_lua_run` diagnostics. Client readiness and WebUI commands work without it. Dynamic Lua and JavaScript evaluation grant arbitrary execution privileges; use these development packages only on trusted development and testing servers.
+- **Middleware Owns Diagnostics**: Load the `middleware` package for `lua_run` / `client_lua_run`, readiness, WebUI commands and client error forwarding. `agent-tools` is a compatibility API shim. Dynamic Lua and JavaScript evaluation grant arbitrary execution privileges; use these development packages only on trusted development and testing servers.
 
 The explicit runtime guide describes shared multiline encoding, deduplicated IPC retries, completion-file waits, owned immediate shutdown, current client health signals and the operator-configured Windows bridge. Legacy untracked-PID/session recovery is not available through the standalone adapter; preserve uncertain ownership and use operator recovery.
 
@@ -265,7 +265,7 @@ python3 nanos-middleware/scripts/runner.py exec "collider ptest <package>" --wai
 # - "package reload all" : Instantly reloads all Lua packages across server and client without restarting the server.
 # - "collider ptest <package_name>" : Starts the collider test session for a package (tests are NOT auto-run on startup).
 # - "lua_run <code>"       : Evaluates server Lua code dynamically.
-# - "client_lua_run [id] <code>" : Evaluates client Lua code via Nanos remote events (results echo back to the server console). Player-ID targeting uses a verified `pairs()`-based lookup (`AgentTools.FindPlayerById`); a missing ID prints the connected ID/name list. Player IDs simply increase with each join and are **never reused** — a player who leaves leaves a hole (verified live: after stop+reconnect, the reconnected client got a new, higher ID).
+# - "client_lua_run [id] <code>" : Evaluates client Lua code via Nanos remote events (results echo back to the server console). Player-ID targeting uses a verified `pairs()`-based lookup (`Middleware.Diagnostics.FindPlayerById`); a missing ID prints the connected ID/name list. Player IDs simply increase with each join and are **never reused** — a player who leaves leaves a hole (verified live: after stop+reconnect, the reconnected client got a new, higher ID).
 # - "dump_special <expr>"  : Safe recursive dump of tables, metatables, and Nanos builtin classes (e.g. Character).
 # - "list_players" / "list_entities" / "server_stats" : Diagnostic runtime info.
 
@@ -297,7 +297,7 @@ python3 nanos-middleware/scripts/runner.py server exec "package reload all" --wa
 # Option A (Recommended): Use collider clientfile to run and aggregate test results:
 python3 nanos-middleware/scripts/runner.py exec "collider clientfile Packages/<pkg>/Client/Tests/MyClientTest.lua" --wait-for "Testing Session Finished" --timeout 60
 
-# Option B: Direct client evaluation via client_lua_run (requires agent-tools):
+# Option B: Direct client evaluation via client_lua_run (requires middleware):
 python3 nanos-middleware/scripts/runner.py exec "client_lua_run Collider.RunTestFile('Packages/<pkg>/Client/Tests/MyClientTest.lua')"
 ```
 The client echoes back a pass/fail boolean; the per-file pass/error counts are logged to the client console (visible server-side via `clogs-bridge`, or `logs --target client` after a graceful `client stop`).
@@ -441,7 +441,7 @@ python3 nanos-middleware/scripts/runner.py logs --clean
 #### Client-Ready Signal (`--client-ready`)
 `client_connected` fires as soon as a player's connection is established, **before** the client has downloaded and loaded its packages. Dispatching remote events or client tests immediately after `client_connected` can lose events (the client-side handler is not yet subscribed).
 
-`--client-ready` solves this: the client's **mandatory `middleware`** package sends a "ready" handshake to the server once its scripts are loaded and the local player is available — on a first join this is deferred until `SpawnLocalPlayer` fires, and on `package reload all` it is re-sent when the reload completes. The server logs `[middleware] Player ready: ...`, which the middleware detects. Always wait for `--client-ready` before dispatching WebUI requests, `client_lua_run` (with `agent-tools` loaded), or client tests, and after reload use `exec "package reload all" --wait-for "[middleware] Player ready:"` or the API's returned cursor so an earlier ready line cannot satisfy the wait.
+`--client-ready` solves this: the client's **mandatory `middleware`** package sends a "ready" handshake to the server once its scripts are loaded and the local player is available — on a first join this is deferred until `SpawnLocalPlayer` fires, and on `package reload all` it is re-sent when the reload completes. The server logs `[middleware] Player ready: ...`, which the middleware detects. Always wait for `--client-ready` before dispatching WebUI requests, `client_lua_run`, or client tests, and after reload use `exec "package reload all" --wait-for "[middleware] Player ready:"` or the API's returned cursor so an earlier ready line cannot satisfy the wait.
 
 > **Note:** `--client-ready` depends on the `middleware` package being loaded. `agent-tools` is optional. It reports a per-player **ready state** (idempotent per player), not a raw count of ready events.
 
