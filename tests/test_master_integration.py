@@ -95,6 +95,8 @@ class MasterIntegrationTests(unittest.TestCase):
         second.recv.return_value = b'{"ok":true,"cursor":{"offset":1}}\n'
         record = {"request_ids": True, "token": "secret", "channel": "/private/socket"}
         with (
+            patch.object(runtime, "checkpoint", return_value={"offset": 0}),
+            patch.object(runtime, "logs", return_value=""),
             patch.object(runtime, "process_status", return_value="alive"),
             patch(
                 "nanos_middleware.runtime.socket.socket", side_effect=[first, second]
@@ -114,6 +116,8 @@ class MasterIntegrationTests(unittest.TestCase):
         channel.__enter__.return_value = channel
         channel.recv.side_effect = TimeoutError("lost reply")
         with (
+            patch.object(runtime, "checkpoint", return_value={"offset": 0}),
+            patch.object(runtime, "logs", return_value=""),
             patch.object(runtime, "process_status", return_value="alive"),
             patch(
                 "nanos_middleware.runtime.socket.socket", return_value=channel

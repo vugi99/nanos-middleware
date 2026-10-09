@@ -42,6 +42,7 @@ class RuntimeContext:
     client_executable: Path | None = None
     windows_host_dir: Path | None = None
     version_policy: str = "allow_unknown"
+    memory_cgroup_root: Path | None = None
 
     def __post_init__(self):
         if self.version_policy not in ("reject_unknown", "allow_unknown"):
@@ -52,6 +53,7 @@ class RuntimeContext:
             "server_executable",
             "client_executable",
             "windows_host_dir",
+            "memory_cgroup_root",
         ):
             value = getattr(self, name)
             if value is not None:
@@ -131,7 +133,7 @@ def _windows_children(pid):
         f"@(Get-CimInstance Win32_Process -Filter 'ParentProcessId={int(pid)}' | "
         "ForEach-Object {@{pid=$_.ProcessId; parent=$_.ParentProcessId; "
         "identity=$_.CreationDate.ToUniversalTime().ToString('o'); "
-        "executable=$_.ExecutablePath; command=$_.CommandLine}}) | ConvertTo-Json -Compress"
+        "executable=$_.ExecutablePath; command=$_.CommandLine; rss_bytes=[long]$_.WorkingSetSize}}) | ConvertTo-Json -Compress"
     )
     value = json.loads(raw) if raw else []
     return [value] if isinstance(value, dict) else value
@@ -151,7 +153,7 @@ def _windows_snapshot(pids=None):
         + query
         + " | ForEach-Object {@{pid=$_.ProcessId; parent=$_.ParentProcessId; "
         "identity=$_.CreationDate.ToUniversalTime().ToString('o'); "
-        "executable=$_.ExecutablePath; command=$_.CommandLine}}) | ConvertTo-Json -Compress"
+        "executable=$_.ExecutablePath; command=$_.CommandLine; rss_bytes=[long]$_.WorkingSetSize}}) | ConvertTo-Json -Compress"
     )
     values = json.loads(raw) if raw else []
     if isinstance(values, dict):
@@ -447,7 +449,7 @@ class Runtime:
             + _psquote("CommandLine LIKE '%" + marker + "%'")
             + " | ForEach-Object {@{pid=$_.ProcessId; parent=$_.ParentProcessId; "
             "identity=$_.CreationDate.ToUniversalTime().ToString('o'); "
-            "executable=$_.ExecutablePath; command=$_.CommandLine}}) | ConvertTo-Json -Compress"
+            "executable=$_.ExecutablePath; command=$_.CommandLine; rss_bytes=[long]$_.WorkingSetSize}}) | ConvertTo-Json -Compress"
         )
         if snapshot is None and self.bridge:
             snapshot = self._windows_snapshot()
@@ -634,8 +636,17 @@ class Runtime:
         return records
 
     def start_server(
-        self, offline=True, timeout=0, port=None, extra_args="", custom_settings=None
+        self,
+        offline=True,
+        timeout=0,
+        port=None,
+        extra_args="",
+        custom_settings=None,
+        max_memory_mb=1024,
     ):
+        from .memory import validate_limit
+
+        validate_limit(max_memory_mb)
         if timeout < 0:
             raise ValueError("timeout must be non-negative")
         previous = self._record()
@@ -704,6 +715,10 @@ class Runtime:
             offline=bool(offline),
             timeout=timeout,
             library_dir=str(exe.resolve().parent),
+            max_memory_mb=max_memory_mb,
+            memory_cgroup_root=str(self.context.memory_cgroup_root)
+            if self.context.memory_cgroup_root
+            else None,
             platform="windows" if sys.platform == "win32" else "linux",
         )
         launch_path = run_dir / "launch.json"
@@ -791,6 +806,7 @@ class Runtime:
 
     def _request(self, record, command, *, verbose=False):
         request_id = secrets.token_hex(16)
+        cursor = self.checkpoint()
         payload = (
             json.dumps(
                 {
@@ -835,13 +851,28 @@ class Runtime:
                 return reply
             except (OSError, ConnectionError) as error:
                 if attempt or not record.get("request_ids"):
+                    try:
+                        fresh = self.logs(cursor)
+                    except (OSError, ValueError, RuntimeError):
+                        fresh = ""
+                    echo = "CONSOLE: '" + command + "'"
+                    delivery = (
+                        "delivered (response lost)"
+                        if echo in fresh
+                        else "delivery unknown (no fresh console echo)"
+                    )
                     raise RuntimeError(
-                        "Console delivery unknown; inspect this runtime's logs before retrying"
+                        "IPC_TIMEOUT: "
+                        + delivery
+                        + "; request "
+                        + request_id
+                        + "; inspect runtime logs before retrying"
                     ) from error
             if verbose:
                 print(
                     f"[ipc] Retrying request {request_id} after lost connection; console delivery is deduplicated"
                 )
+            time.sleep(0.05)
         raise RuntimeError("Console delivery unknown")
 
     def stop_server(self, record=None, *, kill=False):
@@ -1141,6 +1172,11 @@ class Runtime:
     def execute(self, command, *, verbose=False):
         if not isinstance(command, str) or not command.strip():
             raise ValueError("Command must be nonempty text")
+        record = self._record()
+        if record and record.get("memory_failure"):
+            raise RuntimeError(
+                "SERVER_MEMORY_LIMIT_EXCEEDED: " + json.dumps(record["memory_failure"])
+            )
         command = format_console_command(command)
         if "\n" in command or "\r" in command:
             raise ValueError(
@@ -1150,7 +1186,7 @@ class Runtime:
             raise ValueError("Encoded command exceeds the console transport limit")
         return self._request(self._record(), command, verbose=verbose)["cursor"]
 
-    def execute_report(self, command, *, wait_for=None, timeout=30):
+    def execute_report(self, command, *, wait_for=None, timeout=30, verbose=False):
         """Await a nonce-bound diagnostic result; native dispatch is separately labelled."""
         from .commands import diagnostic_request, parse_report
 
@@ -1158,7 +1194,13 @@ class Runtime:
         if request is None:
             cursor = self.execute(command)
             if wait_for:
-                self.wait("pattern", pattern=wait_for, cursor=cursor, timeout=timeout)
+                self.wait(
+                    "pattern",
+                    pattern=wait_for,
+                    cursor=cursor,
+                    timeout=timeout,
+                    fail_fast=True,
+                )
             return {
                 "cursor": cursor,
                 "output": self.logs(cursor),
@@ -1172,7 +1214,9 @@ class Runtime:
         )
         if len(encoded) > 18000:
             raise ValueError("Encoded middleware diagnostic exceeds 9000 bytes")
-        cursor = self.execute("middleware_command " + encoded)
+        cursor = self.execute(
+            "middleware_command " + encoded, **({"verbose": True} if verbose else {})
+        )
         deadline = time.monotonic() + timeout
         self.wait(
             "pattern",
@@ -1234,7 +1278,7 @@ class Runtime:
                     )
         return failures
 
-    def signals(self, cursor=None):
+    def signals(self, cursor=None, *, include_client_health=True):
         text = self.logs(cursor, max_bytes=None)
         record = self._record()
         connected, ready = {}, set()
@@ -1301,7 +1345,11 @@ class Runtime:
         alive = self.process_status(record) if record else "dead"
         started = started and alive == "alive"
         steam = steam and alive == "alive"
-        current = self.signals() if cursor else None
+        current = (
+            self.signals(include_client_health=include_client_health)
+            if cursor
+            else None
+        )
         current_connected = (
             current["clients_connected"] if current else sum(connected.values())
         )
@@ -1327,13 +1375,20 @@ class Runtime:
             if alive == "alive"
             else [],
             "process_status": alive,
+            "server_memory": (record or {}).get("memory"),
+            "server_memory_failure": (record or {}).get("memory_failure"),
             "client_connection_errors": connection_errors,
-            "client_errors": (list(heartbeat_errors.values()) + self.client_health())
+            "client_errors": (
+                list(heartbeat_errors.values())
+                + (self.client_health() if include_client_health else [])
+            )
             if alive == "alive"
             else [],
         }
 
-    def wait(self, signal, count=1, cursor=None, timeout=120, pattern=None):
+    def wait(
+        self, signal, count=1, cursor=None, timeout=120, pattern=None, fail_fast=False
+    ):
         if signal not in {
             "server_started",
             "steam_connected",
@@ -1350,7 +1405,24 @@ class Runtime:
             raise ValueError("count must be positive and timeout non-negative")
         deadline = time.monotonic() + timeout
         while True:
-            snapshot = self.signals(cursor)
+            if fail_fast:
+                from .commands import compilation_failure
+
+                error = compilation_failure(self.logs(cursor))
+                if error:
+                    raise RuntimeError(
+                        "LUA_COMPILE_ERROR (observed after command): " + error
+                    )
+            snapshot = self.signals(
+                cursor,
+                include_client_health=signal
+                in ("client_connected", "client_ready", "client_disconnected"),
+            )
+            if snapshot.get("server_memory_failure"):
+                raise RuntimeError(
+                    "SERVER_MEMORY_LIMIT_EXCEEDED: "
+                    + json.dumps(snapshot["server_memory_failure"])
+                )
             if snapshot["process_status"] != "alive":
                 raise RuntimeError(
                     f"Target server is {snapshot['process_status']} while waiting for {signal}"
@@ -1666,6 +1738,59 @@ class Runtime:
                 self._refresh_client_tree(record, recover=True)
         return records
 
+    @staticmethod
+    def _client_installation_node(record, node):
+        directory = ntpath.normcase(ntpath.dirname(record["executable"])) + "\\"
+        path = ntpath.normcase(node.get("executable", "")).replace("/", "\\")
+        return path.startswith(directory.replace("/", "\\"))
+
+    def _await_external_children(self, record, timeout=5):
+        """Observe captured out-of-installation descendants; never force-kill them."""
+        nodes = [
+            node
+            for node in record["processes"]
+            if not self._client_installation_node(record, node)
+        ]
+        if not nodes:
+            return
+        deadline = time.monotonic() + timeout
+        while True:
+            snapshot = self._windows_snapshot([node["pid"] for node in nodes])
+            pending = []
+            for node in nodes:
+                actual = snapshot.get(node["pid"])
+                if actual is None:
+                    continue
+                if actual.get("identity") != node["identity"] or ntpath.normcase(
+                    actual.get("executable", "")
+                ) != ntpath.normcase(node.get("executable", "")):
+                    raise RuntimeError(
+                        "CLIENT_CHILD_OWNERSHIP_CHANGED: "
+                        + json.dumps(
+                            dict(
+                                pid=node["pid"],
+                                role="external_child",
+                                identity_status="changed",
+                            )
+                        )
+                    )
+                pending.append(
+                    dict(
+                        pid=node["pid"],
+                        role="external_child",
+                        identity_status="verified_alive",
+                    )
+                )
+            if not pending:
+                return
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    "CLIENT_CHILD_EXIT_PENDING: "
+                    + json.dumps(pending)
+                    + "; retry cleanup after these exact children exit; ownership retained"
+                )
+            time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+
     def stop_clients(self, records=None):
         selected = list(_read(self.clients_path, []) if records is None else records)
         stopped, failures = [], []
@@ -1746,6 +1871,19 @@ class Runtime:
                 if self.process_status(record) == "dead":
                     stopped.append(record)
                     continue
+                if (
+                    shipping
+                    and self._single_process_status(
+                        dict(
+                            shipping,
+                            context=record["context"],
+                            root=record["root"],
+                            platform="windows",
+                        )
+                    )
+                    == "dead"
+                ):
+                    self._await_external_children(record)
                 nodes = record["processes"]
 
                 def depth(node):
@@ -1767,8 +1905,16 @@ class Runtime:
                         node = parent
                     return value
 
-                ordered = sorted(nodes, key=depth, reverse=True)
-                proofs = self._windows_actions(ordered, "terminate")
+                ordered = sorted(
+                    [
+                        node
+                        for node in nodes
+                        if self._client_installation_node(record, node)
+                    ],
+                    key=depth,
+                    reverse=True,
+                )
+                proofs = self._windows_actions(ordered, "terminate") if ordered else []
                 for proof in proofs:
                     node = next(
                         (item for item in nodes if item["pid"] == proof.get("pid")),
@@ -1785,6 +1931,7 @@ class Runtime:
                     raise RuntimeError(
                         "A late client descendant could not be safely attributed; ownership retained"
                     )
+                self._await_external_children(record)
                 remaining = self.process_status(record)
                 if remaining == "alive":
                     extra = [
@@ -1793,7 +1940,8 @@ class Runtime:
                         if node["pid"] not in {item["pid"] for item in nodes}
                     ]
                     for node in extra:
-                        self._windows_actions([node], "terminate")
+                        if self._client_installation_node(record, node):
+                            self._windows_actions([node], "terminate")
                 deadline = time.monotonic() + 5
                 while (
                     time.monotonic() < deadline
