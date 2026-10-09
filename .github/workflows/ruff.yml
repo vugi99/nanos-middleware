@@ -2,6 +2,7 @@ name: Ruff
 
 on:
   push:
+    branches: [main, master]
     paths:
       - "scripts/**"
       - "nanos_middleware/**"
