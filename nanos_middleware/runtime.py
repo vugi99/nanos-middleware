@@ -407,10 +407,16 @@ class Runtime:
         return self._single_process_status(record)
 
     def _persist_client(self, record):
+        history = _read(self.client_history_path, [])
+        if any(
+            r.get("run_id") == record.get("run_id") and r.get("stop_status") == "dead"
+            for r in history
+        ):
+            return
         if any(
             r.get("run_id") == record.get("run_id")
             and r.get("stop_status") == "abandoned"
-            for r in _read(self.client_history_path, [])
+            for r in history
         ):
             raise RuntimeError(
                 "Client ownership was explicitly abandoned by the operator"
