@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -111,7 +112,21 @@ def _powershell(script):
         else result.stdout
     )
     if result.returncode:
-        raise RuntimeError(stderr.strip() or "PowerShell operation failed")
+        if "#< CLIXML" in stderr:
+            try:
+                tree = ET.fromstring(stderr[stderr.index("<Objs") :])
+                errors = [
+                    element.text or ""
+                    for element in tree.iter()
+                    if element.tag.endswith("}S") and element.get("S") == "Error"
+                ]
+                stderr = " ".join(errors) or "PowerShell operation failed"
+                stderr = re.sub(
+                    r"_x([0-9a-fA-F]{4})_", lambda match: chr(int(match[1], 16)), stderr
+                )
+            except (ET.ParseError, ValueError):
+                stderr = "PowerShell operation failed (unreadable error stream)"
+        raise RuntimeError(" ".join(stderr.split()) or "PowerShell operation failed")
     return stdout.strip().lstrip("\ufeff")
 
 
@@ -133,7 +148,7 @@ def _windows_children(pid):
         f"@(Get-CimInstance Win32_Process -Filter 'ParentProcessId={int(pid)}' | "
         "ForEach-Object {@{pid=$_.ProcessId; parent=$_.ParentProcessId; "
         "identity=$_.CreationDate.ToUniversalTime().ToString('o'); "
-        "executable=$_.ExecutablePath; command=$_.CommandLine; rss_bytes=[long]$_.WorkingSetSize}}) | ConvertTo-Json -Compress"
+        "executable=$_.ExecutablePath; name=$_.Name; command=$_.CommandLine; rss_bytes=[long]$_.WorkingSetSize}}) | ConvertTo-Json -Compress"
     )
     value = json.loads(raw) if raw else []
     return [value] if isinstance(value, dict) else value
@@ -153,7 +168,7 @@ def _windows_snapshot(pids=None):
         + query
         + " | ForEach-Object {@{pid=$_.ProcessId; parent=$_.ParentProcessId; "
         "identity=$_.CreationDate.ToUniversalTime().ToString('o'); "
-        "executable=$_.ExecutablePath; command=$_.CommandLine; rss_bytes=[long]$_.WorkingSetSize}}) | ConvertTo-Json -Compress"
+        "executable=$_.ExecutablePath; name=$_.Name; command=$_.CommandLine; rss_bytes=[long]$_.WorkingSetSize}}) | ConvertTo-Json -Compress"
     )
     values = json.loads(raw) if raw else []
     if isinstance(values, dict):
@@ -205,8 +220,12 @@ public static class NanosPinnedProcess {
         "$results+=@{pid=$node.pid;status='closing';verified_at=$begin}}catch{"
         "if([NanosPinnedProcess]::WaitForSingleObject($handle,0) -ne 0){throw}; "
         "$results+=@{pid=$node.pid;status='dead'}}}else{"
-        "if(-not [NanosPinnedProcess]::TerminateProcess($handle,1)){"
-        "if([NanosPinnedProcess]::WaitForSingleObject($handle,0) -ne 0){throw 'Pinned termination failed'}}; "
+        "$terminated=$false; $err=0; for($attempt=0;$attempt -lt 3;$attempt++){"
+        "if([NanosPinnedProcess]::WaitForSingleObject($handle,0) -eq 0){$terminated=$true;break}; "
+        "if([NanosPinnedProcess]::TerminateProcess($handle,1)){$terminated=$true;break}; "
+        "$err=[Runtime.InteropServices.Marshal]::GetLastWin32Error(); "
+        "if([NanosPinnedProcess]::WaitForSingleObject($handle,500) -eq 0){$terminated=$true;break}}; "
+        "if(-not $terminated){throw ('CLIENT_CHILD_EXIT_PENDING: Pinned termination failed Win32 error '+$err)}; "
         "if([NanosPinnedProcess]::WaitForSingleObject($handle,5000) -ne 0){throw 'Pinned termination wait failed'}; "
         "$results+=@{pid=$node.pid;status='terminated';verified_at=$begin}}"
         "}finally{$null=[NanosPinnedProcess]::CloseHandle($handle)}}; "
@@ -244,6 +263,19 @@ def _linux_identity(pid):
         return None
     boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
     return f"{boot}:{fields[19]}"
+
+
+def _linux_descends_from(pid, ancestor):
+    """Require a current parent chain to the pinned engine, not numeric group membership."""
+    seen = set()
+    while pid != ancestor:
+        if pid <= 1 or pid in seen:
+            return False
+        seen.add(pid)
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        fields = stat[stat.rfind(")") + 2 :].split()
+        pid = int(fields[1])
+    return True
 
 
 def _linux_group_members(host):
@@ -449,7 +481,7 @@ class Runtime:
             + _psquote("CommandLine LIKE '%" + marker + "%'")
             + " | ForEach-Object {@{pid=$_.ProcessId; parent=$_.ParentProcessId; "
             "identity=$_.CreationDate.ToUniversalTime().ToString('o'); "
-            "executable=$_.ExecutablePath; command=$_.CommandLine; rss_bytes=[long]$_.WorkingSetSize}}) | ConvertTo-Json -Compress"
+            "executable=$_.ExecutablePath; name=$_.Name; command=$_.CommandLine; rss_bytes=[long]$_.WorkingSetSize}}) | ConvertTo-Json -Compress"
         )
         if snapshot is None and self.bridge:
             snapshot = self._windows_snapshot()
@@ -1010,11 +1042,16 @@ class Runtime:
                     identity = _linux_identity(pid)
                     if not identity:
                         continue
+                    if not _linux_descends_from(pid, record["pid"]):
+                        raise RuntimeError(
+                            "Unproven orphaned process ancestry; refusing termination"
+                        )
                     fd = os.pidfd_open(pid)
                     node = dict(record, pid=pid, identity=identity)
                     handles.append((fd, node))
                     if (
                         self._single_process_status(node) != "alive"
+                        or not _linux_descends_from(pid, record["pid"])
                         or os.getpgid(pid) != group
                         or os.getsid(pid) != host["pid"]
                     ):
@@ -1387,7 +1424,14 @@ class Runtime:
         }
 
     def wait(
-        self, signal, count=1, cursor=None, timeout=120, pattern=None, fail_fast=False
+        self,
+        signal,
+        count=1,
+        cursor=None,
+        timeout=120,
+        pattern=None,
+        fail_fast=False,
+        failure_pattern=None,
     ):
         if signal not in {
             "server_started",
@@ -1405,6 +1449,10 @@ class Runtime:
             raise ValueError("count must be positive and timeout non-negative")
         deadline = time.monotonic() + timeout
         while True:
+            if failure_pattern:
+                for line in self.logs(cursor, max_bytes=None).splitlines():
+                    if failure_pattern in line:
+                        raise RuntimeError(line.strip())
             if fail_fast:
                 from .commands import compilation_failure
 

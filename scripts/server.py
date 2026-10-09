@@ -34,8 +34,6 @@ from nanos_middleware.console import (  # noqa: E402
 from nanos_middleware.console import format_console_command
 
 SIGKILL = getattr(signal, "SIGKILL", 9)
-if not hasattr(signal, "SIGKILL"):
-    signal.SIGKILL = SIGKILL
 
 SERVER_SCRIPT_LINUX = "NanosWorldServer.sh"
 SERVER_BIN_LINUX = "NanosWorldServer"
@@ -735,8 +733,14 @@ def wait_ipc_ready(token, timeout=10):
     return False
 
 
-def start_server(timeout=300, offline=False, exe_path=None, port=None, custom_settings=None, extra_args=""):
+def start_server(timeout=300, offline=False, exe_path=None, port=None, custom_settings=None, extra_args="", max_memory_mb=1024):
     """Enforces single instance, starts NanosWorldServer with IPC stdin daemon and optional port/settings/extra arguments."""
+    from nanos_middleware.memory import validate_limit
+
+    validate_limit(max_memory_mb)
+    if max_memory_mb != 1024:
+        print("Error: Memory limit overrides require the standalone runtime adapter.")
+        return False
     ensure_logs_dir()
     stop_server()
     if find_running_server_pids():

@@ -448,11 +448,7 @@ def main(argv=None):
                 port=args.port,
                 custom_settings=args.custom_settings,
                 extra_args=args.extra_args,
-                **(
-                    {"max_memory_mb": args.max_memory_mb}
-                    if args.max_memory_mb != 1024
-                    else {}
-                ),
+                max_memory_mb=args.max_memory_mb,
             )
             if not started:
                 sys.exit(1)

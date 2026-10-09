@@ -419,10 +419,19 @@ def main(path):
                 (memory_group / "cgroup.kill").write_text("1")
             except OSError:
                 pass
-            try:
-                memory_group.rmdir()
-            except OSError:
-                pass
+            cleanup_deadline = time.monotonic() + 2
+            while True:
+                try:
+                    memory_group.rmdir()
+                    break
+                except OSError as error:
+                    if time.monotonic() >= cleanup_deadline:
+                        record = _read(launch["state"], {})
+                        record["cgroup_cleanup_error"] = str(error)
+                        record["cgroup_cleanup_path"] = str(memory_group)
+                        persist_record()
+                        break
+                    time.sleep(0.05)
         if launch.get("platform") == "linux":
             # This host is the still-live anchor of a private session/group.
             # All ordinary engine descendants inherit it. Only this host

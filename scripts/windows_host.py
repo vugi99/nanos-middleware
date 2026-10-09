@@ -125,6 +125,12 @@ def dispatch(action, payload, executable):
         current = _windows_snapshot([node['pid'] for node in nodes])
         for node in nodes:
             actual = current.get(node['pid'])
+            if actual and actual.get('identity') == node['identity'] and not actual.get('executable'):
+                raise HostError(
+                    'CLIENT_CHILD_EXIT_PENDING: PID ' + str(node['pid'])
+                    + ' exact identity remains alive with unreadable executable (' + str(actual.get('name') or 'unknown')
+                    + '); retry cleanup after child exit; state preserved'
+                )
             if actual and (actual.get('identity') != node['identity'] or os.path.normcase(actual.get("executable") or "")
                 != os.path.normcase(node['executable'])
             ):

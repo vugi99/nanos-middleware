@@ -207,3 +207,59 @@ class ReviewRegressionTests(unittest.TestCase):
         ):
             self.assertEqual(client.find_running_client_pids(), [123])
             self.assertFalse(client.clear_client_cache(all_packages=True))
+
+    def test_native_compile_failure_and_passing_syntax_text(self):
+        from nanos_middleware.commands import compilation_failure
+
+        failure = "[lua_run] Failed: Required Lua file could not compile: middleware/Shared/NATInvalid.lua"
+        self.assertEqual(compilation_failure(failure), failure)
+        self.assertIsNone(
+            compilation_failure(
+                "SCRIPT [collider] PASS Syntax Error: unexpected symbol near ')' expected"
+            )
+        )
+        self.assertIsNone(
+            compilation_failure("ok Syntax Error: unexpected symbol near ')' expected")
+        )
+
+    def test_build_failure_pattern_fails_before_success_timeout(self):
+        runtime = self.runtimes[0]
+        runtime.start_server()
+        cursor = runtime.execute("build-check")
+        with patch.object(
+            runtime,
+            "logs",
+            return_value="[middleware] Build verification failed: own-nonce cohort mismatch",
+        ):
+            with self.assertRaisesRegex(RuntimeError, "cohort mismatch"):
+                runtime.wait(
+                    "pattern",
+                    pattern="Builds verified: own-nonce",
+                    failure_pattern="Build verification failed: own-nonce",
+                    cursor=cursor,
+                    timeout=30,
+                )
+
+    def test_unproven_orphan_group_member_is_never_signaled(self):
+        runtime = self.runtimes[0]
+        record = {"pid": 100, "identity": "engine"}
+        host = {"pid": 99, "process_group": 99}
+        with (
+            patch("nanos_middleware.runtime.os.pidfd_open", return_value=7),
+            patch("nanos_middleware.runtime.os.close"),
+            patch.object(runtime, "_single_process_status", return_value="alive"),
+            patch("nanos_middleware.runtime.os.getpgid", return_value=99),
+            patch("nanos_middleware.runtime.os.getsid", return_value=99),
+            patch(
+                "nanos_middleware.runtime.Path.iterdir",
+                return_value=[Path("/proc/101")],
+            ),
+            patch("nanos_middleware.runtime._linux_identity", return_value="foreign"),
+            patch("nanos_middleware.runtime._linux_descends_from", return_value=False),
+            patch("nanos_middleware.runtime.signal.pidfd_send_signal") as send,
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError, "Unproven orphaned process ancestry"
+            ):
+                runtime._stop_orphaned_server(record, host)
+            send.assert_not_called()
