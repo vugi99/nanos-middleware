@@ -125,10 +125,16 @@ def dispatch(action, payload, executable):
         current = _windows_snapshot([node['pid'] for node in nodes])
         for node in nodes:
             actual = current.get(node['pid'])
-            if actual and (actual.get('identity') != node['identity'] or
-                           not os.path.normcase(node['executable']).startswith(allowed) or
-                           not os.path.normcase(actual.get('executable') or '').startswith(allowed)):
+            if actual and (actual.get('identity') != node['identity'] or os.path.normcase(actual.get("executable") or "")
+                != os.path.normcase(node['executable'])
+            ):
                 raise HostError('Runtime client identity or installation changed; state preserved')
+            if actual and not os.path.normcase(actual.get('executable') or '').startswith(allowed):
+                raise HostError(
+                    "CLIENT_CHILD_EXIT_PENDING: PID "
+                    + str(node["pid"])
+                    + " exact identity remains alive outside the game installation; retry cleanup after child exit; state preserved"
+                )
         # Exited system children need no termination and must not prevent cleanup.
         # The pinned action still rechecks creation identity before any operation.
         return _windows_actions(nodes, payload.get('action'))

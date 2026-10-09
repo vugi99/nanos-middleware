@@ -56,3 +56,29 @@ def parse_report(output, request):
             raise ValueError("Invalid correlated middleware command result")
         return result
     raise ValueError("Middleware completion signal has no matching result")
+
+
+def compilation_failure(output):
+    """Fresh native parse errors are observed failures, not correlated verdicts."""
+    output = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", output)
+    active = set()
+    for line in output.splitlines():
+        begin = re.search(r"COMMAND_BEGIN ([a-f0-9]{32}) ", line)
+        end = re.search(r"COMMAND_END ([a-f0-9]{32}) ", line)
+        if begin:
+            active.add(begin[1])
+            continue
+        if end:
+            active.discard(end[1])
+            continue
+        if active:
+            continue
+        if "CONSOLE:" in line or "Executing:" in line or "[echo]" in line:
+            continue
+        if re.search(
+            r"\b(?:S_ERR|ScriptingError|ERROR|FATAL)\b.*?(?:Syntax Error:|unexpected symbol near|Error loading[^:]*:|Lua Error on loading file)",
+            line,
+            re.I,
+        ):
+            return line.strip()
+    return None

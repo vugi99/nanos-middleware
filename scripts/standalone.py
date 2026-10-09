@@ -50,15 +50,19 @@ def install():
         port=None,
         custom_settings=None,
         extra_args="",
+        max_memory_mb=1024,
     ):
         try:
+            from nanos_middleware.memory import validate_limit
+
+            validate_limit(max_memory_mb)
             runtime.stop_server()
             exe = Path(server.to_wsl_path(exe_path)) if exe_path else None
             launch_runtime = Runtime(
                 RuntimeContext(root, runtime.context.state_dir, server_executable=exe)
             )
             record = launch_runtime.start_server(
-                offline, timeout, port, extra_args, custom_settings
+                offline, timeout, port, extra_args, custom_settings, max_memory_mb
             )
             print(f"Started owned server PID {record['pid']} (timeout {timeout}s)")
             return True
@@ -100,15 +104,55 @@ def install():
             initial_stamp = (
                 read_logs.file_stamp(wait_for_file) if wait_for_file else None
             )
-            cursor = runtime.execute(command_str, verbose=verbose)
-            if wait_for:
+            from nanos_middleware.commands import diagnostic_request
+
+            if diagnostic_request(command_str) is not None:
+                result = runtime.execute_report(
+                    command_str,
+                    wait_for=wait_for,
+                    timeout=wait_timeout,
+                    verbose=verbose,
+                )
+                cursor = result["cursor"]
+                print(result["output"])
+                if result["status"] == "failed":
+                    return False
+            else:
+                cursor = runtime.execute(command_str, verbose=verbose)
+            if wait_for and diagnostic_request(command_str) is None:
                 runtime.wait(
-                    "pattern", cursor=cursor, timeout=wait_timeout, pattern=wait_for
+                    "pattern",
+                    cursor=cursor,
+                    timeout=wait_timeout,
+                    pattern=wait_for,
+                    fail_fast=True,
                 )
             elif wait_for_file:
-                matched, filename = read_logs.wait_for_file(
-                    wait_for_file, wait_timeout, initial_stamp, wait_for_file_max_age
-                )
+                from nanos_middleware.commands import compilation_failure
+
+                deadline = time.monotonic() + wait_timeout
+                while True:
+                    error = compilation_failure(runtime.logs(cursor))
+                    if error:
+                        raise RuntimeError(
+                            "LUA_COMPILE_ERROR (observed after command): " + error
+                        )
+                    record = runtime.owned_server()
+                    if record and record.get("memory_failure"):
+                        raise RuntimeError(
+                            "SERVER_MEMORY_LIMIT_EXCEEDED: "
+                            + str(record["memory_failure"])
+                        )
+                    matched, filename = read_logs.wait_for_file(
+                        wait_for_file, 0, initial_stamp, wait_for_file_max_age
+                    )
+                    if matched or time.monotonic() >= deadline:
+                        break
+                    if runtime.process_status(record) != "alive":
+                        raise RuntimeError(
+                            "Target server exited while waiting for completion file"
+                        )
+                    time.sleep(min(0.1, max(0, deadline - time.monotonic())))
                 if not matched:
                     raise TimeoutError(
                         f"Timed out waiting for completion file: {wait_for_file}"
@@ -144,6 +188,12 @@ def install():
             f"Status: {text}"
             + (f" (PID: {record['pid']})" if record and record.get("pid") else "")
         )
+        if record and record.get("memory"):
+            print("Memory: " + json.dumps(record["memory"]))
+        if record and record.get("memory_failure"):
+            print(
+                "SERVER_MEMORY_LIMIT_EXCEEDED: " + json.dumps(record["memory_failure"])
+            )
         if record and record.get("timeout") and state == "alive":
             print(
                 f"Auto-Stop in: {max(0, int(record['spawn_time'] + record['timeout'] - time.time()))}s"

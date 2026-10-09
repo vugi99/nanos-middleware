@@ -297,3 +297,79 @@ For in-depth operational architecture, client ownership contexts, persistent age
 ## License
 
 Distributed under the MIT License. See [LICENSE](LICENSE) for details.
+
+### Lua evaluation and command failures
+
+`eval` accepts raw Lua, including single-line nested quotes, UTF-8 and multiline sources:
+
+```bash
+python scripts/runner.py eval 'return "quoted value"'
+python scripts/runner.py server eval -f probe.lua
+cat probe.lua | python scripts/runner.py eval -
+python scripts/runner.py eval --client 'return Client.GetTime()'
+python scripts/runner.py client eval --player 7 'return "client"'
+```
+
+The CLI transports source bytes in hex-encoded JSON through `middleware_command`.
+This avoids console quote parsing entirely; raw `Runtime.execute` retains decimal
+escaping for multiline Lua. `eval` and diagnostic `exec` commands require the
+middleware package and wait for their exact `COMMAND_END` ID. Compile and runtime
+errors return failed reports, print the actual error, and exit nonzero before any
+requested success marker or completion file wait. Native commands report dispatch
+or observed output, not a correlated verdict; fresh native compilation errors
+abort waits, while echoed commands and nested diagnostic negative tests are excluded.
+
+IPC retries reuse the same deduplicated request ID once. Timeout diagnostics use
+only post-request console echoes to distinguish delivered/response-lost from
+unknown delivery; missing buffered echoes cannot prove non-delivery. The helper
+bounds stdin writes and incoming requests so a stalled command cannot block its
+resource guard or status inspection. Do not blindly replay unknown delivery.
+
+### Server memory and client cleanup
+
+`server start --max-memory-mb 1024` is the default server-tree budget (1024 MiB,
+1 GiB). `Runtime.start_server(max_memory_mb=512)` overrides it; 0 explicitly means
+unlimited. Negative/bool/non-integer budgets are invalid. Clients have no memory cap.
+
+Linux prefers a new server-only cgroup v2 under a delegated subtree; it sets
+`memory.max`, disables swap with `memory.swap.max=0`, and leaves the controller
+outside the cgroup. Set `RuntimeContext(memory_cgroup_root=...)` for an operator
+provided delegated root. No ancestor limits are changed. Without delegation,
+a persistent identity/ownership-scoped RSS watchdog monitors the private process
+group, including ordinary descendants, independently of IPC calls. Its 50 ms
+sampling can overshoot, shared mappings can be counted more than once, and
+intentionally detached descendants are outside the existing group-ownership
+contract. This is not a virtual-address-space limit. Kernel cgroup accounting
+includes more than RSS; reports distinguish `rss_bytes` and `cgroup_bytes`.
+See the [kernel cgroup reference](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html).
+
+Native Windows servers use a sampled exact-process/descendant RSS fallback;
+Job Object containment and native Windows server execution remain unverified.
+`SERVER_MEMORY_LIMIT_EXCEEDED` includes the limit, observed usage, run ID and
+retained log path. Status and signals expose the memory state. The manager's
+client count caps are separate from memory budgets.
+
+Client cleanup never force-kills captured children outside the game installation.
+It waits for their exact identities under a bounded deadline; a still-live child
+returns `CLIENT_CHILD_EXIT_PENDING` with its PID/role and a retry hint. PID reuse,
+foreign executable changes or failed inspection preserve ownership. Reservations
+are released only after the complete owned tree is proven dead.
+
+### Live WSL verification
+
+Install the session manager from the matching source branch, bootstrap the durable
+Windows host from an authorized host context, then run the opt-in suite:
+
+```bash
+python scripts/tests/wsl_e2e.py --server-root /workspace/server \
+  --middleware-source /workspace/Packages/middleware \
+  --collider-source /workspace/Packages/collider \
+  --host-dir /workspace/server/.logs/windows-host --output /workspace/validation/wsl-run
+```
+
+The output directory must be new. The suite creates two manager-owned server roots,
+uses fresh command/reload checkpoints, verifies correlated success/failure and peer
+preservation, and retains a cleanup report. It never swaps the source Config.toml,
+clears shared caches, or stops existing game processes. Failed/uncertain cleanup
+makes the suite fail. Player build replies remain `unattributed` until a
+process-to-player identity bridge is available.

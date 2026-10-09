@@ -77,7 +77,11 @@ class ReviewRegressionTests(unittest.TestCase):
         with (
             patch("nanos_middleware.runtime.sys.platform", "win32"),
             patch.object(a, "_client_path", return_value=Path("NanosWorld.exe")),
-            patch.object(a, "preflight_clients", return_value={"allowed": True, "status": "unknown"}),
+            patch.object(
+                a,
+                "preflight_clients",
+                return_value={"allowed": True, "status": "unknown"},
+            ),
             patch(
                 "nanos_middleware.runtime._powershell",
                 side_effect=["123", launch_error],
