@@ -116,14 +116,17 @@ def dispatch(action, payload, executable):
         allowed = os.path.normcase(os.path.dirname(executable)) + os.sep
         if any(not isinstance(node, dict) or type(node.get('pid')) is not int or node['pid'] < 1
                or not isinstance(node.get('identity'), str) or not node['identity']
-               or not os.path.normcase(node.get('executable', '')).startswith(allowed) for node in nodes):
-            raise HostError('Runtime action requires identified client-installation processes')
+               or not isinstance(node.get('executable'), str) or not node['executable'] for node in nodes):
+            raise HostError('Runtime action requires identified process records')
         current = _windows_snapshot([node['pid'] for node in nodes])
         for node in nodes:
             actual = current.get(node['pid'])
             if actual and (actual.get('identity') != node['identity'] or
+                           not os.path.normcase(node['executable']).startswith(allowed) or
                            not os.path.normcase(actual.get('executable') or '').startswith(allowed)):
                 raise HostError('Runtime client identity or installation changed; state preserved')
+        # Exited system children need no termination and must not prevent cleanup.
+        # The pinned action still rechecks creation identity before any operation.
         return _windows_actions(nodes, payload.get('action'))
     if action in ('runtime_monitor', 'runtime_health'):
         entry = payload.get('entry', {})

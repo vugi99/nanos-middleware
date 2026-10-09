@@ -111,6 +111,11 @@ and `stop_clients(records)` return True only after verified absence. Errors are
 raised as `nanos_middleware.RuntimeError`, invalid arguments as ValueError, and
 expired waits as TimeoutError. Waits fail immediately on server exit or uncertain
 ownership. Timeout helpers operate on their captured run identity, never a future run.
+Client connection/readiness waits also report fresh engine version rejections as
+`CLIENT_VERSION_MISMATCH`, including server and client versions. Inspect
+`client_connection_errors` in the signal snapshot. A launch checkpoint excludes
+rejections from earlier attempts, so an old failure does not block a fresh join.
+Use matching server binaries before relaunching the owned clients.
 The client watcher refreshes its context-owned graph before each status/timeout
 check, so launcher exit does not abandon a still-running game or known late CEF
 helper.

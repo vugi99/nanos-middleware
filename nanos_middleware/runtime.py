@@ -291,6 +291,14 @@ class Runtime:
     def _windows_actions(self, nodes, action):
         if self.bridge is None:
             return _windows_actions(nodes, action)
+        snapshot = self._windows_snapshot([node["pid"] for node in nodes])
+        nodes = [
+            node
+            for node in nodes
+            if snapshot.get(node["pid"], {}).get("identity") == node.get("identity")
+        ]
+        if not nodes:
+            return []
         return self.bridge.request(
             "runtime_actions", {"nodes": nodes, "action": action}
         )
@@ -1171,6 +1179,7 @@ class Runtime:
         disconnections = 0
         ready_events = 0
         heartbeat_errors = {}
+        connection_errors = []
         for line in text.splitlines():
             match = re.search(r"Player '([^']+)'.*has connected!", line)
             if match:
@@ -1192,6 +1201,21 @@ class Runtime:
                 if matching:
                     ready.discard(matching[0])
                 disconnections += 1
+                mismatch = re.search(
+                    r"Version mismatch! Server Version: ([\d.]+)\. "
+                    r"Your Version: ([\d.]+)\.",
+                    line,
+                )
+                if mismatch:
+                    connection_errors.append(
+                        {
+                            "code": "CLIENT_VERSION_MISMATCH",
+                            "player": name,
+                            "server_version": mismatch[1],
+                            "client_version": mismatch[2],
+                            "detail": "Update the private server installation to match the client before relaunching.",
+                        }
+                    )
             match = re.search(
                 r"\[middleware\] Heartbeat: (.+?) \(ID: (\d+)\) age=([\d.]+)", line
             )
@@ -1240,6 +1264,7 @@ class Runtime:
             if alive == "alive"
             else [],
             "process_status": alive,
+            "client_connection_errors": connection_errors,
             "client_errors": (list(heartbeat_errors.values()) + self.client_health())
             if alive == "alive"
             else [],
@@ -1292,6 +1317,14 @@ class Runtime:
                 else value
             ):
                 return snapshot
+            if (
+                signal in ("client_connected", "client_ready")
+                and snapshot["client_connection_errors"]
+            ):
+                raise RuntimeError(
+                    "Fresh client connection failure: "
+                    + json.dumps(snapshot["client_connection_errors"])
+                )
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"Timed out waiting for {signal}: {snapshot}")
             time.sleep(min(0.1, max(0, deadline - time.monotonic())))
@@ -1533,6 +1566,9 @@ class Runtime:
                     raise RuntimeError(
                         "Cannot verify complete client process tree; refusing to discard ownership"
                     )
+                if self.process_status(record) == "dead":
+                    stopped.append(record)
+                    continue
                 # Graceful close is sent to the verified engine, never the launcher.
                 shipping = next(
                     (
@@ -1571,6 +1607,9 @@ class Runtime:
                     raise RuntimeError(
                         "Client tree inspection failed before termination"
                     )
+                if self.process_status(record) == "dead":
+                    stopped.append(record)
+                    continue
                 nodes = record["processes"]
 
                 def depth(node):

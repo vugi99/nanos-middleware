@@ -89,6 +89,33 @@ for line in sys.stdin:
             stream.write("[middleware] Readiness reset\n")
         self.assertEqual(a.signals()["client_errors"], [])
 
+    def test_fresh_version_rejection_fails_readiness_without_poisoning_next_launch(
+        self,
+    ):
+        a, b = self.runtimes
+        record = a.start_server()
+        b.start_server()
+        a.wait("server_ready", timeout=3)
+        b.wait("server_ready", timeout=3)
+        cursor = a.checkpoint()
+        with Path(record["log"]).open("a") as stream:
+            stream.write(
+                "Player 'fixture' has disconnected (before completely connected). "
+                "Reason: 1003 (Closed by Peer - Version mismatch! "
+                "Server Version: 1.157.1. Your Version: 1.158.2.)\n"
+            )
+        with self.assertRaisesRegex(
+            RuntimeError, "CLIENT_VERSION_MISMATCH.*1.157.1.*1.158.2"
+        ):
+            a.wait("client_ready", cursor=cursor, timeout=0)
+        self.assertEqual(b.signals()["client_connection_errors"], [])
+        next_cursor = a.checkpoint()
+        with Path(record["log"]).open("a") as stream:
+            stream.write("[middleware] Player ready: fixture (ID: 1)\n")
+        self.assertEqual(
+            a.wait("client_ready", cursor=next_cursor, timeout=0)["clients_ready"], 1
+        )
+
     def test_two_roots_channels_and_staged_same_package_builds(self):
         cwd = os.getcwd()
         a, b = self.runtimes
@@ -239,6 +266,60 @@ for line in sys.stdin:
             self.assertNotIn("/IM", "".join(calls))
         with self.assertRaises(RuntimeError):
             b.stop_clients([record])
+
+    def test_dead_client_tree_is_archived_without_sending_process_actions(self):
+        runtime = self.runtimes[0]
+        record = {
+            "kind": "client",
+            "platform": "windows",
+            "context": str(runtime.context.state_dir),
+            "root": str(runtime.context.root),
+            "pid": 42,
+            "identity": "old",
+            "run_id": "dead-client",
+            "executable": "/game/NanosWorld.exe",
+            "verified_tree": True,
+            "processes": [
+                {"pid": 42, "identity": "old", "executable": "/windows/conhost.exe"}
+            ],
+        }
+        _write(runtime.clients_path, [record])
+        with (
+            patch.object(
+                runtime,
+                "_windows_snapshot",
+                return_value={42: {"pid": 42, "identity": "reused"}},
+            ),
+            patch.object(
+                runtime,
+                "_windows_actions",
+                side_effect=RuntimeError("Refusing reused PID"),
+            ) as actions,
+        ):
+            self.assertTrue(runtime.stop_clients([record]))
+        actions.assert_not_called()
+        self.assertEqual(json.loads(runtime.clients_path.read_text()), [])
+        self.assertEqual(
+            json.loads(runtime.client_history_path.read_text())[0]["stop_status"],
+            "dead",
+        )
+
+    def test_bridge_actions_omit_dead_and_reused_process_identities(self):
+        runtime = self.runtimes[0]
+        live = {"pid": 42, "identity": "current", "executable": "/game/NanosWorld.exe"}
+        reused = {"pid": 43, "identity": "old", "executable": "/game/helper.exe"}
+        dead = {"pid": 44, "identity": "old", "executable": "/windows/conhost.exe"}
+        bridge = unittest.mock.MagicMock()
+        runtime.bridge = bridge
+        with patch.object(
+            runtime,
+            "_windows_snapshot",
+            return_value={42: live, 43: dict(reused, identity="new")},
+        ):
+            runtime._windows_actions([live, reused, dead], "terminate")
+        bridge.request.assert_called_once_with(
+            "runtime_actions", {"nodes": [live], "action": "terminate"}
+        )
 
     def test_windows_attribution_failure_is_retained(self):
         a = self.runtimes[0]
