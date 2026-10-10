@@ -30,6 +30,7 @@ Two setups are supported:
 | `window_capture.py` / `windows_capture_host.py` | Windows client window discovery and PNG screenshots, with process ownership checks |
 | `read_logs.py` | Server/client log discovery, tailing, grep filtering, `--since` timestamp filtering, and cleanup with 0-byte/archived-log fallbacks |
 | `windows_host.py` | Durable Windows host bridge for sandboxed WSL clients |
+| `durable_session.py` | Opt-in systemd host session for disposable Linux/WSL sandboxes |
 | `session_transport.py` | Long-lived tool session loops via stdin or JSONL workspace files |
 
 The middleware is designed to be run from the **Nanos World Server root directory** (the workspace root), where standalone mode writes state and logs to `.logs/standalone/` and auto-detects the server executable (`NanosWorldServer.sh` / `NanosWorldServer.exe`).
@@ -306,6 +307,13 @@ Environment variables fall back into the flags above: `NANOS_TEST_SERVER_EXE`, `
 ## Operational Guidelines & Agent Tool Sessions
 
 For repository development, stack, linting, and test rules, read [AGENTS.md](AGENTS.md).
+
+For a server that must survive disposable Linux/WSL controller namespaces, use
+the opt-in [durable host session](docs/durable-session.md). Bootstrap through the
+host systemd user manager, then submit requests through shared workspace files.
+This helper is for standalone sessions only. **Do not use it for parallel
+`nanos-session-manager` sessions**; run the shared manager daemon in a persistent
+host context and use its authenticated MCP endpoint.
 
 For in-depth operational architecture, client ownership contexts, persistent agent sandbox loops (stdin/JSONL file transports), crash/hang detection, and server recovery rules, consult:
 - **[NAT-AGENTS.md](NAT-AGENTS.md)** — Comprehensive runtime rules, sandbox transport protocols, and error-handling reference.
