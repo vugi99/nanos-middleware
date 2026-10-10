@@ -188,7 +188,7 @@ cache clear remains available when clients are stopped.
 Independent user sessions require no supervising agent or child-agent delegation.
 NAT's `parallel_agents` setting concerns coexistence and editable worktrees;
 optional delegation is a separate choice. See the
-[NAT guide](https://github.com/vugi99/nanos-agent-tools/blob/master/AGENTS.md),
+[NAT guide](https://github.com/vugi99/nanos-agent-tools/blob/master/NAT-AGENTS.md),
 [manager guide](https://github.com/vugi99/nanos-session-manager/blob/master/README.md)
 and manager's operator guide for source selection, synchronization and targeted
 build verification through its implemented session API.
