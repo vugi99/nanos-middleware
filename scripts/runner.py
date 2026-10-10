@@ -170,6 +170,8 @@ def main(argv=None):
         default=1024,
         help="Owned server-tree memory budget in MiB (default: 1024; 0: unlimited)",
     )
+    server_start.add_argument("--memory-cgroup-root", help="Operator-delegated cgroup v2 subtree")
+    server_start.add_argument("--require-cgroup", action="store_true", help="Refuse launch without a kernel-enforced memory cgroup")
     server_start.add_argument("--offline", action="store_true", help="Enable offline mode (--offline)")
     server_start.add_argument("--exe", type=str, default=None, help="Custom path to server executable or script (NanosWorldServer.sh or NanosWorldServer.exe)")
     server_start.add_argument("--port", "-p", type=int, default=None, help="Server UDP port override (e.g. 7020, passes '--port <port>' to NanosWorldServer)")
@@ -215,6 +217,7 @@ def main(argv=None):
         evaluation = parent.add_parser("eval", help="Evaluate raw Lua source")
         evaluation.add_argument("cmd", nargs="*")
         evaluation.add_argument("--file", "-f")
+        evaluation.add_argument("--package", "-p", help="Evaluate in this loaded package environment")
         evaluation.add_argument(
             "--client",
             action="store_const",
@@ -238,6 +241,7 @@ def main(argv=None):
     client_eval = client_sub.add_parser("eval", help="Evaluate Lua on ready clients")
     client_eval.add_argument("cmd", nargs="*")
     client_eval.add_argument("--file", "-f")
+    client_eval.add_argument("--package", "-p", help="Evaluate in this loaded client package environment")
     client_eval.add_argument("--player", dest="client", default="all")
     client_eval.add_argument("--wait-for")
     client_eval.add_argument("--wait-for-file")
@@ -457,6 +461,7 @@ def main(argv=None):
             wait_for_file=args.wait_for_file,
             wait_for_file_max_age=args.wait_for_file_max_age,
             verbose=args.verbose,
+            **({"package": args.package} if args.package is not None else {}),
         ):
             sys.exit(1)
         return
@@ -471,6 +476,8 @@ def main(argv=None):
                 custom_settings=args.custom_settings,
                 extra_args=args.extra_args,
                 max_memory_mb=args.max_memory_mb,
+                memory_cgroup_root=args.memory_cgroup_root,
+                require_cgroup=args.require_cgroup,
             )
             if not started:
                 sys.exit(1)

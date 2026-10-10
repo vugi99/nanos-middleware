@@ -351,7 +351,31 @@ unlimited. Negative/bool/non-integer budgets are invalid. Clients have no memory
 Linux prefers a new server-only cgroup v2 under a delegated subtree; it sets
 `memory.max`, disables swap with `memory.swap.max=0`, and leaves the controller
 outside the cgroup. Set `RuntimeContext(memory_cgroup_root=...)` for an operator
-provided delegated root. No ancestor limits are changed. Without delegation,
+provided delegated root, or use the standalone CLI (including JSON session requests):
+
+```bash
+python3 scripts/runner.py server start --max-memory-mb 256 \
+  --memory-cgroup-root /sys/fs/cgroup/my-delegated-service --require-cgroup
+```
+
+`Runtime.start_server(memory_cgroup_root=path, require_cgroup=True)` also accepts
+per-launch settings; `RuntimeContext(require_cgroup=True)` supplies the default.
+The root must already have its memory controller enabled and permit creating
+children and moving the engine into them. Middleware creates only its own new
+child and changes no ancestor limits. An explicitly unusable root emits
+`CGROUP_UNAVAILABLE` and reports the RSS fallback. `--require-cgroup` refuses to
+launch the engine if containment cannot be established, including on non-Linux
+hosts; it requires a positive budget. Omit these settings to retain automatic
+cgroup discovery and fallback behavior. Setup probes actual process migration with a disposable child before engine launch.
+A writable child directory alone is insufficient when the launching process
+cannot cross the common cgroup ancestor. A read-only sandbox mount needs an
+allowed host execution context even when the host has delegation.
+
+Status and terminal records expose `backend`, `cgroup_bytes`, and, where the
+kernel supports it, `cgroup_peak_bytes` from `memory.peak`. The kernel peak covers
+the whole contained tree between samples and remains in the terminal record.
+
+No ancestor limits are changed. Without delegation,
 a persistent identity/ownership-scoped RSS watchdog monitors the private process
 group, including ordinary descendants, independently of IPC calls. Its 50 ms
 sampling can overshoot, shared mappings can be counted more than once, and
@@ -415,3 +439,17 @@ The API equivalents are `Runtime.wait("pattern", pattern=marker,
 fail_fast=False, required_outcome="complete")` and
 `Runtime.execute_report(command, wait_for=marker, fail_fast=False,
 required_outcome="complete")`. Use the command's returned cursor for fresh waits.
+
+### Evaluating in a package environment
+
+```bash
+python3 scripts/runner.py eval --package collider 'return Package.GetName()'
+python3 scripts/runner.py eval -p collider 'return Package.Require("Shared/Sandbox.lua")'
+python3 scripts/runner.py client eval --player 7 --package collider 'return Package.GetName()'
+```
+
+`--package` / `-p` selects a loaded package on the execution side. Globals and
+package-relative loaders use that environment; global assignments update it.
+Omission keeps middleware's environment. Missing packages produce a correlated
+`PACKAGE_NOT_LOADED` failure, including client replies. The Python equivalent is
+`Runtime.execute_report("lua_run return Package.GetName()", package="collider")`.

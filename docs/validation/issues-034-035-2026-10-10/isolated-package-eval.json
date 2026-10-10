@@ -1,0 +1,17 @@
+{
+  "cursor": {
+    "run_id": "b6663632eb5e8e4a4ee994fb",
+    "inode": 320977,
+    "offset": 1607
+  },
+  "output": "2026-10-10 23:46:34    INFO  CONSOLE: 'middleware_command 7b226964223a226132623361646633646162666437343032636131346338613764366266313734222c22636f6d6d616e64223a226c75615f72756e222c2261726773223a5b2272657475726e205061636b6167652e4765744e616d6528292c205061636b6167652e52657175697265285c225368617265642f53616e64626f782e6c75615c2229207e3d206e696c225d2c227061636b616765223a22636f6c6c69646572227d'.\n2026-10-10 23:46:34  SCRIPT  [middleware] COMMAND_BEGIN a2b3adf3dabfd7402ca14c8a7d6bf174 lua_run\n2026-10-10 23:46:34  SCRIPT  [middleware] [lua_run] Executing: return Package.GetName(), Package.Require(\"Shared/Sandbox.lua\") ~= nil\n2026-10-10 23:46:34  SCRIPT  [middleware] [lua_run] Result:\n\n{\n    [1] = \"collider\",\n    [2] = true,\n}\n2026-10-10 23:46:34  SCRIPT  [middleware] COMMAND_END a2b3adf3dabfd7402ca14c8a7d6bf174 {\"command\":\"lua_run\",\"id\":\"a2b3adf3dabfd7402ca14c8a7d6bf174\",\"ok\":true,\"output\":\"[lua_run] Executing: return Package.GetName(), Package.Require(\\\"Shared/Sandbox.lua\\\") ~= nil\\n[lua_run] Result:\\n\\n{\\n    [1] = \\\"collider\\\",\\n    [2] = true,\\n}\",\"status\":\"completed\",\"truncated\":false}\n",
+  "status": "completed",
+  "report": {
+    "command": "lua_run",
+    "id": "a2b3adf3dabfd7402ca14c8a7d6bf174",
+    "ok": true,
+    "output": "[lua_run] Executing: return Package.GetName(), Package.Require(\"Shared/Sandbox.lua\") ~= nil\n[lua_run] Result:\n\n{\n    [1] = \"collider\",\n    [2] = true,\n}",
+    "status": "completed",
+    "truncated": false
+  }
+}

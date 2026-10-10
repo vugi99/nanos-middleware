@@ -1,0 +1,280 @@
+{
+  "controller_cgroup": "0::/user.slice/user-1000.slice/user@1000.service/app.slice/nanos-collider-isolated-repeated.service\n",
+  "binary_sha256": "451f24a1ce21c06acd7e855399bdad631e67202e3b8010dedba397cfe42367cf",
+  "config": "# discover configurations\n[discover]\n    # server name\n    name =                   \"nanos world server\"\n    # server description (max 200 characters)\n    description =            \"\"\n    # language (country code)\n    language =               \"global\"\n    # server IP - we recommend leaving it 0.0.0.0 for default\n    ip =                     \"0.0.0.0\"\n    # server port (TCP and UDP)\n    port = 7810\n    # query port (UDP)\n    query_port = 7811\n    # announce server in the master server list\n    announce =               false\n    # true if should run as dedicated server or false to run as P2P - dedicated server requires port forwarding and provides the fastest connection - P2P will provide a fake IP to be used to connect but connection can be slower as it uses Steam Datagram Relay service\n    dedicated_server =       true\n\n# general configurations\n[general]\n    # max players\n    max_players =            64\n    # leave it blank for no password\n    password =               \"\"\n    # nanos world server authentication token\n    token =                  \"\"\n    # banned nanos account IDs\n    banned_ids = [\n\n    ]\n\n# game configurations\n[game]\n    # default startup map\n    map =                    \"default-blank-map\"\n    # game-mode package to load (set the main game-mode package to load - you can load only one 'game-mode' package type at once)\n    game_mode =              \"\"\n    # packages list (set the packages you want to load)\n    packages = [\"api-lib\", \"middleware\", \"collider\", \"collider-external\"]\n    # asset packs list (additionally loads the asset packs you define here)\n    assets = [\n\n    ]\n    # loading-screen package to load (the loading screen will be displayed when players join your server)\n    loading_screen =         \"\"\n\n# custom settings values\n# those values can be accessed through Server.GetCustomSettings() method from any package\n[custom_settings]\n    # my_setting_example_01 = \"value\"\n    # my_setting_example_02 = 123\n\n# debug configurations\n[debug]\n    # log Level - (1) normal, (2) debug or (3) verbose\n    log_level =              1\n    # if to use async or sync logs (async provides better performance, disabling async logs can help debugging crashes)\n    async_log =              true\n    # enables performance profiling logs for debugging\n    profiling =              false\n\n# optimization configurations\n[optimization]\n    # server max tick rate in Hz (ticks per second) (15 - 120) - higher is more responsive but uses more CPU - 30 Hz = 33ms per tick (default and recommended) - use with caution\n    max_tick_rate =          30\n    # max sync rate in Hz (syncs per second) (1 - 30) - controls the location/rotation/velocity actors synchronization rate from and to players - naturally limited by the tick rate\n    max_sync_rate =          30\n    # max network send rate per client in KB/s (128 - 16384) - recommended setting to the lowest needed value as higher rates may negatively impact the server performance when having players with bad connections - this only affects Dedicated Servers as P2P is naturally limited to 1024 KB/s by Steam Datagram Relay service\n    max_send_rate =          1024\n    # max file transfer rate per client in KB/s (128 - max_send_rate) - limits file transfer bandwidth for each connected player - this will be limited by 'max_send_rate' setting\n    max_file_transfer_rate = 1024\n    # compression level to use in some networking operations (0 - 9) - (0) disables it, (1) is the fastest and already provides a good compression, (9) is the slowest but has the highest compression ratio\n    compression =            1\n    # distance optimization level to improve network usage by reducing sync from distant actors (0 - 9) - (0) disables it, (4) is a good middle term, (9) is the most aggressive\n    distance_optimization =  4\n",
+  "revisions": {
+    "nanos-middleware": "6c3e0ea07e70174d99f2a7af8ee0a0ea5d3586f9",
+    "Packages/middleware": "e4dfbd6c6611be945b2d67245e00acf06ce0f0b4",
+    "Packages/collider": "a76071530c7c243f664c32317332015d3fd24cea"
+  },
+  "runs": [
+    {
+      "mode": "isolated",
+      "checkpoints": [
+        {
+          "label": "baseline",
+          "time": 1791668794.6281624,
+          "memory": {
+            "limit_mb": 256,
+            "rss_bytes": 55721984,
+            "backend": "cgroup-v2",
+            "run_id": "b6663632eb5e8e4a4ee994fb",
+            "unlimited": false,
+            "cgroup_bytes": 16617472,
+            "cgroup_peak_bytes": 16879616
+          },
+          "proc_status": "Name:\tNanosWorldServe\nUmask:\t0002\nState:\tS (sleeping)\nTgid:\t283093\nNgid:\t0\nPid:\t283093\nPPid:\t283086\nTracerPid:\t0\nUid:\t1000\t1000\t1000\t1000\nGid:\t1000\t1000\t1000\t1000\nFDSize:\t64\nGroups:\t4 24 27 30 46 100 1000 \nNStgid:\t283093\nNSpid:\t283093\nNSpgid:\t283086\nNSsid:\t283086\nKthread:\t0\nVmPeak:\t 2649916 kB\nVmSize:\t 2547008 kB\nVmLck:\t       0 kB\nVmPin:\t       0 kB\nVmHWM:\t   85584 kB\nVmRSS:\t   85584 kB\nRssAnon:\t   34660 kB\nRssFile:\t   48872 kB\nRssShmem:\t    2052 kB\nVmData:\t 1357644 kB\nVmStk:\t     172 kB\nVmExe:\t   14516 kB\nVmLib:\t   33568 kB\nVmPTE:\t     508 kB\nVmSwap:\t       0 kB\nHugetlbPages:\t       0 kB\nCoreDumping:\t0\nTHP_enabled:\t1\nuntag_mask:\t0xffffffffffffffff\nThreads:\t43\nSigQ:\t1/31029\nSigPnd:\t0000000000000000\nShdPnd:\t0000000000000000\nSigBlk:\t0000000000000000\nSigIgn:\t0000000000001000\nSigCgt:\t00000001418044fe\nCapInh:\t0000000800000000\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\nCapBnd:\t000001ffffffffff\nCapAmb:\t0000000000000000\nNoNewPrivs:\t0\nSeccomp:\t0\nSeccomp_filters:\t0\nSpeculation_Store_Bypass:\tthread vulnerable\nSpeculationIndirectBranch:\tconditional enabled\nCpus_allowed:\tfff\nCpus_allowed_list:\t0-11\nMems_allowed:\t00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000001\nMems_allowed_list:\t0\nvoluntary_ctxt_switches:\t264\nnonvoluntary_ctxt_switches:\t8\n",
+          "smaps_rollup": "5bd8f800000-7ffe0e92d000 ---p 00000000 00:00 0                           [rollup]\nRss:               85584 kB\nPss:               81598 kB\nPss_Dirty:         36712 kB\nPss_Anon:          34660 kB\nPss_File:          44886 kB\nPss_Shmem:          2052 kB\nShared_Clean:       4244 kB\nShared_Dirty:          0 kB\nPrivate_Clean:     44628 kB\nPrivate_Dirty:     36712 kB\nReferenced:        85584 kB\nAnonymous:         34660 kB\nKSM:                   0 kB\nLazyFree:              0 kB\nAnonHugePages:     20480 kB\nShmemPmdMapped:        0 kB\nFilePmdMapped:         0 kB\nShared_Hugetlb:        0 kB\nPrivate_Hugetlb:       0 kB\nSwap:                  0 kB\nSwapPss:               0 kB\nLocked:                0 kB\n",
+          "lua_gc_report": {
+            "cursor": {
+              "run_id": "b6663632eb5e8e4a4ee994fb",
+              "inode": 320977,
+              "offset": 5003
+            },
+            "output": "2026-10-10 23:46:34    INFO  CONSOLE: 'middleware_command 7b226964223a223861393533363735623231333562316231613830383064313261323736653333222c22636f6d6d616e64223a226c75615f72756e222c2261726773223a5b226c6f63616c206265666f72653d636f6c6c65637467617262616765285c22636f756e745c22293b20636f6c6c65637467617262616765285c22636f6c6c6563745c22293b20636f6c6c65637467617262616765285c22636f6c6c6563745c22293b2072657475726e206265666f72652c20636f6c6c65637467617262616765285c22636f756e745c2229225d2c227061636b616765223a22636f6c6c69646572227d'.\n2026-10-10 23:46:34  SCRIPT  [middleware] COMMAND_BEGIN 8a953675b2135b1b1a8080d12a276e33 lua_run\n2026-10-10 23:46:34  SCRIPT  [middleware] [lua_run] Executing: local before=collectgarbage(\"count\"); collectgarbage(\"collect\"); collectgarbage(\"collect\"); return before, collectgarbage(\"count\")\n2026-10-10 23:46:34  SCRIPT  [middleware] [lua_run] Result:\n\n{\n    [1] = 1079.6552734375,\n    [2] = 960.1708984375,\n}\n2026-10-10 23:46:34  SCRIPT  [middleware] COMMAND_END 8a953675b2135b1b1a8080d12a276e33 {\"command\":\"lua_run\",\"id\":\"8a953675b2135b1b1a8080d12a276e33\",\"ok\":true,\"output\":\"[lua_run] Executing: local before=collectgarbage(\\\"count\\\"); collectgarbage(\\\"collect\\\"); collectgarbage(\\\"collect\\\"); return before, collectgarbage(\\\"count\\\")\\n[lua_run] Result:\\n\\n{\\n    [1] = 1079.6552734375,\\n    [2] = 960.1708984375,\\n}\",\"status\":\"completed\",\"truncated\":false}\n",
+            "status": "completed",
+            "report": {
+              "command": "lua_run",
+              "id": "8a953675b2135b1b1a8080d12a276e33",
+              "ok": true,
+              "output": "[lua_run] Executing: local before=collectgarbage(\"count\"); collectgarbage(\"collect\"); collectgarbage(\"collect\"); return before, collectgarbage(\"count\")\n[lua_run] Result:\n\n{\n    [1] = 1079.6552734375,\n    [2] = 960.1708984375,\n}",
+              "status": "completed",
+              "truncated": false
+            }
+          }
+        },
+        {
+          "label": "cgroup-repeat-isolated-1",
+          "time": 1791668800.4602842,
+          "memory": {
+            "limit_mb": 256,
+            "rss_bytes": 91009024,
+            "backend": "cgroup-v2",
+            "run_id": "b6663632eb5e8e4a4ee994fb",
+            "unlimited": false,
+            "cgroup_bytes": 43253760,
+            "cgroup_peak_bytes": 43253760
+          },
+          "proc_status": "Name:\tNanosWorldServe\nUmask:\t0002\nState:\tS (sleeping)\nTgid:\t283093\nNgid:\t0\nPid:\t283093\nPPid:\t283086\nTracerPid:\t0\nUid:\t1000\t1000\t1000\t1000\nGid:\t1000\t1000\t1000\t1000\nFDSize:\t64\nGroups:\t4 24 27 30 46 100 1000 \nNStgid:\t283093\nNSpid:\t283093\nNSpgid:\t283086\nNSsid:\t283086\nKthread:\t0\nVmPeak:\t 2649916 kB\nVmSize:\t 2551416 kB\nVmLck:\t       0 kB\nVmPin:\t       0 kB\nVmHWM:\t   89788 kB\nVmRSS:\t   89788 kB\nRssAnon:\t   36352 kB\nRssFile:\t   51384 kB\nRssShmem:\t    2052 kB\nVmData:\t 1362996 kB\nVmStk:\t     172 kB\nVmExe:\t   14516 kB\nVmLib:\t   33568 kB\nVmPTE:\t     516 kB\nVmSwap:\t       0 kB\nHugetlbPages:\t       0 kB\nCoreDumping:\t0\nTHP_enabled:\t1\nuntag_mask:\t0xffffffffffffffff\nThreads:\t44\nSigQ:\t1/31029\nSigPnd:\t0000000000000000\nShdPnd:\t0000000000000000\nSigBlk:\t0000000000000000\nSigIgn:\t0000000000001000\nSigCgt:\t00000001418044fe\nCapInh:\t0000000800000000\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\nCapBnd:\t000001ffffffffff\nCapAmb:\t0000000000000000\nNoNewPrivs:\t0\nSeccomp:\t0\nSeccomp_filters:\t0\nSpeculation_Store_Bypass:\tthread vulnerable\nSpeculationIndirectBranch:\tconditional enabled\nCpus_allowed:\tfff\nCpus_allowed_list:\t0-11\nMems_allowed:\t00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000001\nMems_allowed_list:\t0\nvoluntary_ctxt_switches:\t473\nnonvoluntary_ctxt_switches:\t8\n",
+          "smaps_rollup": "5bd8f800000-7ffe0e92d000 ---p 00000000 00:00 0                           [rollup]\nRss:               89788 kB\nPss:               85814 kB\nPss_Dirty:         38404 kB\nPss_Anon:          36352 kB\nPss_File:          47410 kB\nPss_Shmem:          2052 kB\nShared_Clean:       4244 kB\nShared_Dirty:          0 kB\nPrivate_Clean:     47140 kB\nPrivate_Dirty:     38404 kB\nReferenced:        89788 kB\nAnonymous:         36352 kB\nKSM:                   0 kB\nLazyFree:              0 kB\nAnonHugePages:     14336 kB\nShmemPmdMapped:        0 kB\nFilePmdMapped:         0 kB\nShared_Hugetlb:        0 kB\nPrivate_Hugetlb:       0 kB\nSwap:                  0 kB\nSwapPss:               0 kB\nLocked:                0 kB\n",
+          "lua_gc_report": {
+            "cursor": {
+              "run_id": "b6663632eb5e8e4a4ee994fb",
+              "inode": 320977,
+              "offset": 72500
+            },
+            "output": "2026-10-10 23:46:40    INFO  CONSOLE: 'middleware_command 7b226964223a226233383062623866393237326634343064333739356335343338663834643564222c22636f6d6d616e64223a226c75615f72756e222c2261726773223a5b226c6f63616c206265666f72653d636f6c6c65637467617262616765285c22636f756e745c22293b20636f6c6c65637467617262616765285c22636f6c6c6563745c22293b20636f6c6c65637467617262616765285c22636f6c6c6563745c22293b2072657475726e206265666f72652c20636f6c6c65637467617262616765285c22636f756e745c2229225d2c227061636b616765223a22636f6c6c69646572227d'.\n2026-10-10 23:46:40  SCRIPT  [middleware] COMMAND_BEGIN b380bb8f9272f440d3795c5438f84d5d lua_run\n2026-10-10 23:46:40  SCRIPT  [middleware] [lua_run] Executing: local before=collectgarbage(\"count\"); collectgarbage(\"collect\"); collectgarbage(\"collect\"); return before, collectgarbage(\"count\")\n2026-10-10 23:46:40  SCRIPT  [middleware] [lua_run] Result:\n\n{\n    [1] = 2171.4453125,\n    [2] = 2072.5078125,\n}\n2026-10-10 23:46:40  SCRIPT  [middleware] COMMAND_END b380bb8f9272f440d3795c5438f84d5d {\"command\":\"lua_run\",\"id\":\"b380bb8f9272f440d3795c5438f84d5d\",\"ok\":true,\"output\":\"[lua_run] Executing: local before=collectgarbage(\\\"count\\\"); collectgarbage(\\\"collect\\\"); collectgarbage(\\\"collect\\\"); return before, collectgarbage(\\\"count\\\")\\n[lua_run] Result:\\n\\n{\\n    [1] = 2171.4453125,\\n    [2] = 2072.5078125,\\n}\",\"status\":\"completed\",\"truncated\":false}\n",
+            "status": "completed",
+            "report": {
+              "command": "lua_run",
+              "id": "b380bb8f9272f440d3795c5438f84d5d",
+              "ok": true,
+              "output": "[lua_run] Executing: local before=collectgarbage(\"count\"); collectgarbage(\"collect\"); collectgarbage(\"collect\"); return before, collectgarbage(\"count\")\n[lua_run] Result:\n\n{\n    [1] = 2171.4453125,\n    [2] = 2072.5078125,\n}",
+              "status": "completed",
+              "truncated": false
+            }
+          }
+        },
+        {
+          "label": "cgroup-repeat-isolated-2",
+          "time": 1791668806.131256,
+          "memory": {
+            "limit_mb": 256,
+            "rss_bytes": 93499392,
+            "backend": "cgroup-v2",
+            "run_id": "b6663632eb5e8e4a4ee994fb",
+            "unlimited": false,
+            "cgroup_bytes": 44204032,
+            "cgroup_peak_bytes": 45613056
+          },
+          "proc_status": "Name:\tNanosWorldServe\nUmask:\t0002\nState:\tS (sleeping)\nTgid:\t283093\nNgid:\t0\nPid:\t283093\nPPid:\t283086\nTracerPid:\t0\nUid:\t1000\t1000\t1000\t1000\nGid:\t1000\t1000\t1000\t1000\nFDSize:\t64\nGroups:\t4 24 27 30 46 100 1000 \nNStgid:\t283093\nNSpid:\t283093\nNSpgid:\t283086\nNSsid:\t283086\nKthread:\t0\nVmPeak:\t 2649916 kB\nVmSize:\t 2552172 kB\nVmLck:\t       0 kB\nVmPin:\t       0 kB\nVmHWM:\t   92152 kB\nVmRSS:\t   92152 kB\nRssAnon:\t   38716 kB\nRssFile:\t   51384 kB\nRssShmem:\t    2052 kB\nVmData:\t 1363752 kB\nVmStk:\t     172 kB\nVmExe:\t   14516 kB\nVmLib:\t   33568 kB\nVmPTE:\t     520 kB\nVmSwap:\t       0 kB\nHugetlbPages:\t       0 kB\nCoreDumping:\t0\nTHP_enabled:\t1\nuntag_mask:\t0xffffffffffffffff\nThreads:\t44\nSigQ:\t1/31029\nSigPnd:\t0000000000000000\nShdPnd:\t0000000000000000\nSigBlk:\t0000000000000000\nSigIgn:\t0000000000001000\nSigCgt:\t00000001418044fe\nCapInh:\t0000000800000000\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\nCapBnd:\t000001ffffffffff\nCapAmb:\t0000000000000000\nNoNewPrivs:\t0\nSeccomp:\t0\nSeccomp_filters:\t0\nSpeculation_Store_Bypass:\tthread vulnerable\nSpeculationIndirectBranch:\tconditional enabled\nCpus_allowed:\tfff\nCpus_allowed_list:\t0-11\nMems_allowed:\t00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000001\nMems_allowed_list:\t0\nvoluntary_ctxt_switches:\t655\nnonvoluntary_ctxt_switches:\t8\n",
+          "smaps_rollup": "5bd8f800000-7ffe0e92d000 ---p 00000000 00:00 0                           [rollup]\nRss:               92152 kB\nPss:               88177 kB\nPss_Dirty:         40768 kB\nPss_Anon:          38716 kB\nPss_File:          47409 kB\nPss_Shmem:          2052 kB\nShared_Clean:       4244 kB\nShared_Dirty:          0 kB\nPrivate_Clean:     47140 kB\nPrivate_Dirty:     40768 kB\nReferenced:        92152 kB\nAnonymous:         38716 kB\nKSM:                   0 kB\nLazyFree:              0 kB\nAnonHugePages:     18432 kB\nShmemPmdMapped:        0 kB\nFilePmdMapped:         0 kB\nShared_Hugetlb:        0 kB\nPrivate_Hugetlb:       0 kB\nSwap:                  0 kB\nSwapPss:               0 kB\nLocked:                0 kB\n",
+          "lua_gc_report": {
+            "cursor": {
+              "run_id": "b6663632eb5e8e4a4ee994fb",
+              "inode": 320977,
+              "offset": 139838
+            },
+            "output": "2026-10-10 23:46:46    INFO  CONSOLE: 'middleware_command 7b226964223a223362623038656361313037393461343032373036346135633362386466653338222c22636f6d6d616e64223a226c75615f72756e222c2261726773223a5b226c6f63616c206265666f72653d636f6c6c65637467617262616765285c22636f756e745c22293b20636f6c6c65637467617262616765285c22636f6c6c6563745c22293b20636f6c6c65637467617262616765285c22636f6c6c6563745c22293b2072657475726e206265666f72652c20636f6c6c65637467617262616765285c22636f756e745c2229225d2c227061636b616765223a22636f6c6c69646572227d'.\n2026-10-10 23:46:46  SCRIPT  [middleware] COMMAND_BEGIN 3bb08eca10794a4027064a5c3b8dfe38 lua_run\n2026-10-10 23:46:46  SCRIPT  [middleware] [lua_run] Executing: local before=collectgarbage(\"count\"); collectgarbage(\"collect\"); collectgarbage(\"collect\"); return before, collectgarbage(\"count\")\n2026-10-10 23:46:46  SCRIPT  [middleware] [lua_run] Result:\n\n{\n    [1] = 2461.87109375,\n    [2] = 2362.85546875,\n}\n2026-10-10 23:46:46  SCRIPT  [middleware] COMMAND_END 3bb08eca10794a4027064a5c3b8dfe38 {\"command\":\"lua_run\",\"id\":\"3bb08eca10794a4027064a5c3b8dfe38\",\"ok\":true,\"output\":\"[lua_run] Executing: local before=collectgarbage(\\\"count\\\"); collectgarbage(\\\"collect\\\"); collectgarbage(\\\"collect\\\"); return before, collectgarbage(\\\"count\\\")\\n[lua_run] Result:\\n\\n{\\n    [1] = 2461.87109375,\\n    [2] = 2362.85546875,\\n}\",\"status\":\"completed\",\"truncated\":false}\n",
+            "status": "completed",
+            "report": {
+              "command": "lua_run",
+              "id": "3bb08eca10794a4027064a5c3b8dfe38",
+              "ok": true,
+              "output": "[lua_run] Executing: local before=collectgarbage(\"count\"); collectgarbage(\"collect\"); collectgarbage(\"collect\"); return before, collectgarbage(\"count\")\n[lua_run] Result:\n\n{\n    [1] = 2461.87109375,\n    [2] = 2362.85546875,\n}",
+              "status": "completed",
+              "truncated": false
+            }
+          }
+        },
+        {
+          "label": "cgroup-repeat-isolated-3",
+          "time": 1791668811.9657815,
+          "memory": {
+            "limit_mb": 256,
+            "rss_bytes": 94154752,
+            "backend": "cgroup-v2",
+            "run_id": "b6663632eb5e8e4a4ee994fb",
+            "unlimited": false,
+            "cgroup_bytes": 45744128,
+            "cgroup_peak_bytes": 45744128
+          },
+          "proc_status": "Name:\tNanosWorldServe\nUmask:\t0002\nState:\tS (sleeping)\nTgid:\t283093\nNgid:\t0\nPid:\t283093\nPPid:\t283086\nTracerPid:\t0\nUid:\t1000\t1000\t1000\t1000\nGid:\t1000\t1000\t1000\t1000\nFDSize:\t64\nGroups:\t4 24 27 30 46 100 1000 \nNStgid:\t283093\nNSpid:\t283093\nNSpgid:\t283086\nNSsid:\t283086\nKthread:\t0\nVmPeak:\t 2649916 kB\nVmSize:\t 2552824 kB\nVmLck:\t       0 kB\nVmPin:\t       0 kB\nVmHWM:\t   92756 kB\nVmRSS:\t   92756 kB\nRssAnon:\t   39320 kB\nRssFile:\t   51384 kB\nRssShmem:\t    2052 kB\nVmData:\t 1364404 kB\nVmStk:\t     172 kB\nVmExe:\t   14516 kB\nVmLib:\t   33568 kB\nVmPTE:\t     520 kB\nVmSwap:\t       0 kB\nHugetlbPages:\t       0 kB\nCoreDumping:\t0\nTHP_enabled:\t1\nuntag_mask:\t0xffffffffffffffff\nThreads:\t44\nSigQ:\t1/31029\nSigPnd:\t0000000000000000\nShdPnd:\t0000000000000000\nSigBlk:\t0000000000000000\nSigIgn:\t0000000000001000\nSigCgt:\t00000001418044fe\nCapInh:\t0000000800000000\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\nCapBnd:\t000001ffffffffff\nCapAmb:\t0000000000000000\nNoNewPrivs:\t0\nSeccomp:\t0\nSeccomp_filters:\t0\nSpeculation_Store_Bypass:\tthread vulnerable\nSpeculationIndirectBranch:\tconditional enabled\nCpus_allowed:\tfff\nCpus_allowed_list:\t0-11\nMems_allowed:\t00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000001\nMems_allowed_list:\t0\nvoluntary_ctxt_switches:\t843\nnonvoluntary_ctxt_switches:\t8\n",
+          "smaps_rollup": "5bd8f800000-7ffe0e92d000 ---p 00000000 00:00 0                           [rollup]\nRss:               92756 kB\nPss:               88782 kB\nPss_Dirty:         41372 kB\nPss_Anon:          39320 kB\nPss_File:          47410 kB\nPss_Shmem:          2052 kB\nShared_Clean:       4244 kB\nShared_Dirty:          0 kB\nPrivate_Clean:     47140 kB\nPrivate_Dirty:     41372 kB\nReferenced:        92756 kB\nAnonymous:         39320 kB\nKSM:                   0 kB\nLazyFree:              0 kB\nAnonHugePages:     16384 kB\nShmemPmdMapped:        0 kB\nFilePmdMapped:         0 kB\nShared_Hugetlb:        0 kB\nPrivate_Hugetlb:       0 kB\nSwap:                  0 kB\nSwapPss:               0 kB\nLocked:                0 kB\n",
+          "lua_gc_report": {
+            "cursor": {
+              "run_id": "b6663632eb5e8e4a4ee994fb",
+              "inode": 320977,
+              "offset": 207180
+            },
+            "output": "2026-10-10 23:46:51    INFO  CONSOLE: 'middleware_command 7b226964223a223935653463343936393433326530646435653535376232386536653364653263222c22636f6d6d616e64223a226c75615f72756e222c2261726773223a5b226c6f63616c206265666f72653d636f6c6c65637467617262616765285c22636f756e745c22293b20636f6c6c65637467617262616765285c22636f6c6c6563745c22293b20636f6c6c65637467617262616765285c22636f6c6c6563745c22293b2072657475726e206265666f72652c20636f6c6c65637467617262616765285c22636f756e745c2229225d2c227061636b616765223a22636f6c6c69646572227d'.\n2026-10-10 23:46:51  SCRIPT  [middleware] COMMAND_BEGIN 95e4c4969432e0dd5e557b28e6e3de2c lua_run\n2026-10-10 23:46:51  SCRIPT  [middleware] [lua_run] Executing: local before=collectgarbage(\"count\"); collectgarbage(\"collect\"); collectgarbage(\"collect\"); return before, collectgarbage(\"count\")\n2026-10-10 23:46:51  SCRIPT  [middleware] [lua_run] Result:\n\n{\n    [1] = 2719.9775390625,\n    [2] = 2620.98828125,\n}\n2026-10-10 23:46:51  SCRIPT  [middleware] COMMAND_END 95e4c4969432e0dd5e557b28e6e3de2c {\"command\":\"lua_run\",\"id\":\"95e4c4969432e0dd5e557b28e6e3de2c\",\"ok\":true,\"output\":\"[lua_run] Executing: local before=collectgarbage(\\\"count\\\"); collectgarbage(\\\"collect\\\"); collectgarbage(\\\"collect\\\"); return before, collectgarbage(\\\"count\\\")\\n[lua_run] Result:\\n\\n{\\n    [1] = 2719.9775390625,\\n    [2] = 2620.98828125,\\n}\",\"status\":\"completed\",\"truncated\":false}\n",
+            "status": "completed",
+            "report": {
+              "command": "lua_run",
+              "id": "95e4c4969432e0dd5e557b28e6e3de2c",
+              "ok": true,
+              "output": "[lua_run] Executing: local before=collectgarbage(\"count\"); collectgarbage(\"collect\"); collectgarbage(\"collect\"); return before, collectgarbage(\"count\")\n[lua_run] Result:\n\n{\n    [1] = 2719.9775390625,\n    [2] = 2620.98828125,\n}",
+              "status": "completed",
+              "truncated": false
+            }
+          }
+        }
+      ],
+      "tests": [
+        {
+          "command": "collider ptest collider --isolate --session-id cgroup-repeat-isolated-1",
+          "reports": [
+            "report_2026-10-10_23-46-40_cgroup-repeat-isolated-1.json"
+          ]
+        },
+        {
+          "command": "collider ptest collider --isolate --session-id cgroup-repeat-isolated-2",
+          "reports": [
+            "report_2026-10-10_23-46-46_cgroup-repeat-isolated-2.json"
+          ]
+        },
+        {
+          "command": "collider ptest collider --isolate --session-id cgroup-repeat-isolated-3",
+          "reports": [
+            "report_2026-10-10_23-46-51_cgroup-repeat-isolated-3.json"
+          ]
+        }
+      ],
+      "launch": {
+        "request_ids": true,
+        "installation": {
+          "path": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation/NanosWorldServer",
+          "status": "known",
+          "version": "1.158.2",
+          "source": "engine_build_literal",
+          "checked_at": 1791668792.8880398,
+          "identity": {
+            "inode": 151795,
+            "size": 37953656,
+            "mtime_ns": 1791535977947457764,
+            "ctime_ns": 1791536693334622691
+          }
+        },
+        "kind": "server",
+        "platform": "linux",
+        "pid": 283093,
+        "identity": "c45a3382-c77e-4e67-8272-1f9470692dba:2052827",
+        "context": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation/state-isolated",
+        "root": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation",
+        "run_id": "b6663632eb5e8e4a4ee994fb",
+        "channel": "/tmp/nanos-ipc-rak0ufyi/console.sock",
+        "transport": "unix",
+        "log": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation/state-isolated/server-b6663632eb5e8e4a4ee994fb.log",
+        "offline": true,
+        "timeout": 600,
+        "port": 7810,
+        "spawn_time": 1791668793.0887613,
+        "max_memory_mb": 256,
+        "memory_cgroup_root": "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/nanos-collider-memory.service",
+        "require_cgroup": true,
+        "memory_diagnostic": null,
+        "memory": {
+          "limit_mb": 256,
+          "rss_bytes": 8237056,
+          "backend": "cgroup-v2",
+          "run_id": "b6663632eb5e8e4a4ee994fb",
+          "unlimited": false,
+          "cgroup_bytes": 258048,
+          "cgroup_peak_bytes": 262144
+        },
+        "host": {
+          "kind": "server_host",
+          "platform": "linux",
+          "pid": 283086,
+          "identity": "c45a3382-c77e-4e67-8272-1f9470692dba:2052820",
+          "context": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation/state-isolated",
+          "root": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation",
+          "run_id": "b6663632eb5e8e4a4ee994fb",
+          "process_group": 283086
+        }
+      },
+      "kernel_final": {
+        "memory.max": "268435456\n",
+        "memory.peak": "45744128\n",
+        "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n",
+        "memory.stat": "anon 40517632\nfile 499712\nkernel 1789952\nkernel_stack 753664\npagetables 610304\nsec_pagetables 0\npercpu 448\nsock 0\nvmalloc 0\nshmem 4096\nfile_mapped 4096\nfile_dirty 401408\nfile_writeback 0\nswapcached 0\nanon_thp 16777216\nfile_thp 0\nshmem_thp 0\ninactive_anon 41480192\nactive_anon 8192\ninactive_file 311296\nactive_file 184320\nunevictable 0\nslab_reclaimable 62664\nslab_unreclaimable 357288\nslab 419952\nworkingset_refault_anon 0\nworkingset_refault_file 0\nworkingset_activate_anon 0\nworkingset_activate_file 0\nworkingset_restore_anon 0\nworkingset_restore_file 0\nworkingset_nodereclaim 0\npgdemote_kswapd 0\npgdemote_direct 0\npgdemote_khugepaged 0\npgdemote_proactive 0\npgscan 0\npgsteal 0\npswpin 0\npswpout 0\npgscan_kswapd 0\npgscan_direct 0\npgscan_khugepaged 0\npgscan_proactive 0\npgsteal_kswapd 0\npgsteal_direct 0\npgsteal_khugepaged 0\npgsteal_proactive 0\npgfault 7015\npgmajfault 0\npgrefill 0\npgactivate 45\npgdeactivate 0\npglazyfree 0\npglazyfreed 0\nswpin_zero 0\nswpout_zero 0\nthp_fault_alloc 10\nthp_collapse_alloc 2\nthp_swpout 0\nthp_swpout_fallback 0\n",
+        "cgroup.procs": "283093\n283099\n"
+      },
+      "final_proc_status": "Name:\tNanosWorldServe\nUmask:\t0002\nState:\tS (sleeping)\nTgid:\t283093\nNgid:\t0\nPid:\t283093\nPPid:\t283086\nTracerPid:\t0\nUid:\t1000\t1000\t1000\t1000\nGid:\t1000\t1000\t1000\t1000\nFDSize:\t64\nGroups:\t4 24 27 30 46 100 1000 \nNStgid:\t283093\nNSpid:\t283093\nNSpgid:\t283086\nNSsid:\t283086\nKthread:\t0\nVmPeak:\t 2649916 kB\nVmSize:\t 2552824 kB\nVmLck:\t       0 kB\nVmPin:\t       0 kB\nVmHWM:\t   92756 kB\nVmRSS:\t   92756 kB\nRssAnon:\t   39320 kB\nRssFile:\t   51384 kB\nRssShmem:\t    2052 kB\nVmData:\t 1364404 kB\nVmStk:\t     172 kB\nVmExe:\t   14516 kB\nVmLib:\t   33568 kB\nVmPTE:\t     520 kB\nVmSwap:\t       0 kB\nHugetlbPages:\t       0 kB\nCoreDumping:\t0\nTHP_enabled:\t1\nuntag_mask:\t0xffffffffffffffff\nThreads:\t44\nSigQ:\t1/31029\nSigPnd:\t0000000000000000\nShdPnd:\t0000000000000000\nSigBlk:\t0000000000000000\nSigIgn:\t0000000000001000\nSigCgt:\t00000001418044fe\nCapInh:\t0000000800000000\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\nCapBnd:\t000001ffffffffff\nCapAmb:\t0000000000000000\nNoNewPrivs:\t0\nSeccomp:\t0\nSeccomp_filters:\t0\nSpeculation_Store_Bypass:\tthread vulnerable\nSpeculationIndirectBranch:\tconditional enabled\nCpus_allowed:\tfff\nCpus_allowed_list:\t0-11\nMems_allowed:\t00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000001\nMems_allowed_list:\t0\nvoluntary_ctxt_switches:\t846\nnonvoluntary_ctxt_switches:\t8\n",
+      "terminal_record": {
+        "request_ids": true,
+        "installation": {
+          "path": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation/NanosWorldServer",
+          "status": "known",
+          "version": "1.158.2",
+          "source": "engine_build_literal",
+          "checked_at": 1791668792.8880398,
+          "identity": {
+            "inode": 151795,
+            "size": 37953656,
+            "mtime_ns": 1791535977947457764,
+            "ctime_ns": 1791536693334622691
+          }
+        },
+        "kind": "server",
+        "platform": "linux",
+        "pid": 283093,
+        "identity": "c45a3382-c77e-4e67-8272-1f9470692dba:2052827",
+        "context": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation/state-isolated",
+        "root": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation",
+        "run_id": "b6663632eb5e8e4a4ee994fb",
+        "channel": "/tmp/nanos-ipc-rak0ufyi/console.sock",
+        "transport": "unix",
+        "log": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation/state-isolated/server-b6663632eb5e8e4a4ee994fb.log",
+        "offline": true,
+        "timeout": 600,
+        "port": 7810,
+        "spawn_time": 1791668793.0887613,
+        "max_memory_mb": 256,
+        "memory_cgroup_root": "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/nanos-collider-memory.service",
+        "require_cgroup": true,
+        "memory_diagnostic": null,
+        "memory": {
+          "limit_mb": 256,
+          "rss_bytes": 94154752,
+          "backend": "cgroup-v2",
+          "run_id": "b6663632eb5e8e4a4ee994fb",
+          "unlimited": false,
+          "cgroup_bytes": 44679168,
+          "cgroup_peak_bytes": 45744128
+        },
+        "host": {
+          "kind": "server_host",
+          "platform": "linux",
+          "pid": 283086,
+          "identity": "c45a3382-c77e-4e67-8272-1f9470692dba:2052820",
+          "context": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation/state-isolated",
+          "root": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation",
+          "run_id": "b6663632eb5e8e4a4ee994fb",
+          "process_group": 283086
+        }
+      }
+    }
+  ],
+  "completed": true
+}

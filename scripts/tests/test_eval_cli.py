@@ -48,3 +48,18 @@ class EvalTests(SandboxTestCase):
         with patch("runner.server.start_server", return_value=True) as start:
             runner.main(["server", "start", "--max-memory-mb", "512"])
             self.assertEqual(start.call_args.kwargs["max_memory_mb"], 512)
+
+    def test_package_selector_in_every_eval_form(self):
+        for prefix in (["eval"], ["server", "eval"], ["client", "eval"]):
+            for flag in ("--package", "-p"):
+                with self.subTest(prefix=prefix, flag=flag), patch(
+                    "runner.server.execute_command", return_value=True
+                ) as execute:
+                    runner.main([*prefix, flag, "collider", 'return Package.GetName()'])
+                    self.assertEqual(execute.call_args.kwargs["package"], "collider")
+
+    def test_cgroup_cli_forwarding(self):
+        with patch("runner.server.start_server", return_value=True) as start:
+            runner.main(["server", "start", "--memory-cgroup-root", "/delegated", "--require-cgroup"])
+            self.assertEqual(start.call_args.kwargs["memory_cgroup_root"], "/delegated")
+            self.assertIs(start.call_args.kwargs["require_cgroup"], True)

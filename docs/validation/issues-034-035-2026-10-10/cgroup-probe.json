@@ -1,0 +1,12 @@
+{
+  "group": "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/nanos-collider-memory.service/nanos-containment-probe",
+  "returncode": -9,
+  "memory_max": "33554432\n",
+  "swap_max": "0\n",
+  "oom_group": "1\n",
+  "memory_events": "low 0\nhigh 0\nmax 38\noom 1\noom_kill 3\noom_group_kill 1\n",
+  "peak_bytes": 33554432,
+  "processes_after": "",
+  "controller_pid": 279765,
+  "controller_cgroup": "0::/user.slice/user-1000.slice/user@1000.service/app.slice/nanos-collider-probe-v2.service\n"
+}

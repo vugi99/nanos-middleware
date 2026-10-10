@@ -1,0 +1,52 @@
+2026-10-10 23:45:27    INFO  CONSOLE: 'collider testfile Packages/collider/Server/Tests/PTestIsolationTests.lua'.
+2026-10-10 23:45:27  SCRIPT  [collider] === Collider Testing Session Started: collider ===
+2026-10-10 23:45:27  SCRIPT  [collider] Running test file: collider/Server/Tests/PTestIsolationTests.lua
+2026-10-10 23:45:27  SCRIPT  [collider] Collider PTest Isolation Flag Parsing	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m parses --isolate after the package selector	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m parses -i after the package selector	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m parses --isolate before the package selector	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m combines --reload with -i in either order	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m defaults isolate to false when no flag is given	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m accepts a repeated isolate flag	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m still rejects unknown options and multiple selectors	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m routes the isolate flag to the ptest handler	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m parses --session-id option before and after selector	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m rejects invalid, missing, duplicate or out-of-bounds session IDs	
+2026-10-10 23:45:27   S_ERR  [collider] Unknown option: --bogus
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:146: in function <[string "collider/Shared/Async.lua"]:141>
+	- [3] [collider/Server/Runner.lua]:751: in field 'RunFiles'
+	- [4] [collider/Server/Runner.lua]:1951: in function <[string "collider/Server/Runner.lua"]:1946>
+	- [5] [collider/Shared/Command.lua]:159: in field 'HandlePathCommand'
+	- [6] [collider/Shared/Command.lua]:192: in field 'Handle'
+	- [7] [collider/Server/Index.lua]:37: in function <[string "collider/Server/Index.lua"]:36>
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m does not dispatch when the option is invalid	
+2026-10-10 23:45:27  SCRIPT  [collider] Collider PTest Isolation Routing	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m forwards isolate to the single-package runner	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m forwards isolate together with the reload flag	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m forwards isolate to the wildcard runner	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m keeps the legacy deps overloads working without isolate	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m normalizes the legacy deps overload in RunPackageTests	
+2026-10-10 23:45:27  SCRIPT  [collider] Collider Per-File Module Isolation	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m rebinds inherited package closures to isolated upvalue state	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m does not treat lifecycle method metatables as package state	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m preserves native lifecycle provider and metatable graph identity	
+2026-10-10 23:45:27 WARNING  Trigger 'Trigger#1' has no 'overlap_only_classes' defined. Please consider setting the whitelisted classes otherwise this may cause lag. Pass { "All" } if you really want to detect all classes and to supress this warning.
+2026-10-10 23:45:28    INFO  Server successfully connected to Steam! VAC not Secure! (Server SteamID '90294544589687822' - IP '46.239.106.173:7810')
+2026-10-10 23:45:28  SCRIPT  [collider] 	[32mPASS[0m releases static engine class subscriptions after each isolated file	
+2026-10-10 23:45:28  SCRIPT  [collider] 	[32mPASS[0m releases entity subscriptions and entities created by an isolated file	
+2026-10-10 23:45:28  SCRIPT  [collider] 	[32mPASS[0m releases subscriptions on inherited native entities	
+2026-10-10 23:45:28  SCRIPT  [collider] 	[32mPASS[0m releases inherited bindings and registrations with inverse methods	
+2026-10-10 23:45:28  SCRIPT  [collider] 	[32mPASS[0m blocks irreversible console registration in isolated files	
+2026-10-10 23:45:28  SCRIPT  [collider] 	[32mPASS[0m re-instantiates required modules for the next isolated file	
+2026-10-10 23:45:28  SCRIPT  [collider] 	[32mPASS[0m shares the engine module cache when isolation is off	
+2026-10-10 23:45:28  SCRIPT  [collider] 	[32mPASS[0m keeps one module instance inside a single isolated file	
+2026-10-10 23:45:28  SCRIPT  [collider] 	[32mPASS[0m isolates inherited tables and releases file-owned native registrations	
+2026-10-10 23:45:28  SCRIPT  [collider] 	[32mPASS[0m isolates lifecycle singleton state across isolated files	
+2026-10-10 23:45:28  SCRIPT  [collider] 	[32mPASS[0m restores an outer isolation cache and note set after nested isolation	
+2026-10-10 23:45:28  SCRIPT  [collider] 	[32mPASS[0m closes the isolation cache after every fixture	
+2026-10-10 23:45:28  SCRIPT  [collider] 	[32mPASS[0m keeps ordinary sandbox requires working without isolation	
+2026-10-10 23:45:28  SCRIPT  [collider] 	[32mPASS[0m logs shared framework modules once per isolated file	
+2026-10-10 23:45:28  SCRIPT  [collider] Test report written to: Collider/reports/report_2026-10-10_23-45-28.json
+2026-10-10 23:45:28  SCRIPT  [collider] === Collider Testing Session Finished: collider ===
+2026-10-10 23:45:28  SCRIPT  [collider] Summary: 33 passes, 0 errors, 0 skips [Clients Connected: 0] (Server: 33/0/0)

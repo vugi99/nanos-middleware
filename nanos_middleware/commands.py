@@ -18,11 +18,15 @@ DIAGNOSTICS = frozenset(
 )
 
 
-def diagnostic_request(command):
+def diagnostic_request(command, *, package=None):
     if not isinstance(command, str) or not command.strip():
         raise ValueError("Command must be nonempty text")
     parts = command.strip().split(None, 1)
     name = parts[0]
+    if package is not None and (not isinstance(package, str) or not package or len(package.encode("utf-8")) > 256):
+        raise ValueError("Package selector must be nonempty text of at most 256 bytes")
+    if package is not None and name not in ("lua_run", "client_lua_run"):
+        raise ValueError("Package selector requires a Lua evaluation command")
     if name not in DIAGNOSTICS:
         return None
     source = parts[1] if len(parts) == 2 else ""
@@ -33,7 +37,10 @@ def diagnostic_request(command):
             args = [target[0], target[1] if len(target) == 2 else ""]
     if sum(len(value.encode("utf-8")) for value in args) > 8192:
         raise ValueError("Middleware diagnostic arguments exceed 8192 bytes")
-    return {"id": secrets.token_hex(16), "command": name, "args": args}
+    request = {"id": secrets.token_hex(16), "command": name, "args": args}
+    if package is not None:
+        request["package"] = package
+    return request
 
 
 def parse_report(output, request):
