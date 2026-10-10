@@ -1223,10 +1223,13 @@ class Runtime:
             raise ValueError("Encoded command exceeds the console transport limit")
         return self._request(self._record(), command, verbose=verbose)["cursor"]
 
-    def execute_report(self, command, *, wait_for=None, timeout=30, verbose=False):
+    def execute_report(self, command, *, wait_for=None, timeout=30, verbose=False,
+                       fail_fast=True, required_outcome=None):
         """Await a nonce-bound diagnostic result; native dispatch is separately labelled."""
         from .commands import diagnostic_request, parse_report
 
+        if required_outcome is not None and not wait_for:
+            raise ValueError('required_outcome requires wait_for')
         request = diagnostic_request(command)
         if request is None:
             cursor = self.execute(command)
@@ -1236,7 +1239,8 @@ class Runtime:
                     pattern=wait_for,
                     cursor=cursor,
                     timeout=timeout,
-                    fail_fast=True,
+                    fail_fast=fail_fast,
+                    required_outcome=required_outcome,
                 )
             return {
                 "cursor": cursor,
@@ -1269,7 +1273,10 @@ class Runtime:
                 pattern=wait_for,
                 cursor=cursor,
                 timeout=max(0, deadline - time.monotonic()),
+                fail_fast=fail_fast,
+                required_outcome=required_outcome,
             )
+            output = self.logs(cursor)
         return {
             "cursor": cursor,
             "output": output,
@@ -1432,6 +1439,7 @@ class Runtime:
         pattern=None,
         fail_fast=False,
         failure_pattern=None,
+        required_outcome=None,
     ):
         if signal not in {
             "server_started",
@@ -1445,6 +1453,10 @@ class Runtime:
             raise ValueError(f"Unknown signal: {signal}")
         if signal == "pattern" and not pattern:
             raise ValueError("pattern wait requires a nonempty pattern")
+        if required_outcome is not None and (
+            signal != 'pattern' or not re.fullmatch(r'[A-Za-z0-9_-]+', required_outcome)
+        ):
+            raise ValueError('required_outcome requires a pattern wait and a nonempty outcome token')
         if count < 1 or timeout < 0:
             raise ValueError("count must be positive and timeout non-negative")
         deadline = time.monotonic() + timeout
@@ -1481,11 +1493,19 @@ class Runtime:
                     raise RuntimeError(
                         "Client health failure: " + json.dumps(health["client_errors"])
                     )
+            matched_lines = []
+            if signal == 'pattern':
+                for line in self.logs(cursor, max_bytes=None).splitlines():
+                    clean = (re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', line)
+                             if required_outcome is not None else line)
+                    if required_outcome is not None and any(
+                        echo in clean for echo in ('CONSOLE:', 'Executing:', '[echo]')
+                    ):
+                        continue
+                    if pattern.lower() in clean.lower():
+                        matched_lines.append(clean)
             value = (
-                sum(
-                    pattern.lower() in line.lower()
-                    for line in self.logs(cursor, max_bytes=None).splitlines()
-                )
+                len(matched_lines)
                 if signal == "pattern"
                 else snapshot.get(
                     {
@@ -1499,6 +1519,13 @@ class Runtime:
                 if signal in ("client_connected", "client_ready", "pattern")
                 else value
             ):
+                if required_outcome is not None:
+                    for line in matched_lines[:count]:
+                        outcomes = re.findall(r'(?:^|\s)outcome=([^\s]+)', line)
+                        if outcomes != [required_outcome]:
+                            raise RuntimeError('TERMINAL_OUTCOME: expected outcome='
+                                               + required_outcome + '; matched: ' + line)
+                    snapshot = dict(snapshot, matched_line=matched_lines[count - 1])
                 return snapshot
             if (
                 signal in ("client_connected", "client_ready")

@@ -373,3 +373,28 @@ preservation, and retains a cleanup report. It never swaps the source Config.tom
 clears shared caches, or stops existing game processes. Failed/uncertain cleanup
 makes the suite fail. Player build replies remain `unattributed` until a
 process-to-player identity bridge is available.
+
+### Command waits and terminal outcomes
+
+`exec` and `server exec` normally abort waits on observed Lua compile errors.
+Use `--no-fail-fast` when a suite intentionally loads invalid syntax fixtures.
+Process exits, memory limits and wait timeouts still fail the command.
+
+For structured terminal markers, `--require-outcome VALUE` requires exactly one
+`outcome=VALUE` field on the matched log line. A different, missing, unknown or
+duplicate outcome returns exit code 1 and prints the command output and matched
+marker. This option requires `--wait-for`; command echoes cannot satisfy it.
+Use a session-specific marker so an unrelated suite cannot satisfy the wait.
+Generic `--wait-for` retains its pattern-appearance semantics when this option is
+omitted.
+
+```sh
+python3 nanos-middleware/scripts/runner.py exec "collider ptest collider" \
+  --wait-for "PTEST_SESSION_FINISH id=<session-id>" \
+  --no-fail-fast --require-outcome complete --timeout 120
+```
+
+The API equivalents are `Runtime.wait("pattern", pattern=marker,
+fail_fast=False, required_outcome="complete")` and
+`Runtime.execute_report(command, wait_for=marker, fail_fast=False,
+required_outcome="complete")`. Use the command's returned cursor for fresh waits.

@@ -1,0 +1,7 @@
+..................................................................
+----------------------------------------------------------------------
+Ran 66 tests in 7.889s
+
+OK
+Error: Cannot clear shared caches while clients are active or host inspection is unavailable.
+Error: Cannot clear shared caches while clients are active or host inspection is unavailable.
