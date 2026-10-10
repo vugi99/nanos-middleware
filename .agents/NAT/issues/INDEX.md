@@ -4,3 +4,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | 29 | runner.py exec --wait-for fails fast on expected syntax errors in test fixtures | Implemented | [ISSUE-029-expected-fixture-compile-errors.md](ISSUE-029-expected-fixture-compile-errors.md) | 2026-10-10T11:08:34Z | Bug Report | [#29](https://github.com/vugi99/nanos-middleware/issues/29) |
 | 30 | Propagate failed Collider PTEST outcomes from exec waits | Implemented | [ISSUE-030-terminal-session-outcomes.md](ISSUE-030-terminal-session-outcomes.md) | 2026-10-10T12:17:43Z | Bug Report | [#30](https://github.com/vugi99/nanos-middleware/issues/30) |
+| 32 | Add unified top-level status command to runner.py | Open | [ISSUE-032-top-level-status-command.md](ISSUE-032-top-level-status-command.md) | 2026-10-10T17:02:08Z | Feature Request | [#32](https://github.com/vugi99/nanos-middleware/issues/32) |
+| 33 | Support --tail flag alias for --lines in runner.py logs | Open | [ISSUE-033-logs-tail-flag-alias.md](ISSUE-033-logs-tail-flag-alias.md) | 2026-10-10T17:02:13Z | Enhancement | [#33](https://github.com/vugi99/nanos-middleware/issues/33) |
+| 34 | Support --package execution context in runner.py eval via registry environment lookup | Open | [ISSUE-034-eval-package-execution-context.md](ISSUE-034-eval-package-execution-context.md) | 2026-10-10T17:02:22Z | Feature Request | [#34](https://github.com/vugi99/nanos-middleware/issues/34) |
+
