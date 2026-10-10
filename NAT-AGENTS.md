@@ -171,9 +171,18 @@ Stops require a matching launch marker, executable and creation time. Legacy
 PID-only records require manual host verification. Never infer ownership from a
 process name or an empty tracking file.
 
-Issue #23's survival guarantee requires a durable broker outside a disposable
-sandbox. Retained sessions do not survive destruction of their namespace; keep
-the session alive and preserve inaccessible state for diagnosis.
+For standalone sessions requiring issue #23's survival guarantee, use the opt-in
+[durable Linux host session](docs/durable-session.md): bootstrap
+`scripts/durable_session.py --workspace <root> start` through the host systemd
+user manager, then use its `request -- <runner arguments>` from disposable
+sandboxes. Ordinary retained sessions still cannot survive destruction of their
+namespace. Preserve inaccessible state for diagnosis; never adopt a guessed PID.
+
+**Do not use `durable_session.py` for parallel `nanos-session-manager` sessions
+or point it at manager session roots.** It creates standalone ownership state
+rather than accessing the manager's runtime. Run the shared manager daemon in a
+persistent host context and control parallel sessions through its authenticated
+MCP endpoint.
 
 ## Agent Behavior & Error Handling
 
