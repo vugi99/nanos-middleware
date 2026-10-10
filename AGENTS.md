@@ -269,9 +269,7 @@ python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua package ru
 ```bash
 # Execute a command, then block until a server log line matches a pattern
 # (e.g. wait for a collider session to finish instead of sleep + logs polling):
-python3 nanos-middleware/scripts/runner.py exec "collider ptest <package>" --wait-for "Testing Session Finished" --timeout 120
-# Alternatively, wait for the summary line:
-python3 nanos-middleware/scripts/runner.py exec "collider ptest <package>" --wait-for "Summary:" --timeout 120
+python3 nanos-middleware/scripts/runner.py exec "collider ptest <package> --session-id <session-id>" --wait-for "PTEST_SESSION_FINISH id=<session-id>" --require-outcome complete --timeout 120
 
 # Key Console Commands for Agents:
 # - "package reload all" : Instantly reloads all Lua packages across server and client without restarting the server.
@@ -289,7 +287,7 @@ python3 nanos-middleware/scripts/runner.py server stop
 > **`--wait-for` only matches lines logged *after* the command is issued.** The wait is anchored to the server log's size at command-issue time, so a pattern that already exists in the log (e.g. a previous run's `Summary:` line) can never end the wait early and make you misjudge whether the command actually completed.
 
 > [!WARNING]
-> **Never use `--wait-for "Finished in"`.** Collider outputs `=== Collider Testing Session Finished: <package> ===` followed by `Summary: <passes> passes, <errors> errors, <skips> skips`. It **never** outputs `"Finished in"` (a common external runner confusion). Waiting for nonexistent patterns will hang the runner until `--timeout` expires! Always use `--wait-for "Testing Session Finished"` or `--wait-for "Summary:"`.
+> **Never use `--wait-for "Finished in"`.** Collider does not emit that string. For `collider ptest`, use a fresh `--session-id` and wait for `PTEST_SESSION_FINISH id=<id>`; generic `Summary:` or `Testing Session Finished` markers can match nested fixture output before the root suite ends. A manual `collider clientfile` has no ptest lifecycle marker, so wait for its server-side `Summary:` line, written after client reports are aggregated. Do not wait for `Client test run finished`, which is a client log and can precede aggregation.
 
 ### Running a Single Test File (fast iteration)
 
@@ -300,22 +298,23 @@ For quick iteration you do **not** need a full `collider ptest` run. Run one tes
 python3 nanos-middleware/scripts/runner.py exec "collider testfile Packages/<pkg>/Server/Tests/MyTest.lua" --wait-for "Testing Session Finished" --timeout 60
 ```
 The path must be package-qualified with `Packages/<pkg>/...` — collider's path parser expects `Packages/` to resolve the owning package reliably. Bare paths like `Server/Tests/MyTest.lua` resolve to collider's own folder.
+For a changed, loaded external package, add `--reload` before or after the path; Collider reloads that owner and waits for readiness before running. Reloading Collider itself is rejected, so run `package reload all` and rerun the command without `--reload`.
 
 **Client-side** (a package's `Client/Tests/` or `Shared/Tests/` file):
 ```bash
-# First sync the latest files to the client (clients cache package Lua files):
-python3 nanos-middleware/scripts/runner.py server exec "package reload all" --wait-for "[middleware] Player ready:" --timeout 90
+# Ensure at least one connected client is ready:
+python3 nanos-middleware/scripts/runner.py signals wait --client-ready --count 1 --timeout 90
 
-# Option A (Recommended): Use collider clientfile to run and aggregate test results:
-python3 nanos-middleware/scripts/runner.py exec "collider clientfile Packages/<pkg>/Client/Tests/MyClientTest.lua" --wait-for "Testing Session Finished" --timeout 60
+# Reload a loaded external owner and wait for the aggregated server summary:
+python3 nanos-middleware/scripts/runner.py exec "collider clientfile --reload Packages/<pkg>/Client/Tests/MyClientTest.lua" --wait-for "Summary:" --timeout 120
 
 # Option B: Direct client evaluation via client_lua_run (requires middleware):
 python3 nanos-middleware/scripts/runner.py exec "client_lua_run Collider.RunTestFile('Packages/<pkg>/Client/Tests/MyClientTest.lua')"
 ```
-The client echoes back a pass/fail boolean; the per-file pass/error counts are logged to the client console (visible server-side via `clogs-bridge`, or `logs --target client` after a graceful `client stop`).
+`clientfile --reload` refreshes the external owning package and waits for server/client readiness before dispatch. For Collider's own files, `--reload` is rejected: run `package reload all`, wait for client readiness, then rerun `collider clientfile` without the flag. The client echoes back a pass/fail boolean; per-file counts are logged to the client console (visible server-side via `clogs-bridge`, or `logs --target client` after a graceful `client stop`).
 
 > [!WARNING]
-> **Reload before running client-side test files, and after deleting/renaming files.** Clients cache a package's Lua files; editing them does not push changes to a connected client. Always `package reload all` before running a client-side test file. Deleting (or renaming) a package file server-side also requires `package reload all` afterwards: the reload makes the server re-scan its `Packages/` folders and pushes the updated file list to clients, so connected clients drop the stale copies of removed files (verified live 2026-08-15: a deleted fixture kept running on the client until a reload after the deletion; the reload removed it). `client cache-clear --package <pkg>` remains the fallback when the reload does not propagate (e.g. the client was offline at reload time) — it forces a full re-download on the next join.
+> **Keep connected clients' package files current.** For an edited test in a loaded external package, use `collider clientfile --reload <path>`; Collider reloads the owner and waits for readiness before dispatch. After deleting or renaming package files, run `package reload all` so connected clients receive the updated file list. `client cache-clear --package <pkg>` is the fallback when a reload did not reach an offline client; it downloads the package on the next join.
 
 > [!NOTE]
 > **Stable workspace**: All CLI commands resolve the server root from the caller's ancestors or the middleware repository's parent. Select another installation with global `--workspace /path/to/server` before the subcommand. Config.toml, packages, state, logs, and signals use that root. Status preserves invisible instance state and reports occupied ports; process recovery requires the owning host/PID namespace. See [workspace and recovery](README.md#workspace-instance-visibility-and-recovery).
