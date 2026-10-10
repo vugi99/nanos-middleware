@@ -1,0 +1,31 @@
+2026-10-10 23:45:27    INFO  CONSOLE: 'collider testfile Packages/middleware/Server/Tests/EvalTests.lua'.
+2026-10-10 23:45:27  SCRIPT  [collider] === Collider Testing Session Started: middleware ===
+2026-10-10 23:45:27  SCRIPT  [collider] Running test file: middleware/Server/Tests/EvalTests.lua
+2026-10-10 23:45:27  SCRIPT  [collider] Middleware.Diagnostics.EvalSnippet	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m rejects an empty code string	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m reports syntax errors with the Syntax Error prefix	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m reports runtime errors with the Runtime Error prefix	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m returns a packed single value	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m packs multiple return values	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m preserves nil holes via table.pack	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m packs zero return values	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m returns tables by value	
+2026-10-10 23:45:27  SCRIPT  [collider] Middleware evaluation loader compatibility	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m accepts raw chunks and preserves handled loader failures	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m keeps Package assignment local to the snippet	
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m evaluates globals and relative loaders in a selected package	
+2026-10-10 23:45:27  SCRIPT  [middleware] COMMAND_BEGIN 00000000000000010000000077c321b9 lua_run
+2026-10-10 23:45:27  SCRIPT  [middleware] [lua_run] Executing: return 1
+2026-10-10 23:45:27   S_ERR  [middleware] [lua_run] Failed: Package is not loaded: middleware-eval-nonexistent-package
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:146: in function <[string "collider/Shared/Async.lua"]:141>
+	- [3] [collider/Server/Runner.lua]:751: in field 'RunFiles'
+	- [4] [collider/Server/Runner.lua]:1951: in function <[string "collider/Server/Runner.lua"]:1946>
+	- [5] [collider/Shared/Command.lua]:159: in field 'HandlePathCommand'
+	- [6] [collider/Shared/Command.lua]:192: in field 'Handle'
+	- [7] [collider/Server/Index.lua]:37: in function <[string "collider/Server/Index.lua"]:36>
+2026-10-10 23:45:27  SCRIPT  [middleware] COMMAND_END 00000000000000010000000077c321b9 {"code":"PACKAGE_NOT_LOADED","command":"lua_run","error":"[lua_run] Failed: Package is not loaded: middleware-eval-nonexistent-package","id":"00000000000000010000000077c321b9","ok":false,"output":"[lua_run] Executing: return 1\n[lua_run] Failed: Package is not loaded: middleware-eval-nonexistent-package","status":"failed","truncated":false}
+2026-10-10 23:45:27  SCRIPT  [collider] 	[32mPASS[0m returns a structured failure when the selected package is absent	
+2026-10-10 23:45:27  SCRIPT  [collider] Test report written to: Collider/reports/report_2026-10-10_23-45-27.json
+2026-10-10 23:45:27  SCRIPT  [collider] === Collider Testing Session Finished: middleware ===
+2026-10-10 23:45:27  SCRIPT  [collider] Summary: 12 passes, 0 errors, 0 skips [Clients Connected: 0] (Server: 12/0/0)

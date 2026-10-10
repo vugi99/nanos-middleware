@@ -1,0 +1,20 @@
+{
+  "client_actors": [],
+  "client_errors": 0,
+  "client_passes": 0,
+  "client_skips": 0,
+  "clients": [],
+  "connected_clients": 0,
+  "errors": 0,
+  "failure_details": [],
+  "failure_diagnostics": [],
+  "outcome": "complete",
+  "passes": 276,
+  "server_errors": 0,
+  "session_id": "cgroup-normal-2",
+  "skips": 7,
+  "timestamp": "2026-10-10 23:45:37",
+  "total_errors": 0,
+  "total_passes": 276,
+  "total_skips": 7
+}

@@ -39,6 +39,9 @@ def runtime_status_snapshot(runtime, root, context_name):
                 "limit_mb": memory.get("limit_mb"),
                 "rss_bytes": memory.get("rss_bytes"),
                 "backend": memory.get("backend"),
+                "cgroup_bytes": memory.get("cgroup_bytes"),
+                "cgroup_peak_bytes": memory.get("cgroup_peak_bytes"),
+                "diagnostic": server_record.get("memory_diagnostic"),
             }
 
     client_records = runtime.owned_clients()
@@ -153,6 +156,8 @@ def install():
         custom_settings=None,
         extra_args="",
         max_memory_mb=1024,
+        memory_cgroup_root=None,
+        require_cgroup=False,
     ):
         try:
             from nanos_middleware.memory import validate_limit
@@ -161,11 +166,15 @@ def install():
             runtime.stop_server()
             exe = Path(server.to_wsl_path(exe_path)) if exe_path else None
             launch_runtime = Runtime(
-                RuntimeContext(root, runtime.context.state_dir, server_executable=exe)
+                RuntimeContext(root, runtime.context.state_dir, server_executable=exe,
+                               memory_cgroup_root=memory_cgroup_root, require_cgroup=require_cgroup)
             )
             record = launch_runtime.start_server(
                 offline, timeout, port, extra_args, custom_settings, max_memory_mb
             )
+            print("Memory: " + json.dumps(record["memory"]))
+            if record.get("memory_diagnostic"):
+                print("Warning: " + record["memory_diagnostic"])
             print(f"Started owned server PID {record['pid']} (timeout {timeout}s)")
             return True
         except Exception as exc:
@@ -200,6 +209,7 @@ def install():
         verbose=False,
         fail_fast=True,
         required_outcome=None,
+        package=None,
     ):
         cursor = None
         try:
@@ -212,7 +222,7 @@ def install():
             )
             from nanos_middleware.commands import diagnostic_request
 
-            if diagnostic_request(command_str) is not None:
+            if diagnostic_request(command_str, package=package) is not None:
                 result = runtime.execute_report(
                     command_str,
                     wait_for=wait_for,
@@ -220,6 +230,7 @@ def install():
                     verbose=verbose,
                     fail_fast=fail_fast,
                     required_outcome=required_outcome,
+                    package=package,
                 )
                 cursor = result["cursor"]
                 if result["status"] == "failed":
@@ -227,7 +238,7 @@ def install():
                     return False
             else:
                 cursor = runtime.execute(command_str, verbose=verbose)
-            if wait_for and diagnostic_request(command_str) is None:
+            if wait_for and diagnostic_request(command_str, package=package) is None:
                 runtime.wait(
                     "pattern",
                     cursor=cursor,

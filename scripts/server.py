@@ -733,12 +733,12 @@ def wait_ipc_ready(token, timeout=10):
     return False
 
 
-def start_server(timeout=300, offline=False, exe_path=None, port=None, custom_settings=None, extra_args="", max_memory_mb=1024):
+def start_server(timeout=300, offline=False, exe_path=None, port=None, custom_settings=None, extra_args="", max_memory_mb=1024, memory_cgroup_root=None, require_cgroup=False):
     """Enforces single instance, starts NanosWorldServer with IPC stdin daemon and optional port/settings/extra arguments."""
     from nanos_middleware.memory import validate_limit
 
     validate_limit(max_memory_mb)
-    if max_memory_mb != 1024:
+    if max_memory_mb != 1024 or memory_cgroup_root is not None or require_cgroup:
         print("Error: Memory limit overrides require the standalone runtime adapter.")
         return False
     ensure_logs_dir()

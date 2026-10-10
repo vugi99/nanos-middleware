@@ -1,0 +1,17 @@
+{
+  "cursor": {
+    "run_id": "86e094dc348481ac78905615",
+    "inode": 320925,
+    "offset": 4103
+  },
+  "output": "2026-10-10 23:45:26    INFO  CONSOLE: 'middleware_command 7b226964223a226438393635303565356530323266363764363232333861343466323231376532222c22636f6d6d616e64223a226c75615f72756e222c2261726773223a5b2272657475726e205061636b6167652e4765744e616d652829225d7d'.\n2026-10-10 23:45:26  SCRIPT  [middleware] COMMAND_BEGIN d896505e5e022f67d62238a44f2217e2 lua_run\n2026-10-10 23:45:26  SCRIPT  [middleware] [lua_run] Executing: return Package.GetName()\n2026-10-10 23:45:26  SCRIPT  [middleware] [lua_run] Result: middleware\n2026-10-10 23:45:26  SCRIPT  [middleware] COMMAND_END d896505e5e022f67d62238a44f2217e2 {\"command\":\"lua_run\",\"id\":\"d896505e5e022f67d62238a44f2217e2\",\"ok\":true,\"output\":\"[lua_run] Executing: return Package.GetName()\\n[lua_run] Result: middleware\",\"status\":\"completed\",\"truncated\":false}\n2026-10-10 23:45:26  SCRIPT  [api-lib] Cache is up to date\n2026-10-10 23:45:26  SCRIPT  [api-lib] Ready\n",
+  "status": "completed",
+  "report": {
+    "command": "lua_run",
+    "id": "d896505e5e022f67d62238a44f2217e2",
+    "ok": true,
+    "output": "[lua_run] Executing: return Package.GetName()\n[lua_run] Result: middleware",
+    "status": "completed",
+    "truncated": false
+  }
+}

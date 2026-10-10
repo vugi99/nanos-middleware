@@ -1,0 +1,17 @@
+{
+  "cursor": {
+    "run_id": "b6663632eb5e8e4a4ee994fb",
+    "inode": 320977,
+    "offset": 4207
+  },
+  "output": "2026-10-10 23:46:34    INFO  CONSOLE: 'middleware_command 7b226964223a226161323862663339353765393036663861643833303531333566663465323638222c22636f6d6d616e64223a226c75615f72756e222c2261726773223a5b2272657475726e205061636b6167652e4765744e616d652829225d7d'.\n2026-10-10 23:46:34  SCRIPT  [middleware] COMMAND_BEGIN aa28bf3957e906f8ad8305135ff4e268 lua_run\n2026-10-10 23:46:34  SCRIPT  [middleware] [lua_run] Executing: return Package.GetName()\n2026-10-10 23:46:34  SCRIPT  [middleware] [lua_run] Result: middleware\n2026-10-10 23:46:34  SCRIPT  [middleware] COMMAND_END aa28bf3957e906f8ad8305135ff4e268 {\"command\":\"lua_run\",\"id\":\"aa28bf3957e906f8ad8305135ff4e268\",\"ok\":true,\"output\":\"[lua_run] Executing: return Package.GetName()\\n[lua_run] Result: middleware\",\"status\":\"completed\",\"truncated\":false}\n",
+  "status": "completed",
+  "report": {
+    "command": "lua_run",
+    "id": "aa28bf3957e906f8ad8305135ff4e268",
+    "ok": true,
+    "output": "[lua_run] Executing: return Package.GetName()\n[lua_run] Result: middleware",
+    "status": "completed",
+    "truncated": false
+  }
+}

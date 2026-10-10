@@ -1,7 +1,9 @@
 """Per-run memory containment; virtual address space is never treated as RSS."""
 
 import os
+import subprocess
 import sys
+import warnings
 from pathlib import Path
 
 DEFAULT_MAX_MEMORY_MB = 1024
@@ -15,18 +17,48 @@ def validate_limit(value):
     return value
 
 
-def prepare_cgroup(run_id, limit_mb, root=None):
+def verify_cgroup_migration(group):
+    """Probe actual migration permissions without moving the runtime controller."""
+    result = subprocess.run(
+        [sys.executable, "-c",
+         "import os,sys; from pathlib import Path; "
+         "Path(sys.argv[1], 'cgroup.procs').write_text(str(os.getpid()))",
+         str(group)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=5,
+    )
+    if result.returncode:
+        raise OSError("Delegated process migration failed: " + result.stderr.strip()[-1024:])
+
+
+def prepare_cgroup(run_id, limit_mb, root=None, *, required=False):
     """Use only a new child of an operator-delegated v2 subtree."""
-    if not limit_mb or sys.platform != "linux":
+    explicit_root = root is not None
+
+    def unavailable(reason):
+        message = "CGROUP_UNAVAILABLE: " + reason
+        if required:
+            raise RuntimeError(message)
+        if explicit_root:
+            warnings.warn(message + "; using sampled RSS watchdog", RuntimeWarning)
         return None
+
+    if not limit_mb:
+        if required:
+            return unavailable("a positive memory limit is required")
+        return None
+    if sys.platform != "linux":
+        return unavailable("Linux cgroup v2 is required")
     if root is None:
-        entries = Path("/proc/self/cgroup").read_text().splitlines()
+        try:
+            entries = Path("/proc/self/cgroup").read_text().splitlines()
+        except OSError as exc:
+            return unavailable(str(exc))
         relative = next((line[3:] for line in entries if line.startswith("0::")), "")
         if ".." in Path(relative).parts:
-            return None
+            return unavailable("cannot resolve the current cgroup")
         root = Path("/sys/fs/cgroup") / relative.lstrip("/")
     if not (Path(root) / "cgroup.controllers").is_file():
-        return None
+        return unavailable(f"{root} is not an accessible delegated cgroup v2 root")
     group = Path(root) / ("nanos-" + run_id)
     created = False
     try:
@@ -37,14 +69,17 @@ def prepare_cgroup(run_id, limit_mb, root=None):
         (group / "memory.max").write_text(str(limit_mb * 1024 * 1024))
         (group / "memory.swap.max").write_text("0")
         (group / "memory.oom.group").write_text("1")
+        if not os.access(group / "cgroup.procs", os.W_OK):
+            raise OSError("Delegated process migration is unavailable")
+        verify_cgroup_migration(group)
         return group
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired) as exc:
         try:
             if created:
                 group.rmdir()
         except OSError:
             pass
-        return None
+        return unavailable(f"cannot configure memory containment under {root}: {exc}")
 
 
 def linux_group_rss(group_id, exclude_pid):
@@ -82,4 +117,6 @@ def memory_snapshot(limit_mb, rss_bytes, backend, run_id, cgroup=None):
         run_id=run_id,
         unlimited=limit_mb == 0,
         cgroup_bytes=int((cgroup / "memory.current").read_text()) if cgroup else None,
+        cgroup_peak_bytes=int((cgroup / "memory.peak").read_text())
+        if cgroup and (cgroup / "memory.peak").exists() else None,
     )

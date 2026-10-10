@@ -1,0 +1,598 @@
+2026-10-10 23:45:33    INFO  CONSOLE: 'collider ptest collider --session-id cgroup-normal-2'.
+2026-10-10 23:45:33  SCRIPT  [collider] PTEST_SESSION_START id=cgroup-normal-2 selector=collider
+2026-10-10 23:45:33  SCRIPT  [collider] === Collider Testing Session Started: collider ===
+2026-10-10 23:45:33  SCRIPT  [collider] No connected clients; skipping client-side tests.
+2026-10-10 23:45:33  SCRIPT  [collider] Running test file: collider/Shared/Tests/AssertionTests.lua
+2026-10-10 23:45:33  SCRIPT  [collider] Collider Extensions Matchers	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m supports have_n_fields	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m supports equaltable	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m supports have_occurrences	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m supports be_nil matcher alias	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m supports be_true and be_false strict boolean matchers	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m supports be_truthy and be_falsy matchers	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m supports be_a and be_an type matchers without intermediate .be	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m raises informative diagnostic when indexing unknown matchers	
+2026-10-10 23:45:33  SCRIPT  [collider] Collider Cycle-Safe Equality	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m compares self-referencing tables without recursion overflow	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m compares mutually recursive tables without recursion overflow	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m detects differing leaves inside a self-referencing cycle	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m treats structurally equivalent cyclic chains as equal values	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m detects differing leaves inside mutually recursive tables	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m keeps the numeric epsilon inside cycles	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m compares self-linked metatables without following them	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m treats repeated child aliases as equal values	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m preserves key identity semantics for table-valued keys	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m re-evaluates after the compared tables are mutated	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m produces finite diagnostics for unequal cyclic tables	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m produces finite diagnostics for self-referencing table keys	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m keeps acyclic diagnostics unchanged	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m keeps ordinary nested comparisons unchanged	
+2026-10-10 23:45:33  SCRIPT  [collider] 	[32mPASS[0m terminates for cyclic tables with the equaltable matcher	
+2026-10-10 23:45:33  SCRIPT  [collider] 	Collider.assertNotNil	
+2026-10-10 23:45:33  SCRIPT  [collider] 		[32mPASS[0m returns the exact non-nil value preserving identity	
+2026-10-10 23:45:33  SCRIPT  [collider] 		[32mPASS[0m raises a clear error when passed nil	
+2026-10-10 23:45:33  SCRIPT  [collider] 		[32mPASS[0m supports typed consumer field access through returned value	
+2026-10-10 23:45:33  SCRIPT  [collider] Running test file: collider/Shared/Tests/AsyncTests.lua
+2026-10-10 23:45:33  SCRIPT  [collider] Collider Async Session Model	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m WaitUntil returns true when the condition becomes true at the timeout instant	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m WaitUntil returns false and invokes on_timeout when the condition is still false at timeout	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m nested Async.RunSession completes without corrupting the outer session	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m a nested Async.RunSession with an async wait resolves without starving the outer session	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m a stale timer poke after EndSession is a silent no-op	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m EndSession on a nested frame clears only that frame's timers	
+2026-10-10 23:45:34  SCRIPT  [collider] Running test file: collider/Shared/Tests/ClientDiagnosticTests.lua
+2026-10-10 23:45:34  SCRIPT  [collider] Collider.ClientDiagnostics	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m module is exposed on Collider	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m Build returns complete when errors is 0 and details is empty	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m Build returns missing when errors > 0 and details is empty	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m Build parses string failure details	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m Build accepts table failure details with traceback and path	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m Build truncates oversized strings and marks item truncated	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m Build caps maximum records at MAX_CLIENT_DIAGNOSTICS_RECORDS	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m Normalize rejects malformed non-table payloads	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m Normalize rejects sparse or dictionary tables	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m AppendOwned attaches owner identity and enforces budget	
+2026-10-10 23:45:34  SCRIPT  [collider] Running test file: collider/Shared/Tests/CommandTests.lua
+2026-10-10 23:45:34  SCRIPT  [collider] Collider Path Command Arguments	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m accepts one path with reload before or after it	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m rejects missing paths, extra paths, duplicate reload flags, and unknown options	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m rejects non-string argument values at the parser boundary	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m forwards the parsed path and reload flag to each server handler	
+2026-10-10 23:45:34   S_ERR  [collider] Multiple paths specified ('path.lua' and 'other.lua').
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:34   S_ERR  [collider] Usage: collider testfile <path> [--reload|-r]
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:34   S_ERR  [collider] Unknown option '--unknown'.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:34   S_ERR  [collider] Usage: collider clientfile <path> [--reload|-r]
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:34   S_ERR  [collider] Usage: collider testdir <path> [--reload|-r]
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m does not dispatch malformed path command arguments	
+2026-10-10 23:45:34   S_ERR  [collider] --reload is a server operation; run this path command from the server console.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:34   S_ERR  [collider] --reload is a server operation; run this path command from the server console.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:34   S_ERR  [collider] --reload is a server operation; run this path command from the server console.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m rejects reload flags in client console contexts before dispatch	
+2026-10-10 23:45:34  SCRIPT  [collider] Running test file: collider/Shared/Tests/EntityValidityTests.lua
+2026-10-10 23:45:34  SCRIPT  [collider] Collider Mock Entity Validity	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m mock instances pass the official NanosUtils.IsEntityValid	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m every entity class passes the official NanosUtils.IsEntityValid	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m non-entity classes do not expose an IsValid member	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m Database is never mocked and only redirected to CustomDatabase	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m NanosUtils.IsEntityValid returns false for invalid inputs without errors	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m mock instances expose a shared __entity backing table	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m sandbox type() reports userdata for mocks and their __entity backing	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m global type() respects mock-aware override during sessions and standard types	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m entity mocks keep working schema methods and IsValid	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m mock instances expose _is_nanos_mock marker	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m raises a clear error when NanosUtils is unavailable	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m raises a clear error from MockAll when NanosUtils is unavailable	
+2026-10-10 23:45:34  SCRIPT  [collider] Running test file: collider/Shared/Tests/FileFailureRecordTests.lua
+2026-10-10 23:45:34  SCRIPT  [collider] File and Infrastructure Failure Records	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m Collider.CreateFailureRecord builds a normalized failure record	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m Collider.RecordInfrastructureFailure increments context errors and records details	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m Collider.GetStats combines assertion errors with context infrastructure errors	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m Collider.GetStats without arguments returns standard registry stats	
+2026-10-10 23:45:34  SCRIPT  [collider] Running test file: collider/Shared/Tests/FileTests.lua
+2026-10-10 23:45:34  SCRIPT  [collider] Collider.FileExists Safe Probing	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m exposes FileExists function on Collider	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m returns false for invalid or missing paths without throwing	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m rejects traversal and illegal path shapes safely	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m detects existing files with various path prefixes	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m handles native exception safely when native File.Exists fails	
+2026-10-10 23:45:34  SCRIPT  [collider] Running test file: collider/Shared/Tests/MockTests.lua
+2026-10-10 23:45:34  SCRIPT  [collider] Collider Mocking Support	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m can mock a single class	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m can mock all classes	
+2026-10-10 23:45:34  SCRIPT  [collider] Running test file: collider/Shared/Tests/RegistryFixtureTests.lua
+2026-10-10 23:45:34  SCRIPT  [collider] Package-owned fixture allocation	
+2026-10-10 23:45:34  SCRIPT  [collider] 	[32mPASS[0m allocates disjoint keys and retains removed keys across repeated imports	
+2026-10-10 23:45:34  SCRIPT  [collider] Running test file: collider/Shared/Tests/RemoteEventTests.lua
+2026-10-10 23:45:34  SCRIPT  [collider] Collider Remote Event Testing	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m ExpectRemoteEvent returns false with a timeout message when no event arrives	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m WaitRemote returns false when the event never arrives	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m pending remote expectations return to zero after a timeout	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m be_received_within fails for events that never fire	
+2026-10-10 23:45:35  SCRIPT  [collider] Running test file: collider/Shared/Tests/SandboxTests.lua
+2026-10-10 23:45:35  SCRIPT  [collider] Collider Sandbox Isolation	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m inherits variables from target package	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m can isolate itself	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m overrides type() for mock objects in sandbox environment	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m applies type() override to target package_env	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m handles re-entrant Sandbox.Create calls without recursive wrapping	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m preserves env.type after Collider.Isolate()	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m installs and restores the global type override	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m resolves package-relative paths in Sandbox.ResolveRequirePath	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m exposes the framework module isolation boundary	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m allows sandboxed code to require target package modules relatively	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m supports multiple return values and preserves _G.Package	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m distinguishes native builtin from package Lua closure during file isolation	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m shares Collider runtime exports while isolating package state	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m keeps a Collider root environment shell separate from its modules	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m still clones user tables named Runner and Async	
+2026-10-10 23:45:35  SCRIPT  [collider] 	Explicit Module Isolation Policy & Canonical Identity	
+2026-10-10 23:45:35  SCRIPT  [collider] 		[32mPASS[0m resolves canonical module identity across equivalent spellings	
+2026-10-10 23:45:35  SCRIPT  [collider] 		[32mPASS[0m rejects path traversal and handles unclassified modules safely	
+2026-10-10 23:45:35  SCRIPT  [collider] 		[32mPASS[0m classifies framework runtime modules as shared and tests as isolated	
+2026-10-10 23:45:35  SCRIPT  [collider] 		[32mPASS[0m supports declarative policy registration and removal	
+2026-10-10 23:45:35  SCRIPT  [collider] 		[32mPASS[0m uses the isolation policy for omitted, active, and dependency contexts	
+2026-10-10 23:45:35  SCRIPT  [collider] 		[32mPASS[0m ensures policy lookup is pure and does not execute module code	
+2026-10-10 23:45:35  SCRIPT  [collider] Running test file: collider/Shared/Tests/SkipTests.lua
+2026-10-10 23:45:35  SCRIPT  [collider] Collider Skip Support	
+2026-10-10 23:45:35  S_WARN  [collider] SKIP skips an it-block when Collider.skip is called (not applicable here)
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:35  SCRIPT  [collider] 	[33mSKIP[0m skips an it-block when Collider.skip is called	
+2026-10-10 23:45:35  S_WARN  [collider] SKIP halts the test body without counting pass or error (again)
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:35  SCRIPT  [collider] 	[33mSKIP[0m halts the test body without counting pass or error	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m records exactly one skip without pass/error deltas	
+2026-10-10 23:45:35  S_WARN  [collider] SKIP runs after hooks when a test is skipped (with after hook)
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:35  SCRIPT  [collider] 	[33mSKIP[0m runs after hooks when a test is skipped	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m the after hook executed despite the skip	
+2026-10-10 23:45:35  S_WARN  [collider] SKIP supports Collider.skip within a Collider.test block (test alias)
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:35  SCRIPT  [collider] 	[33mSKIP[0m supports Collider.skip within a Collider.test block	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m reports skip counts via Collider.GetStats	
+2026-10-10 23:45:35  SCRIPT  [collider] 	nested skipped suite	
+2026-10-10 23:45:35  S_WARN  [collider] SKIP suite nested skipped suite (suite reason)
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m counts a suite-level skip as a skip unit	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m ResetRegistry resets the skips counter	
+2026-10-10 23:45:35  SCRIPT  [collider] Running test file: collider/Shared/Tests/SpyTests.lua
+2026-10-10 23:45:35  SCRIPT  [collider] Collider.Spy and Collider.MockGlobal	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m APIs are exposed on Collider	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m spies on plain tables, forwards arguments, and returns values	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m supports nested spies with correct restoration order	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m supports out-of-order restoration in nested spies	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m Collider.RestoreSpies restores all active spies	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m Collider.MockGlobal validates arguments strictly	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m Collider.MockGlobal replaces method and restores cleanly	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m installs unrestored spy for auto-cleanup test	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m verifies unrestored spy was automatically cleaned up after previous test	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m intercepts across isolated facades and underlying providers	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m cleans up spies on Sandbox.EndFileIsolation	
+2026-10-10 23:45:35  SCRIPT  [collider] Running test file: collider/Shared/Tests/TracebackTests.lua
+2026-10-10 23:45:35  SCRIPT  [collider] Sandbox Traceback Normalization	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m normalizes assertion failure line numbers to match disk source	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m normalizes runtime error line numbers to match disk source	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m normalizes nested call stack frames consistently	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m leaves internal engine frames and non-sandboxed files untouched	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m is idempotent when applied multiple times	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m preserves lines of an unwrapped function supplied to Run	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m preserves non-string skip sentinels untouched	
+2026-10-10 23:45:35  SCRIPT  [collider] Running test file: collider/Server/Tests/AsyncRunnerTests.lua
+2026-10-10 23:45:35  SCRIPT  [collider] AsyncRunner Server Session Model	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m Async.IsSessionThread identifies session coroutines	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m WaitUntil resumes promptly when condition is satisfied and poked by Timer	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m WaitUntil returns false and calls on_timeout when bounded wait expires	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m nested Async.RunSession completes cleanly and pops own frame	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m RunSessionOwned keeps a yielding body and follow-up on one frame	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m RunSessionOwned skips follow-up and cleans frames after errors	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m RunSessionOwned cleans its frame after resumed body and follow-up errors	
+2026-10-10 23:45:35  SCRIPT  [collider] Running test file: collider/Server/Tests/BarrierTests.lua
+2026-10-10 23:45:35  SCRIPT  [collider] Server-side Collider.SyncBarrier	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m exposes SyncBarrier API on Collider	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m validates parameters strictly	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m passes immediately on Server when roster has 0 clients	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m unblocks server when mock client signals arrival	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m requires ALL clients in multi-client roster before releasing	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m handles timeout and records structured failure	
+2026-10-10 23:45:35  SCRIPT  [collider] Running test file: collider/Server/Tests/ClientExecutionTests.lua
+2026-10-10 23:45:35  SCRIPT  [collider] Collider Side-Aware Client Execution	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m GetSideFiles orders shared files first for both sides	
+2026-10-10 23:45:35  S_WARN  [collider] Client [ID: 99, SteamID: N/A] did not report test results within the timeout.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m dispatches the exact file list to targeted players without file contents	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m returns true with empty stats when there are no client files	
+2026-10-10 23:45:35  SCRIPT  [collider] 	[32mPASS[0m aggregates a reported load failure into client_errors	
+2026-10-10 23:45:36  SCRIPT  [collider] [Client 88] File 'Client/Tests/X.lua' was not completed: the client test run reached the aggregation timeout before finishing it.
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m aggregates a partial report and flags it per client	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m Async.WaitUntil returns true immediately when the condition is already met	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m Async.WaitUntil times out and invokes on_timeout	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m RunClientTests returns false for packages without a manifest	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m ResolveClientTestTimeout defaults to the shared constant and honors overrides	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m all ClientTestTimeout consumers resolve to the single shared default	
+2026-10-10 23:45:36  S_WARN  [collider] Client [ID: 99, SteamID: N/A] did not report test results within the timeout.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m BroadcastClientTests sends a broadcast with package_name and timeout_ms without files list	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m a client aggregation timeout warns per player with ID and SteamID	
+2026-10-10 23:45:36  SCRIPT  [collider] Running test file: collider/Server/Tests/ClientFileTests.lua
+2026-10-10 23:45:36  SCRIPT  [collider] Collider ClientFile Command	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m NormalizeClientFile handles the Packages/<pkg>/... form	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m NormalizeClientFile handles the <pkg>/... form	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m NormalizeClientFile resolves a bare package-relative path to the current package	
+2026-10-10 23:45:36  SCRIPT  [collider] Dispatching client test file: collider/Client/Tests/Fixtures/SampleTests.lua
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m clientfile dispatches exactly the single requested file	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m clientfile rejects a missing file with an error and does not dispatch	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m clientfile with an empty path prints the usage error	
+2026-10-10 23:45:36  SCRIPT  [collider] Running test file: collider/Server/Tests/DatabaseTests.lua
+2026-10-10 23:45:36  SCRIPT  [collider] Collider Database Sandboxing & Cleanup	
+2026-10-10 23:45:36  SCRIPT  [collider] [Mock] Redirecting Database creation to SQLite: Collider/databases/test_run_199738.db
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m redirects database to SQLite and executes queries successfully	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m tracks newly created databases in Collider.Mocking.CreatedDatabases	
+2026-10-10 23:45:36  SCRIPT  [collider] [Cleanup] Deleted test database file: Collider/databases/test_run_199738.db
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m cleans up tracked database files with Collider.CleanupDatabases()	
+2026-10-10 23:45:36  SCRIPT  [collider] [Mock] Redirecting Database creation to SQLite: Collider/databases/my_production_app.db
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m cleans orphaned database files without affecting non-test databases	
+2026-10-10 23:45:36  SCRIPT  [collider] Running test file: collider/Server/Tests/FileLoadFailureTests.lua
+2026-10-10 23:45:36  SCRIPT  [collider] Server File Load Failures Accounting	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m executing a top-level error file records an infrastructure failure	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m executing a missing file records an infrastructure failure	
+2026-10-10 23:45:36   ERROR  Lua Error on loading file 'collider/Shared/Tests/Fixtures/LoadFailures/InvalidSyntax.lua':
+[string "collider/Shared/Tests/Fixtures/LoadFailures/I..."]:5: <name> or '...' expected near 'end'
+
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m executing an invalid syntax file records an infrastructure failure	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m executing an empty valid file does not record any errors or passes	
+2026-10-10 23:45:36  SCRIPT  [collider] 	Passing fixture	
+2026-10-10 23:45:36  SCRIPT  [collider] 		[32mPASS[0m passes	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m a failing file followed by a valid file reports the failure and still runs the valid tests	
+2026-10-10 23:45:36  SCRIPT  [collider] Running test file: collider/Server/Tests/ManifestTests.lua
+2026-10-10 23:45:36  SCRIPT  [collider] Collider Manifest Loading and Wildcard Resolution	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m loads a valid Shared/Collider.lua manifest	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m parses the reserved Download flag and defaults ClientTestTimeout to the shared constant	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m falls back to the current side folder when Shared/Collider.lua is missing	
+2026-10-10 23:45:36  S_WARN  [collider] Collider.lua for package 'collider_fixture_broken' did not return a configuration table.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m returns nil for a broken manifest without raising	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m returns nil for a package without any Collider.lua	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m resolves the current package's own manifest	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m resolves *.lua glob patterns into sorted package-relative paths	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m resolves bare directory entries to all .lua files under them	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m deduplicates overlapping patterns	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m returns an empty list for unknown packages without errors	
+2026-10-10 23:45:36  S_WARN  [collider] Collider.lua for package 'collider_fixture_broken' did not return a configuration table.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m silently skips packages without a manifest in Runner.RunPackageTests	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m resolves recursive **/*.lua patterns into nested files	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m resolves **/Nested_*.lua patterns matching prefixes across depths	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m resolves zero-depth matching with **	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m deduplicates overlapping recursive and shallow patterns	
+2026-10-10 23:45:36  SCRIPT  [collider] Running test file: collider/Server/Tests/PTestIsolationTests.lua
+2026-10-10 23:45:36  SCRIPT  [collider] Collider PTest Isolation Flag Parsing	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m parses --isolate after the package selector	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m parses -i after the package selector	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m parses --isolate before the package selector	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m combines --reload with -i in either order	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m defaults isolate to false when no flag is given	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m accepts a repeated isolate flag	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m still rejects unknown options and multiple selectors	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m routes the isolate flag to the ptest handler	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m parses --session-id option before and after selector	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m rejects invalid, missing, duplicate or out-of-bounds session IDs	
+2026-10-10 23:45:36   S_ERR  [collider] Unknown option: --bogus
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m does not dispatch when the option is invalid	
+2026-10-10 23:45:36  SCRIPT  [collider] Collider PTest Isolation Routing	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m forwards isolate to the single-package runner	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m forwards isolate together with the reload flag	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m forwards isolate to the wildcard runner	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m keeps the legacy deps overloads working without isolate	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m normalizes the legacy deps overload in RunPackageTests	
+2026-10-10 23:45:36  SCRIPT  [collider] Collider Per-File Module Isolation	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m rebinds inherited package closures to isolated upvalue state	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m does not treat lifecycle method metatables as package state	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m preserves native lifecycle provider and metatable graph identity	
+2026-10-10 23:45:36 WARNING  Server Tick time too high! Server may be overloaded or stuck. Tick Duration: 46.83ms (21/s). Average: 34.68ms (28/s). Configured: 33.33ms (30/s).
+2026-10-10 23:45:36 WARNING  Trigger 'Trigger#7' has no 'overlap_only_classes' defined. Please consider setting the whitelisted classes otherwise this may cause lag. Pass { "All" } if you really want to detect all classes and to supress this warning.
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m releases static engine class subscriptions after each isolated file	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m releases entity subscriptions and entities created by an isolated file	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m releases subscriptions on inherited native entities	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m releases inherited bindings and registrations with inverse methods	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m blocks irreversible console registration in isolated files	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m re-instantiates required modules for the next isolated file	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m shares the engine module cache when isolation is off	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m keeps one module instance inside a single isolated file	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m isolates inherited tables and releases file-owned native registrations	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m isolates lifecycle singleton state across isolated files	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m restores an outer isolation cache and note set after nested isolation	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m closes the isolation cache after every fixture	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m keeps ordinary sandbox requires working without isolation	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m logs shared framework modules once per isolated file	
+2026-10-10 23:45:36  SCRIPT  [collider] Running test file: collider/Server/Tests/PTestReloadTests.lua
+2026-10-10 23:45:36  SCRIPT  [collider] Auto-Reload Flag (--reload / -r)	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m parses --reload after package selector	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m parses -r after package selector	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m parses --reload before package selector	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m parses without reload flag as false	
+2026-10-10 23:45:36   S_ERR  [collider] Unknown option: --unknown-flag
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:232: in field 'Poke'
+	- [3] [collider/Server/Tests/PTestIsolationTests.lua]:379: in function <[string "collider/Server/Tests/PTestIsolationTests.lua..."]:376>
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m rejects unknown options	
+2026-10-10 23:45:36   S_ERR  [collider] Multiple package selectors specified ('pkg1' and 'pkg2')
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:232: in field 'Poke'
+	- [3] [collider/Server/Tests/PTestIsolationTests.lua]:379: in function <[string "collider/Server/Tests/PTestIsolationTests.lua..."]:376>
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m rejects multiple package selectors	
+2026-10-10 23:45:36   S_ERR  [collider] --reload is not supported on client; package reloading is a server operation.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:232: in field 'Poke'
+	- [3] [collider/Server/Tests/PTestIsolationTests.lua]:379: in function <[string "collider/Server/Tests/PTestIsolationTests.lua..."]:376>
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m rejects --reload on client console context	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m preserves legacy deps table overload in RunPackageTests	
+2026-10-10 23:45:36  SCRIPT  [collider] Operator reload workflow	
+2026-10-10 23:45:36   S_ERR  [collider] Wildcard reload requires the operator workflow: run 'package reload all', wait for client readiness, then run 'collider ptest *'.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:232: in field 'Poke'
+	- [3] [collider/Server/Tests/PTestIsolationTests.lua]:379: in function <[string "collider/Server/Tests/PTestIsolationTests.lua..."]:376>
+2026-10-10 23:45:36  SCRIPT  [collider] === Collider Testing Session Finished: * ===
+2026-10-10 23:45:36  SCRIPT  [collider] Summary: 0 passes, 1 errors, 0 skips [Clients Connected: 0] (Server: 0/1/0)
+2026-10-10 23:45:36   S_ERR  [collider] Self-reload requires the operator workflow: run 'package reload all', wait for client readiness, then run 'collider ptest collider'.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:232: in field 'Poke'
+	- [3] [collider/Server/Tests/PTestIsolationTests.lua]:379: in function <[string "collider/Server/Tests/PTestIsolationTests.lua..."]:376>
+2026-10-10 23:45:36  SCRIPT  [collider] === Collider Testing Session Finished: collider ===
+2026-10-10 23:45:36  SCRIPT  [collider] Summary: 0 passes, 1 errors, 0 skips [Clients Connected: 0] (Server: 0/1/0)
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m rejects wildcard and self reload without dispatching a partial reset	
+2026-10-10 23:45:36  SCRIPT  [collider] Running test file: collider/Server/Tests/PTestWildcardTests.lua
+2026-10-10 23:45:36  SCRIPT  [collider] Collider PTest Wildcard Selector	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m routes a plain package name to the single-package runner	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m routes the exact '*' selector to the matching runner	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m routes prefix/suffix wildcard patterns to the matching runner	
+2026-10-10 23:45:36   S_ERR  [collider] Usage: collider ptest <package_name|*> [--reload|-r] [--isolate|-i] [--session-id <id>]
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:232: in field 'Poke'
+	- [3] [collider/Server/Tests/PTestIsolationTests.lua]:379: in function <[string "collider/Server/Tests/PTestIsolationTests.lua..."]:376>
+2026-10-10 23:45:36   S_ERR  [collider] Usage: collider ptest <package_name|*> [--reload|-r] [--isolate|-i] [--session-id <id>]
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:232: in field 'Poke'
+	- [3] [collider/Server/Tests/PTestIsolationTests.lua]:379: in function <[string "collider/Server/Tests/PTestIsolationTests.lua..."]:376>
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m rejects an empty selector without calling any runner	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m exports RunPTest and RunMatchingPackageTests on the Collider global	
+2026-10-10 23:45:36  SCRIPT  [collider] Collider Wildcard Session Lifecycle & Queue	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m executes matched packages sequentially under one root session ID	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m handles valid empty selection gracefully with complete outcome	
+2026-10-10 23:45:36  SCRIPT  [collider] Running test file: collider/Server/Tests/PackagePrerequisiteTests.lua
+2026-10-10 23:45:36  SCRIPT  [collider] Collider.ResolveTestPackage	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m resolves package name from Packages/<pkg>/... path	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m handles Windows backslashes	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m resolves bare Server/Client/Shared/Tests paths to the current running package	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m resolves <pkg>/Server/Tests/... style paths without Packages/ prefix	
+2026-10-10 23:45:36  SCRIPT  [collider] Collider.IsPackageLoaded	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m returns true for the current running package	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m returns true for an actually loaded package	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m returns false for an unloaded package	
+2026-10-10 23:45:36  SCRIPT  [collider] Running test file: collider/Server/Tests/PathReloadTests.lua
+2026-10-10 23:45:36  SCRIPT  [collider] Collider Path Reload Readiness	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m waits for the server and snapshotted client before continuing	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m supports reload readiness with no connected clients	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m does not continue when the target reload is rejected	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m does not continue when a snapshotted client disconnects	
+2026-10-10 23:45:36   S_ERR  [collider] Auto-reload is not supported for paths owned by Collider. Run 'package reload all', wait for client readiness, then rerun 'collider testfile "Packages/collider/Shared/Tests/One.lua"' without --reload.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:232: in field 'Poke'
+	- [3] [collider/Server/Tests/PTestIsolationTests.lua]:379: in function <[string "collider/Server/Tests/PTestIsolationTests.lua..."]:376>
+2026-10-10 23:45:36   S_ERR  [collider] Package 'missing-fixture' is not loaded. Run 'package load missing-fixture' before executing this path command.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:232: in field 'Poke'
+	- [3] [collider/Server/Tests/PTestIsolationTests.lua]:379: in function <[string "collider/Server/Tests/PTestIsolationTests.lua..."]:376>
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m rejects Collider-owned and unloaded path reloads before dispatch	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m enumerates a test directory only after reload readiness	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m reloads the resolved external owner before testfile dispatch	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m keeps the clientfile deps table in its legacy argument position	
+2026-10-10 23:45:36  SCRIPT  [collider] Running test file: collider/Server/Tests/RemoteBroadcastOrderingTests.lua
+2026-10-10 23:45:36  SCRIPT  [collider] Collider Broadcast Fixture Ordering	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m retains an immediate matching reply and rejects a preceding stale reply	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m cleans its listener before reporting a missing or foreign reply	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m skips without subscribing or broadcasting when no players are connected	
+2026-10-10 23:45:36  SCRIPT  [collider] Running test file: collider/Server/Tests/RemoteBroadcastTests.lua
+2026-10-10 23:45:36  SCRIPT  [collider] Collider Server Remote Broadcast	
+2026-10-10 23:45:36  S_WARN  [collider] SKIP broadcasts message at test load time and receives client response (No connected players to test broadcast with)
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:232: in field 'Poke'
+	- [3] [collider/Server/Tests/PTestIsolationTests.lua]:379: in function <[string "collider/Server/Tests/PTestIsolationTests.lua..."]:376>
+2026-10-10 23:45:36  SCRIPT  [collider] 	[33mSKIP[0m broadcasts message at test load time and receives client response	
+2026-10-10 23:45:36  S_WARN  [collider] SKIP synchronizes cross-side test execution via Collider.SyncBarrier (No connected players to test barrier with)
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:232: in field 'Poke'
+	- [3] [collider/Server/Tests/PTestIsolationTests.lua]:379: in function <[string "collider/Server/Tests/PTestIsolationTests.lua..."]:376>
+2026-10-10 23:45:36  SCRIPT  [collider] 	[33mSKIP[0m synchronizes cross-side test execution via Collider.SyncBarrier	
+2026-10-10 23:45:36  SCRIPT  [collider] Running test file: collider/Server/Tests/ReviewFailureTests.lua
+2026-10-10 23:45:36  SCRIPT  [collider] Outer session failure finalization	
+2026-10-10 23:45:36  SCRIPT  [collider] === Collider Testing Session Started: collider ===
+2026-10-10 23:45:36  SCRIPT  [collider] === Collider Testing Session Finished: collider ===
+2026-10-10 23:45:36  SCRIPT  [collider] Summary: 0 passes, 1 errors, 0 skips [Clients Connected: 0] (Server: 0/1/0)
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m reports a hook exception and always cleans owned databases	
+2026-10-10 23:45:36  SCRIPT  [collider] Structured client aggregation	
+2026-10-10 23:45:36  SCRIPT  [collider] Summary: 2 passes, 0 errors, 0 skips [Clients Connected: 1] (Server: 0/0/0 - Client 66: 2/0/0)
+2026-10-10 23:45:36  SCRIPT  [collider] Test report written to: Collider/reports/report_2026-10-10_23-45-36_collider-1791668736-24.json
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m carries client failure records once without adding a second error	
+2026-10-10 23:45:36  SCRIPT  [collider] Terminal error recovery	
+2026-10-10 23:45:36  SCRIPT  [collider] === Collider Testing Session Started: collider ===
+2026-10-10 23:45:36  SCRIPT  [collider] === Collider Testing Session Finished: collider ===
+2026-10-10 23:45:36  SCRIPT  [collider] Summary: 7 passes, 1 errors, 2 skips [Clients Connected: 0] (Server: 7/1/2)
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m preserves completed counters when aggregation raises	
+2026-10-10 23:45:36   S_ERR  [collider] Test report write failed: [string "collider/Server/Tests/ReviewFailureTests.lua"]:77: writer regression
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:232: in field 'Poke'
+	- [3] [collider/Server/Tests/PTestIsolationTests.lua]:379: in function <[string "collider/Server/Tests/PTestIsolationTests.lua..."]:376>
+2026-10-10 23:45:36  SCRIPT  [collider] === Collider Testing Session Finished: collider ===
+2026-10-10 23:45:36  SCRIPT  [collider] Summary: 3 passes, 1 errors, 0 skips [Clients Connected: 0] (Server: 3/1/0)
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m retries a failed writer with one error after cleanup	
+2026-10-10 23:45:36  SCRIPT  [collider] Running test file: collider/Server/Tests/SessionSummaryTests.lua
+2026-10-10 23:45:36  SCRIPT  [collider] Collider Session Summary Formatting	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m formats combined totals and one actor slot per client	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m formats one slot per client using ascending native ids	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m marks a timed-out client as an error in its own slot	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m explains omitted client tests when no clients are connected	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m explains when the package selected no client tests	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m uses server_errors for the server slot instead of combined errors	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m resolves wait_for_clients from Collider.Config and defaults to true	
+2026-10-10 23:45:36  SCRIPT  [collider] Collider Terminal Report Data	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m reports combined totals alongside the legacy server fields	
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m counts one missing-report error per timed-out client exactly once	
+2026-10-10 23:45:36  SCRIPT  [collider] Collider Client Aggregation Accounting	
+2026-10-10 23:45:36  S_WARN  [collider] Client [ID: 55, SteamID: 76561198000000000] did not report test results within the timeout.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:36  SCRIPT  [collider] 	[32mPASS[0m counts one timeout error with a structured record per missing client	
+2026-10-10 23:45:37  S_WARN  [collider] Client [ID: 8, SteamID: N/A] did not report test results within the timeout.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:37  SCRIPT  [collider] 	[32mPASS[0m accounts only for the clients that stayed silent	
+2026-10-10 23:45:37  S_WARN  [collider] Client 21 disconnected before reporting test results.
+	- [1] [collider/Server/Runner.lua]:947: in field 'on_player_destroy'
+	- [2] [collider/Server/Tests/SessionSummaryTests.lua]:301: in 'Timer Callback'
+2026-10-10 23:45:37  S_WARN  [collider] Client [ID: 21, SteamID: N/A] did not report test results within the timeout.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:37  SCRIPT  [collider] 	[32mPASS[0m keeps a disconnected client in the roster and accounts one error	
+2026-10-10 23:45:37  S_WARN  [collider] Ignoring client report from player 99: not part of the current session roster.
+	- [1] [collider/Server/Runner.lua]:889: in field 'on_report'
+	- [2] [collider/Server/Tests/SessionSummaryTests.lua]:329: in 'Timer Callback'
+2026-10-10 23:45:37  SCRIPT  [collider] 	[32mPASS[0m ignores stale, out-of-roster and duplicate reports	
+2026-10-10 23:45:37  SCRIPT  [collider] 	[32mPASS[0m drops foreign sessions silently and warns only for matching-session invalid reports	
+2026-10-10 23:45:37  S_WARN  [collider] Ignoring late client report from player 42: the dispatch deadline expired.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:232: in field 'Poke'
+	- [3] [collider/Server/Runner.lua]:931: in field 'on_report'
+	- [4] [collider/Server/Tests/SessionSummaryTests.lua]:333: in 'Timer Callback'
+2026-10-10 23:45:37  S_WARN  [collider] Client [ID: 42, SteamID: N/A] did not report test results within the timeout.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:232: in field 'Poke'
+	- [3] [collider/Server/Runner.lua]:931: in field 'on_report'
+	- [4] [collider/Server/Tests/SessionSummaryTests.lua]:333: in 'Timer Callback'
+2026-10-10 23:45:37  SCRIPT  [collider] 	[32mPASS[0m enforces the client aggregation deadline from dispatch	
+2026-10-10 23:45:37  S_WARN  [collider] Ignoring malformed client report from player 43: counters must be finite nonnegative integers no greater than 1000000.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:232: in field 'Poke'
+	- [3] [collider/Server/Runner.lua]:931: in field 'on_report'
+	- [4] [collider/Server/Tests/SessionSummaryTests.lua]:333: in 'Timer Callback'
+2026-10-10 23:45:37  S_WARN  [collider] Client [ID: 43, SteamID: N/A] did not report test results within the timeout.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:232: in field 'Poke'
+	- [3] [collider/Server/Runner.lua]:931: in field 'on_report'
+	- [4] [collider/Server/Tests/SessionSummaryTests.lua]:333: in 'Timer Callback'
+2026-10-10 23:45:37  S_WARN  [collider] Ignoring malformed client report from player 43: counters must be finite nonnegative integers no greater than 1000000.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:232: in field 'Poke'
+	- [3] [collider/Server/Runner.lua]:931: in field 'on_report'
+	- [4] [collider/Server/Tests/SessionSummaryTests.lua]:333: in 'Timer Callback'
+2026-10-10 23:45:37  S_WARN  [collider] Client [ID: 43, SteamID: N/A] did not report test results within the timeout.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:232: in field 'Poke'
+	- [3] [collider/Server/Runner.lua]:931: in field 'on_report'
+	- [4] [collider/Server/Tests/SessionSummaryTests.lua]:333: in 'Timer Callback'
+2026-10-10 23:45:37  S_WARN  [collider] Ignoring malformed client report from player 43: counters must be finite nonnegative integers no greater than 1000000.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:232: in field 'Poke'
+	- [3] [collider/Server/Runner.lua]:931: in field 'on_report'
+	- [4] [collider/Server/Tests/SessionSummaryTests.lua]:333: in 'Timer Callback'
+2026-10-10 23:45:37  S_WARN  [collider] Client [ID: 43, SteamID: N/A] did not report test results within the timeout.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:232: in field 'Poke'
+	- [3] [collider/Server/Runner.lua]:931: in field 'on_report'
+	- [4] [collider/Server/Tests/SessionSummaryTests.lua]:333: in 'Timer Callback'
+2026-10-10 23:45:37  S_WARN  [collider] Ignoring malformed client report from player 43: counters must be finite nonnegative integers no greater than 1000000.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:232: in field 'Poke'
+	- [3] [collider/Server/Runner.lua]:931: in field 'on_report'
+	- [4] [collider/Server/Tests/SessionSummaryTests.lua]:333: in 'Timer Callback'
+2026-10-10 23:45:37  S_WARN  [collider] Client [ID: 43, SteamID: N/A] did not report test results within the timeout.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:232: in field 'Poke'
+	- [3] [collider/Server/Runner.lua]:931: in field 'on_report'
+	- [4] [collider/Server/Tests/SessionSummaryTests.lua]:333: in 'Timer Callback'
+2026-10-10 23:45:37  SCRIPT  [collider] 	[32mPASS[0m rejects negative, fractional, non-finite and oversized client counters	
+2026-10-10 23:45:37  S_WARN  [collider] Ignoring duplicate client report from player 3.
+	- [1] [collider/Server/Runner.lua]:896: in field 'on_report'
+	- [2] [collider/Server/Tests/SessionSummaryTests.lua]:337: in 'Timer Callback'
+2026-10-10 23:45:37  S_WARN  [collider] Client [ID: 12, SteamID: N/A] did not report test results within the timeout.
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:37  SCRIPT  [collider] 	[32mPASS[0m dispatches the session id with the client start payload	
+2026-10-10 23:45:37  SCRIPT  [collider] No connected clients; skipping client-side tests.
+2026-10-10 23:45:37  SCRIPT  [collider] 	[32mPASS[0m reports zero connected clients without manufacturing timeout errors	
+2026-10-10 23:45:37  SCRIPT  [collider] 	[32mPASS[0m warns only for a completed non-deferred run with the guard held	
+2026-10-10 23:45:37  SCRIPT  [collider] 	[32mPASS[0m formats and emits stable root start and finish markers	
+2026-10-10 23:45:37  SCRIPT  [collider] 	[32mPASS[0m preserves caller session ID in report data and lifecycle	
+2026-10-10 23:45:37   S_ERR  [collider] controlled reload failure
+	- [1] [collider/Shared/Async.lua]:108: in field 'ContinueSession'
+	- [2] [collider/Shared/Async.lua]:215: in field 'PokeThread'
+	- [3] [collider/Shared/Async.lua]:183: in 'Timer Callback'
+2026-10-10 23:45:37  SCRIPT  [collider] === Collider Testing Session Finished: reload-target ===
+2026-10-10 23:45:37  SCRIPT  [collider] Summary: 0 passes, 1 errors, 0 skips [Clients Connected: 0] (Server: 0/1/0)
+2026-10-10 23:45:37  SCRIPT  [collider] === Collider Testing Session Finished: dispatch-target ===
+2026-10-10 23:45:37  SCRIPT  [collider] Summary: 268 passes, 1 errors, 7 skips [Clients Connected: 0] (Server: 268/1/7)
+2026-10-10 23:45:37  SCRIPT  [collider] 	[32mPASS[0m persists reload and dispatch failure identities before report naming	
+2026-10-10 23:45:37  SCRIPT  [collider] 	[32mPASS[0m correctly determines session outcome with established precedence	
+2026-10-10 23:45:37  SCRIPT  [collider] 	[32mPASS[0m does not emit terminal finish markers for synthetic FinalizeSession calls without lifecycle	
+2026-10-10 23:45:37  SCRIPT  [collider] 	[32mPASS[0m emits terminal finish marker when session lifecycle is provided and is idempotent	
+2026-10-10 23:45:37  SCRIPT  [collider] PTEST_SESSION_START id=unique-active-id selector=pkg-a
+2026-10-10 23:45:37  SCRIPT  [collider] PTEST_SESSION_FINISH id=unique-active-id selector=pkg-a outcome=complete
+2026-10-10 23:45:37  SCRIPT  [collider] 	[32mPASS[0m rejects duplicate active root session IDs	
+2026-10-10 23:45:37  SCRIPT  [collider] [Client 71] [login_spec] invalid credentials
+2026-10-10 23:45:37  SCRIPT  [collider] 	[32mPASS[0m propagates client failure diagnostics into terminal report data	
+2026-10-10 23:45:37  SCRIPT  [collider] Running test file: collider/Server/Tests/SpyServerTests.lua
+2026-10-10 23:45:37  SCRIPT  [collider] Server-side Collider.Spy and Collider.MockGlobal	
+2026-10-10 23:45:37  SCRIPT  [collider] 	[32mPASS[0m intercepts Console.Log calls made from server contexts	
+2026-10-10 23:45:37  SCRIPT  [collider] after server spy restore
+2026-10-10 23:45:37  SCRIPT  [collider] 	[32mPASS[0m verifies server spy restoration did not leak	
+2026-10-10 23:45:37  SCRIPT  [collider] Test report written to: Collider/reports/report_2026-10-10_23-45-37_cgroup-normal-2.json
+2026-10-10 23:45:37  SCRIPT  [collider] === Collider Testing Session Finished: collider ===
+2026-10-10 23:45:37  SCRIPT  [collider] Summary: 276 passes, 0 errors, 7 skips [Clients Connected: 0] (Server: 276/0/7) No clients were connected, so client/shared tests were not executed.
+2026-10-10 23:45:37  SCRIPT  [collider] PTEST_SESSION_FINISH id=cgroup-normal-2 selector=collider outcome=complete

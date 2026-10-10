@@ -44,6 +44,7 @@ class RuntimeContext:
     windows_host_dir: Path | None = None
     version_policy: str = "allow_unknown"
     memory_cgroup_root: Path | None = None
+    require_cgroup: bool = False
 
     def __post_init__(self):
         if self.version_policy not in ("reject_unknown", "allow_unknown"):
@@ -675,10 +676,20 @@ class Runtime:
         extra_args="",
         custom_settings=None,
         max_memory_mb=1024,
+        memory_cgroup_root=None,
+        require_cgroup=None,
     ):
         from .memory import validate_limit
 
         validate_limit(max_memory_mb)
+        require_cgroup = self.context.require_cgroup if require_cgroup is None else require_cgroup
+        if type(require_cgroup) is not bool:
+            raise ValueError("require_cgroup must be a boolean")
+        if require_cgroup and not max_memory_mb:
+            raise ValueError("require_cgroup requires a positive memory limit")
+        cgroup_root = memory_cgroup_root if memory_cgroup_root is not None else self.context.memory_cgroup_root
+        if cgroup_root is not None:
+            cgroup_root = Path(cgroup_root).absolute()
         if timeout < 0:
             raise ValueError("timeout must be non-negative")
         previous = self._record()
@@ -763,9 +774,8 @@ class Runtime:
             port=game_port,
             library_dir=str(exe.resolve().parent),
             max_memory_mb=max_memory_mb,
-            memory_cgroup_root=str(self.context.memory_cgroup_root)
-            if self.context.memory_cgroup_root
-            else None,
+            memory_cgroup_root=str(cgroup_root) if cgroup_root is not None else None,
+            require_cgroup=require_cgroup,
             platform="windows" if sys.platform == "win32" else "linux",
         )
         launch_path = run_dir / "launch.json"
@@ -1247,13 +1257,14 @@ class Runtime:
         verbose=False,
         fail_fast=True,
         required_outcome=None,
+        package=None,
     ):
         """Await a nonce-bound diagnostic result; native dispatch is separately labelled."""
         from .commands import diagnostic_request, parse_report
 
         if required_outcome is not None and not wait_for:
             raise ValueError("required_outcome requires wait_for")
-        request = diagnostic_request(command)
+        request = diagnostic_request(command, package=package)
         if request is None:
             cursor = self.execute(command)
             if wait_for:

@@ -1,0 +1,124 @@
+{
+  "controller_cgroup": "0::/user.slice/user-1000.slice/user@1000.service/app.slice/nanos-collider-validation.service\n",
+  "binary_sha256": "451f24a1ce21c06acd7e855399bdad631e67202e3b8010dedba397cfe42367cf",
+  "config": "# discover configurations\n[discover]\n    # server name\n    name =                   \"nanos world server\"\n    # server description (max 200 characters)\n    description =            \"\"\n    # language (country code)\n    language =               \"global\"\n    # server IP - we recommend leaving it 0.0.0.0 for default\n    ip =                     \"0.0.0.0\"\n    # server port (TCP and UDP)\n    port = 7810\n    # query port (UDP)\n    query_port = 7811\n    # announce server in the master server list\n    announce =               false\n    # true if should run as dedicated server or false to run as P2P - dedicated server requires port forwarding and provides the fastest connection - P2P will provide a fake IP to be used to connect but connection can be slower as it uses Steam Datagram Relay service\n    dedicated_server =       true\n\n# general configurations\n[general]\n    # max players\n    max_players =            64\n    # leave it blank for no password\n    password =               \"\"\n    # nanos world server authentication token\n    token =                  \"\"\n    # banned nanos account IDs\n    banned_ids = [\n\n    ]\n\n# game configurations\n[game]\n    # default startup map\n    map =                    \"default-blank-map\"\n    # game-mode package to load (set the main game-mode package to load - you can load only one 'game-mode' package type at once)\n    game_mode =              \"\"\n    # packages list (set the packages you want to load)\n    packages = [\"api-lib\", \"middleware\", \"collider\", \"collider-external\"]\n    # asset packs list (additionally loads the asset packs you define here)\n    assets = [\n\n    ]\n    # loading-screen package to load (the loading screen will be displayed when players join your server)\n    loading_screen =         \"\"\n\n# custom settings values\n# those values can be accessed through Server.GetCustomSettings() method from any package\n[custom_settings]\n    # my_setting_example_01 = \"value\"\n    # my_setting_example_02 = 123\n\n# debug configurations\n[debug]\n    # log Level - (1) normal, (2) debug or (3) verbose\n    log_level =              1\n    # if to use async or sync logs (async provides better performance, disabling async logs can help debugging crashes)\n    async_log =              true\n    # enables performance profiling logs for debugging\n    profiling =              false\n\n# optimization configurations\n[optimization]\n    # server max tick rate in Hz (ticks per second) (15 - 120) - higher is more responsive but uses more CPU - 30 Hz = 33ms per tick (default and recommended) - use with caution\n    max_tick_rate =          30\n    # max sync rate in Hz (syncs per second) (1 - 30) - controls the location/rotation/velocity actors synchronization rate from and to players - naturally limited by the tick rate\n    max_sync_rate =          30\n    # max network send rate per client in KB/s (128 - 16384) - recommended setting to the lowest needed value as higher rates may negatively impact the server performance when having players with bad connections - this only affects Dedicated Servers as P2P is naturally limited to 1024 KB/s by Steam Datagram Relay service\n    max_send_rate =          1024\n    # max file transfer rate per client in KB/s (128 - max_send_rate) - limits file transfer bandwidth for each connected player - this will be limited by 'max_send_rate' setting\n    max_file_transfer_rate = 1024\n    # compression level to use in some networking operations (0 - 9) - (0) disables it, (1) is the fastest and already provides a good compression, (9) is the slowest but has the highest compression ratio\n    compression =            1\n    # distance optimization level to improve network usage by reducing sync from distant actors (0 - 9) - (0) disables it, (4) is a good middle term, (9) is the most aggressive\n    distance_optimization =  4\n",
+  "revisions": {
+    "nanos-middleware": "6c3e0ea07e70174d99f2a7af8ee0a0ea5d3586f9",
+    "Packages/middleware": "e4dfbd6c6611be945b2d67245e00acf06ce0f0b4",
+    "Packages/collider": "a76071530c7c243f664c32317332015d3fd24cea"
+  },
+  "runs": [
+    {
+      "mode": "normal",
+      "checkpoints": [],
+      "tests": [],
+      "launch": {
+        "request_ids": true,
+        "installation": {
+          "path": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation/NanosWorldServer",
+          "status": "known",
+          "version": "1.158.2",
+          "source": "engine_build_literal",
+          "checked_at": 1791668676.0616374,
+          "identity": {
+            "inode": 151795,
+            "size": 37953656,
+            "mtime_ns": 1791535977947457764,
+            "ctime_ns": 1791536693334622691
+          }
+        },
+        "kind": "server",
+        "platform": "linux",
+        "pid": 280911,
+        "identity": "c45a3382-c77e-4e67-8272-1f9470692dba:2041147",
+        "context": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation/state-normal",
+        "root": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation",
+        "run_id": "59973c1ebe89a4bcee6f28ff",
+        "channel": "/tmp/nanos-ipc-whyc06gp/console.sock",
+        "transport": "unix",
+        "log": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation/state-normal/server-59973c1ebe89a4bcee6f28ff.log",
+        "offline": true,
+        "timeout": 600,
+        "port": 7810,
+        "spawn_time": 1791668676.2975523,
+        "max_memory_mb": 256,
+        "memory_cgroup_root": "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/nanos-collider-memory.service",
+        "require_cgroup": true,
+        "memory_diagnostic": null,
+        "memory": {
+          "limit_mb": 256,
+          "rss_bytes": 0,
+          "backend": "cgroup-v2",
+          "run_id": "59973c1ebe89a4bcee6f28ff",
+          "unlimited": false,
+          "cgroup_bytes": 258048,
+          "cgroup_peak_bytes": 262144
+        },
+        "host": {
+          "kind": "server_host",
+          "platform": "linux",
+          "pid": 280907,
+          "identity": "c45a3382-c77e-4e67-8272-1f9470692dba:2041137",
+          "context": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation/state-normal",
+          "root": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation",
+          "run_id": "59973c1ebe89a4bcee6f28ff",
+          "process_group": 280907
+        }
+      },
+      "terminal_record": {
+        "request_ids": true,
+        "installation": {
+          "path": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation/NanosWorldServer",
+          "status": "known",
+          "version": "1.158.2",
+          "source": "engine_build_literal",
+          "checked_at": 1791668676.0616374,
+          "identity": {
+            "inode": 151795,
+            "size": 37953656,
+            "mtime_ns": 1791535977947457764,
+            "ctime_ns": 1791536693334622691
+          }
+        },
+        "kind": "server",
+        "platform": "linux",
+        "pid": 280911,
+        "identity": "c45a3382-c77e-4e67-8272-1f9470692dba:2041147",
+        "context": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation/state-normal",
+        "root": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation",
+        "run_id": "59973c1ebe89a4bcee6f28ff",
+        "channel": "/tmp/nanos-ipc-whyc06gp/console.sock",
+        "transport": "unix",
+        "log": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation/state-normal/server-59973c1ebe89a4bcee6f28ff.log",
+        "offline": true,
+        "timeout": 600,
+        "port": 7810,
+        "spawn_time": 1791668676.2975523,
+        "max_memory_mb": 256,
+        "memory_cgroup_root": "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/nanos-collider-memory.service",
+        "require_cgroup": true,
+        "memory_diagnostic": null,
+        "memory": {
+          "limit_mb": 256,
+          "rss_bytes": 47058944,
+          "backend": "cgroup-v2",
+          "run_id": "59973c1ebe89a4bcee6f28ff",
+          "unlimited": false,
+          "cgroup_bytes": 39366656,
+          "cgroup_peak_bytes": 40181760
+        },
+        "host": {
+          "kind": "server_host",
+          "platform": "linux",
+          "pid": 280907,
+          "identity": "c45a3382-c77e-4e67-8272-1f9470692dba:2041137",
+          "context": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation/state-normal",
+          "root": "/home/alexa/nanos/paserver/.logs/cgroup-collider-validation",
+          "run_id": "59973c1ebe89a4bcee6f28ff",
+          "process_group": 280907
+        }
+      }
+    }
+  ],
+  "error": "Traceback (most recent call last):\n  File \"/tmp/middleware_collider_validation.py\", line 37, in <module>\n    assert report['status']=='completed',report\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: {'cursor': {'run_id': '59973c1ebe89a4bcee6f28ff', 'inode': 320604, 'offset': 1607}, 'output': '2026-10-10 23:44:37    INFO  CONSOLE: \\'middleware_command 7b226964223a223235366230666437373261316237353862396639613031313737363038313835222c22636f6d6d616e64223a226c75615f72756e222c2261726773223a5b2272657475726e205061636b6167652e4765744e616d6528292c205061636b6167652e52657175697265285c225368617265642f53616e64626f782e6c75615c2229207e3d206e696c225d2c227061636b616765223a22636f6c6c69646572227d\\'.\\n2026-10-10 23:44:37  SCRIPT  [middleware] COMMAND_BEGIN 256b0fd772a1b758b9f9a01177608185 lua_run\\n2026-10-10 23:44:37  SCRIPT  [middleware] [lua_run] Executing: return Package.GetName(), Package.Require(\"Shared/Sandbox.lua\") ~= nil\\n2026-10-10 23:44:37   S_ERR  [middleware] [lua_run] Failed: [string \"INTERNAL - Package Lua Implementation\"]:16: Error on calling method \\'Package_S:LoadFile()\\'. File \\'Shared/Sandbox.lua\\' not found! Tried:\\n\\t\\t\\'Packages/middleware/Shared/Shared/Sandbox.lua\\',\\n\\t\\t\\'Packages/middleware/Server/Shared/Sandbox.lua\\',\\n\\t\\t\\'Packages/middleware/Shared/Sandbox.lua\\',\\n\\t\\t\\'Packages/Shared/Sandbox.lua\\'\\n\\t- [1] [middleware/Shared/Commands.lua]:83: in field \\'Output\\'\\n\\t- [2] [middleware/Shared/Commands.lua]:100: in field \\'Error\\'\\n\\t- [3] [middleware/Server/Diagnostics.lua]:47: in local \\'handler\\'\\n\\t- [4] [middleware/Shared/Commands.lua]:131: in function <[string \"middleware/Shared/Commands.lua\"]:121>\\n\\t- [5] [middleware/Shared/Commands.lua]:133: in field \\'RunCommand\\'\\n\\t- [6] [middleware/Server/Commands.lua]:40: in function <[string \"middleware/Server/Commands.lua\"]:21>\\n2026-10-10 23:44:37  SCRIPT  [middleware] COMMAND_END 256b0fd772a1b758b9f9a01177608185 {\"code\":\"LUA_COMPILE_ERROR\",\"command\":\"lua_run\",\"error\":\"[lua_run] Failed: [string \\\\\"INTERNAL - Package Lua Implementation\\\\\"]:16: Error on calling method \\'Package_S:LoadFile()\\'. File \\'Shared/Sandbox.lua\\' not found! Tried:\\\\n\\\\t\\\\t\\'Packages/middleware/Shared/Shared/Sandbox.lua\\',\\\\n\\\\t\\\\t\\'Packages/middleware/Server/Shared/Sandbox.lua\\',\\\\n\\\\t\\\\t\\'Packages/middleware/Shared/Sandbox.lua\\',\\\\n\\\\t\\\\t\\'Packages/Shared/Sandbox.lua\\'\",\"id\":\"256b0fd772a1b758b9f9a01177608185\",\"ok\":false,\"output\":\"[lua_run] Executing: return Package.GetName(), Package.Require(\\\\\"Shared/Sandbox.lua\\\\\") ~= nil\\\\n[lua_run] Failed: [string \\\\\"INTERNAL - Package Lua Implementation\\\\\"]:16: Error on calling method \\'Package_S:LoadFile()\\'. File \\'Shared/Sandbox.lua\\' not found! Tried:\\\\n\\\\t\\\\t\\'Packages/middleware/Shared/Shared/Sandbox.lua\\',\\\\n\\\\t\\\\t\\'Packages/middleware/Server/Shared/Sandbox.lua\\',\\\\n\\\\t\\\\t\\'Packages/middleware/Shared/Sandbox.lua\\',\\\\n\\\\t\\\\t\\'Packages/Shared/Sandbox.lua\\'\",\"status\":\"failed\",\"truncated\":false}\\n', 'status': 'failed', 'report': {'code': 'LUA_COMPILE_ERROR', 'command': 'lua_run', 'error': '[lua_run] Failed: [string \"INTERNAL - Package Lua Implementation\"]:16: Error on calling method \\'Package_S:LoadFile()\\'. File \\'Shared/Sandbox.lua\\' not found! Tried:\\n\\t\\t\\'Packages/middleware/Shared/Shared/Sandbox.lua\\',\\n\\t\\t\\'Packages/middleware/Server/Shared/Sandbox.lua\\',\\n\\t\\t\\'Packages/middleware/Shared/Sandbox.lua\\',\\n\\t\\t\\'Packages/Shared/Sandbox.lua\\'', 'id': '256b0fd772a1b758b9f9a01177608185', 'ok': False, 'output': '[lua_run] Executing: return Package.GetName(), Package.Require(\"Shared/Sandbox.lua\") ~= nil\\n[lua_run] Failed: [string \"INTERNAL - Package Lua Implementation\"]:16: Error on calling method \\'Package_S:LoadFile()\\'. File \\'Shared/Sandbox.lua\\' not found! Tried:\\n\\t\\t\\'Packages/middleware/Shared/Shared/Sandbox.lua\\',\\n\\t\\t\\'Packages/middleware/Server/Shared/Sandbox.lua\\',\\n\\t\\t\\'Packages/middleware/Shared/Sandbox.lua\\',\\n\\t\\t\\'Packages/Shared/Sandbox.lua\\'', 'status': 'failed', 'truncated': False}}\n"
+}
