@@ -13,6 +13,20 @@ from support import SandboxTestCase
 
 
 class RuntimeTests(SandboxTestCase):
+    def test_server_e2e_waits_for_response_after_command_echo(self):
+        import server_e2e
+
+        def execute(command, **options):
+            print("CONSOLE: 'players'.")
+            if options.get('wait_for') == 'There is no Player connected':
+                print('There is no Player connected.')
+            return True
+
+        with patch('server.execute_command', side_effect=execute):
+            ok, output = server_e2e.exec_command('players', wait_for='There is no Player connected')
+        self.assertTrue(ok)
+        self.assertIn('There is no Player connected', output)
+
     def test_native_console_helpers_are_hidden(self):
         with patch('runtime.os.name', 'nt'):
             self.assertEqual(runtime.hidden_process_options(), {'creationflags': 0x08000000})

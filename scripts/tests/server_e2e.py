@@ -68,11 +68,11 @@ def cleanup():
         server.stop_server()
 
 
-def exec_command(command_str):
+def exec_command(command_str, *, wait_for):
     """Runs server.execute_command and returns (ok, captured output)."""
     buf = io.StringIO()
     with redirect_stdout(buf):
-        ok = server.execute_command(command_str)
+        ok = server.execute_command(command_str, wait_for=wait_for, wait_timeout=15)
     return ok, buf.getvalue()
 
 
@@ -185,8 +185,9 @@ def main():
                 check("cross-invocation instance discovery", result.returncode == 0 and pid in result.stdout,
                       result.stdout.strip()[:200])
                 result = subprocess.run([sys.executable, runner_path, "--workspace", workspace_path,
-                                         "exec", "players"], cwd=other_directory,
-                                        capture_output=True, text=True, timeout=15)
+                                         "exec", "players", "--wait-for", "There is no Player connected",
+                                         "--timeout", "15"], cwd=other_directory,
+                                        capture_output=True, text=True, timeout=20)
                 check("cross-invocation authenticated exec", result.returncode == 0 and "There is no Player connected" in result.stdout,
                       result.stdout.strip()[:200])
                 result = subprocess.run([sys.executable, runner_path, "--workspace", workspace_path,
@@ -196,12 +197,12 @@ def main():
                       result.stdout.strip()[:200])
 
             print("[5/6] Executing built-in console commands via IPC...")
-            ok, output = exec_command("players")
+            ok, output = exec_command("players", wait_for="There is no Player connected")
             check("server exec (players)", ok, output.strip()[:200])
             check("players reports no connected players", "There is no Player connected" in output, output.strip()[:200])
 
             marker = f"server-e2e-marker-{int(time.time())}"
-            ok, output = exec_command(f"chat {marker}")
+            ok, output = exec_command(f"chat {marker}", wait_for=f"CONSOLE: {marker}")
             check("server exec (chat)", ok, output.strip()[:200])
             marker_found = marker in output
             if not marker_found:
@@ -211,7 +212,7 @@ def main():
                         marker_found = marker in f.read()
             check("chat marker in server log", marker_found)
 
-            ok, output = exec_command("log_level 2")
+            ok, output = exec_command("log_level 2", wait_for="The log level has been changed")
             check("server exec (log_level 2)", ok, output.strip()[:200])
             check("log_level change confirmed", "The log level has been changed" in output, output.strip()[:200])
 
