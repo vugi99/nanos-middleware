@@ -294,6 +294,15 @@ def handle_request(request):
         raise ValueError("Expected bounded list of client PIDs")
     if request.get("action") not in ("list", "capture"):
         raise ValueError("Unsupported action")
+    if request.get('identities') is not None:
+        import client_processes
+        entries = request['identities']
+        snapshot = client_processes.snapshot()
+        if not isinstance(entries, list) or any(not any(
+            isinstance(entry, dict) and entry.get('pid') == pid and
+            client_processes.matches(entry, snapshot) is True for entry in entries
+        ) for pid in roots):
+            raise ValueError('Client process identity changed or unavailable; capture refused')
     windows = scoped_windows(roots)
     if request["action"] == "list":
         return windows

@@ -16,7 +16,6 @@ import csv
 import io
 import json
 import os
-import re
 import secrets
 import shlex
 import signal
@@ -27,11 +26,14 @@ import time
 import uuid
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import runtime
+from nanos_middleware.console import (  # noqa: E402
+    LUA_COMMAND_HEADER as LUA_COMMAND_HEADER,
+)
+from nanos_middleware.console import format_console_command
 
 SIGKILL = getattr(signal, "SIGKILL", 9)
-if not hasattr(signal, "SIGKILL"):
-    signal.SIGKILL = SIGKILL
 
 SERVER_SCRIPT_LINUX = "NanosWorldServer.sh"
 SERVER_BIN_LINUX = "NanosWorldServer"
@@ -40,7 +42,7 @@ SERVER_EXE_WIN = "NanosWorldServer.exe"
 PID_FILE = os.path.join(".logs", "server.pid")
 STATE_FILE = os.path.join(".logs", "server_state.json")
 TOKEN_FILE = os.path.join(".logs", ".server_token")
-CMD_PORT = 28888
+CMD_PORT = int(os.environ.get("NANOS_MIDDLEWARE_IPC_PORT", "28888"))
 
 def is_wsl():
     if sys.platform == "win32":
@@ -559,30 +561,6 @@ def _log_daemon_error(message):
     except Exception:
         pass
 
-# Only execution headers need recognition; console commands are registered dynamically.
-LUA_COMMAND_HEADER = re.compile(
-    r"\A[ \t]*(lua_run|client_lua_run(?:[ \t]+\d+)?|package[ \t]+run[ \t]+[^\s]+)"
-    r"(?=[ \t\r\n]|\Z)[ \t]*(?:\r\n|\r|\n)?"
-)
-
-
-def format_console_command(command: str) -> str:
-    """Encode a multiline Lua request as one console line, preserving its source.
-
-    A Lua header owns the entire remaining request. Ordinary console batches
-    stay line-oriented; send Lua scripts and other commands in separate requests.
-    """
-    if "\n" not in command and "\r" not in command:
-        return command.strip()
-    match = LUA_COMMAND_HEADER.match(command)
-    if not match:
-        return command.strip()
-    source = command[match.end():]
-    # Lua decimal escapes are byte-based and at most three digits. Fixed width
-    # preserves UTF-8, all literal delimiters, and physical line endings verbatim.
-    encoded = "".join(f"\\{byte:03d}" for byte in source.encode("utf-8"))
-    return f'{match.group(1)} return assert(load("{encoded}", "=middleware", "t", _ENV))()'
-
 
 def execute_command(command_str, wait_for=None, wait_timeout=120, ipc_timeout=5.0,
                     wait_for_file=None, wait_for_file_max_age=None, verbose=False):
@@ -755,8 +733,14 @@ def wait_ipc_ready(token, timeout=10):
     return False
 
 
-def start_server(timeout=300, offline=False, exe_path=None, port=None, custom_settings=None, extra_args=""):
+def start_server(timeout=300, offline=False, exe_path=None, port=None, custom_settings=None, extra_args="", max_memory_mb=1024):
     """Enforces single instance, starts NanosWorldServer with IPC stdin daemon and optional port/settings/extra arguments."""
+    from nanos_middleware.memory import validate_limit
+
+    validate_limit(max_memory_mb)
+    if max_memory_mb != 1024:
+        print("Error: Memory limit overrides require the standalone runtime adapter.")
+        return False
     ensure_logs_dir()
     stop_server()
     if find_running_server_pids():

@@ -16,6 +16,29 @@ from support import SandboxTestCase
 
 
 class WindowCaptureTests(SandboxTestCase):
+    def test_runtime_records_use_shipping_identity_for_capture(self):
+        record = {'pid': 42, 'identity': 'creation', 'run_id': 'abc', 'verified_tree': True,
+                  'processes': [{'pid': 41, 'identity': 'launcher', 'executable': 'launcher.exe'},
+                                {'pid': 42, 'identity': 'creation', 'executable': 'shipping.exe'}]}
+        with patch('client.load_clients_state', return_value=[record]):
+            converted = capture._tracked_clients()[0]
+        self.assertEqual(converted['identity'], {'created': 'creation', 'executable': 'shipping.exe'})
+        self.assertEqual(converted['launch_marker'], '-nanos-session-abc')
+        self.assertEqual(record['identity'], 'creation')
+        with patch('client.load_clients_state', return_value=[dict(record, tree_uncertain=True)]):
+            with self.assertRaises(capture.CaptureError):
+                capture._tracked_clients()
+
+    def test_native_capture_refuses_reused_runtime_pid(self):
+        entry = {'pid': 42, 'identity': {'created': 'old', 'executable': 'shipping.exe'},
+                 'launch_marker': '-nanos-session-abc'}
+        current = {'pid': 42, 'created': 'new', 'executable': 'shipping.exe', 'command': '-nanos-session-abc'}
+        with patch('client_processes.snapshot', return_value={42: current}), \
+                patch.object(host, 'scoped_windows') as windows:
+            with self.assertRaisesRegex(ValueError, 'identity'):
+                host.handle_request({'action': 'list', 'roots': [42], 'identities': [entry]})
+        windows.assert_not_called()
+
     def test_descendants_are_scoped_and_root_must_be_launcher(self):
         processes = [{"pid": 1, "parent": 0, "name": "NanosWorld.exe"},
                      {"pid": 2, "parent": 1, "name": "NanosWorld-Win64-Shipping.exe"},

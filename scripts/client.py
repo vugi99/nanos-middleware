@@ -635,12 +635,10 @@ def clear_client_cache(package_name=None, all_packages=False):
         print("Note: the client must have been run at least once on this machine.")
         return False
 
-    running = find_running_client_pids()
-    if running:
-        print("Warning: the following client processes are running and may re-lock or rewrite the cache:")
-        for pid in running:
-            print(f"  - PID {pid}")
-        print("Prefer `runner.py client stop` before clearing the cache.")
+    active = find_running_client_pids()
+    if active is None or active:
+        print("Error: Cannot clear shared caches while clients are active or host inspection is unavailable.")
+        return False
 
     targets = []
     if all_packages:

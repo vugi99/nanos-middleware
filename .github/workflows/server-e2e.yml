@@ -2,12 +2,19 @@ name: Server E2E Tests
 
 on:
   push:
+    branches: [main, master]
     paths:
       - "scripts/**"
+      - "nanos_middleware/**"
+      - "tests/**"
+      - "pyproject.toml"
       - ".github/workflows/**"
   pull_request:
     paths:
       - "scripts/**"
+      - "nanos_middleware/**"
+      - "tests/**"
+      - "pyproject.toml"
       - ".github/workflows/**"
   workflow_dispatch:
 

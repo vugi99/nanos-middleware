@@ -13,6 +13,20 @@ from support import SandboxTestCase
 
 
 class RuntimeTests(SandboxTestCase):
+    def test_server_e2e_waits_for_response_after_command_echo(self):
+        import server_e2e
+
+        def execute(command, **options):
+            print("CONSOLE: 'players'.")
+            if options.get('wait_for') == 'There is no Player connected':
+                print('There is no Player connected.')
+            return True
+
+        with patch('server.execute_command', side_effect=execute):
+            ok, output = server_e2e.exec_command('players', wait_for='There is no Player connected')
+        self.assertTrue(ok)
+        self.assertIn('There is no Player connected', output)
+
     def test_native_console_helpers_are_hidden(self):
         with patch('runtime.os.name', 'nt'):
             self.assertEqual(runtime.hidden_process_options(), {'creationflags': 0x08000000})
@@ -69,16 +83,17 @@ class RuntimeTests(SandboxTestCase):
         try:
             start = command('server', 'start', '--timeout', '0')
             self.assertEqual(start.returncode, 0, start.stdout + start.stderr)
-            state = runtime.read_state()
-            self.assertTrue(state['instance_id'])
-            self.assertEqual(state['owner']['workspace'], str(root))
+            import json
+            state = json.loads((root / '.logs/standalone/runtime_server.json').read_text())
+            self.assertTrue(state['run_id'])
+            self.assertEqual(state['root'], str(root))
             status = command('server', 'status', cwd=nested)
-            self.assertIn(state['instance_id'], status.stdout)
+            self.assertIn(str(state['pid']), status.stdout)
             result = command('--workspace', str(root), 'exec', 'cross-invocation-fixture', cwd='/tmp')
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn('[stub-echo] cross-invocation-fixture', result.stdout)
         finally:
-            server.stop_server()
+            command('server', 'stop')
 
     def test_force_port_recovery_excludes_unrelated_listener(self):
         import io
@@ -146,7 +161,10 @@ class RuntimeTests(SandboxTestCase):
         script = Path('NanosWorldServer.sh')
         script.write_text(script.read_text().replace('echo "[stub-echo] $line"', 'echo "[stub-echo] $line"\n        if [ "$line" = "write-report" ]; then echo "done" > completion.json; fi'))
         try:
-            self.assertTrue(server.start_server(timeout=0))
+            start = subprocess.run([sys.executable, str(Path(SCRIPTS_DIR, 'runner.py')),
+                '--workspace', str(Path.cwd()), 'server', 'start', '--timeout', '0'],
+                capture_output=True, text=True, timeout=10)
+            self.assertEqual(start.returncode, 0, start.stdout + start.stderr)
             result = subprocess.run([sys.executable, str(Path(SCRIPTS_DIR, 'runner.py')),
                 '--workspace', str(Path.cwd()), 'exec', 'write-report', '--wait-for-file', 'completion.json',
                 '--timeout', '2'], capture_output=True, text=True, timeout=10)
@@ -161,7 +179,8 @@ class RuntimeTests(SandboxTestCase):
             self.assertIn('[stub-echo] no-report', result.stdout)
             self.assertNotIn('[stub-echo] write-report', result.stdout)
         finally:
-            server.stop_server()
+            subprocess.run([sys.executable, str(Path(SCRIPTS_DIR, 'runner.py')),
+                '--workspace', str(Path.cwd()), 'server', 'stop'], capture_output=True, timeout=10)
 
     @unittest.skipIf(sys.platform == "win32", "POSIX process fixture")
     def test_timeout_watcher_survives_starting_shell(self):

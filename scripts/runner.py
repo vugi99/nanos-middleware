@@ -89,7 +89,7 @@ def run_session(workspace, input_stream=None):
             break
 
 
-def resolve_command_input(cmd_args, file_path=None, force_lua=False):
+def resolve_command_input(cmd_args, file_path=None, force_lua=False, raw_source=False):
     """Resolves and combines command arguments, optional script file, and stdin input."""
     if file_path and cmd_args and cmd_args[-1] == "-":
         raise ValueError("--file and stdin input cannot be combined")
@@ -113,7 +113,8 @@ def resolve_command_input(cmd_args, file_path=None, force_lua=False):
     else:
         command_str = ""
 
-    if force_lua or (file_path and file_path.lower().endswith(".lua")):
+    if not raw_source and (
+        force_lua or (file_path and file_path.lower().endswith(".lua"))):
         has_external_source = file_path or (cmd_args and cmd_args[-1] == "-")
         has_explicit_header = has_external_source and cmd_args != ["-"] and server.LUA_COMMAND_HEADER.match(" ".join(cmd_args))
         if not has_explicit_header:
@@ -159,6 +160,12 @@ def main(argv=None):
     
     server_start = server_sub.add_parser("start", help="Start NanosWorldServer")
     server_start.add_argument("--timeout", type=int, default=300, help="Auto-stop timeout in seconds (default: 300)")
+    server_start.add_argument(
+        "--max-memory-mb",
+        type=int,
+        default=1024,
+        help="Owned server-tree memory budget in MiB (default: 1024; 0: unlimited)",
+    )
     server_start.add_argument("--offline", action="store_true", help="Enable offline mode (--offline)")
     server_start.add_argument("--exe", type=str, default=None, help="Custom path to server executable or script (NanosWorldServer.sh or NanosWorldServer.exe)")
     server_start.add_argument("--port", "-p", type=int, default=None, help="Server UDP port override (e.g. 7020, passes '--port <port>' to NanosWorldServer)")
@@ -193,9 +200,47 @@ def main(argv=None):
     exec_parser.add_argument("--wait-for-file-max-age", type=float, help="Maximum age in seconds for the completion file")
     exec_parser.add_argument("--timeout", type=int, default=120, help="Timeout in seconds for --wait-for (default: 120)")
 
+    for command_parser in (exec_parser, server_exec):
+        command_parser.add_argument('--no-fail-fast', dest='fail_fast', action='store_false',
+                                    help='Keep waiting through native Lua compile errors from expected fixtures')
+        command_parser.add_argument('--require-outcome', dest='required_outcome',
+                                    help='Require outcome=VALUE on the matched --wait-for line; other or missing outcomes fail')
+
+    # Lua evaluation always uses the correlated diagnostics route, even for one line.
+    for parent in (subparsers, server_sub):
+        evaluation = parent.add_parser("eval", help="Evaluate raw Lua source")
+        evaluation.add_argument("cmd", nargs="*")
+        evaluation.add_argument("--file", "-f")
+        evaluation.add_argument(
+            "--client",
+            action="store_const",
+            const="all",
+            help="Evaluate on all ready clients",
+        )
+        evaluation.add_argument(
+            "--player", dest="client", help="Evaluate on this player ID"
+        )
+        evaluation.add_argument("--wait-for")
+        evaluation.add_argument("--wait-for-file")
+        evaluation.add_argument("--wait-for-file-max-age", type=float)
+        evaluation.add_argument("--timeout", type=int, default=120)
+        evaluation.add_argument("--verbose", action="store_true")
+        evaluation.set_defaults(lua=True)
+
     # --- Client Subcommands ---
     client_parser = subparsers.add_parser("client", help="Client management")
     client_sub = client_parser.add_subparsers(dest="action", help="Client action")
+
+    client_eval = client_sub.add_parser("eval", help="Evaluate Lua on ready clients")
+    client_eval.add_argument("cmd", nargs="*")
+    client_eval.add_argument("--file", "-f")
+    client_eval.add_argument("--player", dest="client", default="all")
+    client_eval.add_argument("--wait-for")
+    client_eval.add_argument("--wait-for-file")
+    client_eval.add_argument("--wait-for-file-max-age", type=float)
+    client_eval.add_argument("--timeout", type=int, default=120)
+    client_eval.add_argument("--verbose", action="store_true")
+    client_eval.set_defaults(lua=True)
 
     client_start = client_sub.add_parser("start", help="Start NanosWorld client(s)")
     client_start.add_argument("--connect", type=str, default="127.0.0.1:7777", help="Server address to join (default: 127.0.0.1:7777)")
@@ -308,6 +353,10 @@ def main(argv=None):
     except ValueError as exc:
         parser.error(str(exc))
 
+    if __name__ == "__main__":
+        from standalone import install
+        install()
+
     if args.component == 'host':
         try:
             if args.action == 'start':
@@ -357,6 +406,45 @@ def main(argv=None):
             sys.exit(1)
         return
 
+    is_eval = (
+        args.component == "eval"
+        or getattr(args, "action", None) == "eval"
+        and args.component in ("server", "client")
+    )
+    if is_eval:
+        try:
+            source = resolve_command_input(
+                args.cmd, file_path=args.file, raw_source=True
+            )
+            target = args.client
+            if (
+                target is not None
+                and target != "all"
+                and (not str(target).isdigit() or int(target) < 1)
+            ):
+                raise ValueError("Client target must be a positive player ID or all")
+            command = (
+                "client_lua_run " + str(target) + " "
+                if target is not None
+                else "lua_run "
+            ) + source
+            if args.wait_for and args.wait_for_file:
+                raise ValueError("Choose --wait-for or --wait-for-file")
+            if args.wait_for_file_max_age is not None and not args.wait_for_file:
+                raise ValueError("--wait-for-file-max-age requires --wait-for-file")
+        except (OSError, UnicodeError, ValueError) as error:
+            parser.error(str(error))
+        if not server.execute_command(
+            command,
+            wait_for=args.wait_for,
+            wait_timeout=args.timeout,
+            wait_for_file=args.wait_for_file,
+            wait_for_file_max_age=args.wait_for_file_max_age,
+            verbose=args.verbose,
+        ):
+            sys.exit(1)
+        return
+
     if args.component == "server":
         if args.action == "start":
             started = server.start_server(
@@ -366,6 +454,7 @@ def main(argv=None):
                 port=args.port,
                 custom_settings=args.custom_settings,
                 extra_args=args.extra_args,
+                max_memory_mb=args.max_memory_mb,
             )
             if not started:
                 sys.exit(1)
@@ -377,6 +466,12 @@ def main(argv=None):
             except (OSError, UnicodeError, ValueError) as error:
                 server_exec.error(str(error))
             execute_options = {"wait_for": args.wait_for, "wait_timeout": args.timeout}
+            if not args.fail_fast:
+                execute_options["fail_fast"] = False
+            if args.required_outcome is not None:
+                if not args.wait_for:
+                    server_exec.error("--require-outcome requires --wait-for")
+                execute_options["required_outcome"] = args.required_outcome
             if args.verbose:
                 execute_options["verbose"] = True
             if args.wait_for_file:
@@ -404,6 +499,12 @@ def main(argv=None):
         except (OSError, UnicodeError, ValueError) as error:
             exec_parser.error(str(error))
         execute_options = {"wait_for": args.wait_for, "wait_timeout": args.timeout}
+        if not args.fail_fast:
+            execute_options["fail_fast"] = False
+        if args.required_outcome is not None:
+            if not args.wait_for:
+                exec_parser.error("--require-outcome requires --wait-for")
+            execute_options["required_outcome"] = args.required_outcome
         if args.verbose:
             execute_options["verbose"] = True
         if args.wait_for_file:
@@ -434,7 +535,8 @@ def main(argv=None):
         elif args.action == "status":
             client.client_status(verbose=args.verbose)
         elif args.action == "cache-clear":
-            client.clear_client_cache(package_name=args.package, all_packages=args.all)
+            if not client.clear_client_cache(package_name=args.package, all_packages=args.all):
+                sys.exit(1)
         else:
             client_parser.print_help()
 

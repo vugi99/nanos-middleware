@@ -1,0 +1,354 @@
+"""Compatibility adapter: runner commands use one explicit local runtime context."""
+
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from nanos_middleware import Runtime, RuntimeContext
+
+
+def install():
+    import client
+    import read_logs
+    import server
+    import signals
+    import webui
+
+    # Standalone state is deliberately separate from manager records.
+    root = Path.cwd()
+    context_name = client.client_context()
+    state_dir = (
+        root
+        / ".logs"
+        / ("standalone" if context_name == "standalone" else "contexts/" + context_name)
+    )
+    bridge_dir = (
+        root / ".logs/windows-host"
+        if (root / ".logs/windows-host/host.json").is_file()
+        else None
+    )
+
+    class LazyRuntime:
+        def __init__(self):
+            self.value = None
+
+        def __getattr__(self, name):
+            if self.value is None:
+                self.value = Runtime(
+                    RuntimeContext(root, state_dir, windows_host_dir=bridge_dir)
+                )
+            return getattr(self.value, name)
+
+    runtime = LazyRuntime()
+
+    def start(
+        timeout=300,
+        offline=False,
+        exe_path=None,
+        port=None,
+        custom_settings=None,
+        extra_args="",
+        max_memory_mb=1024,
+    ):
+        try:
+            from nanos_middleware.memory import validate_limit
+
+            validate_limit(max_memory_mb)
+            runtime.stop_server()
+            exe = Path(server.to_wsl_path(exe_path)) if exe_path else None
+            launch_runtime = Runtime(
+                RuntimeContext(root, runtime.context.state_dir, server_executable=exe)
+            )
+            record = launch_runtime.start_server(
+                offline, timeout, port, extra_args, custom_settings, max_memory_mb
+            )
+            print(f"Started owned server PID {record['pid']} (timeout {timeout}s)")
+            return True
+        except Exception as exc:
+            print(f"Error: {exc}")
+            return False
+
+    def stop(force=False, target_pid=None, kill=False, stale_session=False):
+        try:
+            if stale_session:
+                raise ValueError(
+                    "Explicit runtimes have no retained control session to kill; use owned runtime recovery"
+                )
+            record = runtime.owned_server()
+            if target_pid is not None and (
+                not record or record.get("pid") != target_pid
+            ):
+                raise ValueError("PID is not owned by this standalone context")
+            runtime.stop_server(kill=kill)
+            print("Owned standalone server stopped.")
+            return True
+        except Exception as exc:
+            print(f"Error: {exc}")
+            return False
+
+    def execute(
+        command_str,
+        wait_for=None,
+        wait_timeout=120,
+        ipc_timeout=5,
+        wait_for_file=None,
+        wait_for_file_max_age=None,
+        verbose=False,
+        fail_fast=True,
+        required_outcome=None,
+    ):
+        cursor = None
+        try:
+            if wait_for and wait_for_file:
+                raise ValueError("Choose --wait-for or --wait-for-file")
+            if required_outcome is not None and not wait_for:
+                raise ValueError("required_outcome requires --wait-for")
+            initial_stamp = (
+                read_logs.file_stamp(wait_for_file) if wait_for_file else None
+            )
+            from nanos_middleware.commands import diagnostic_request
+
+            if diagnostic_request(command_str) is not None:
+                result = runtime.execute_report(
+                    command_str,
+                    wait_for=wait_for,
+                    timeout=wait_timeout,
+                    verbose=verbose,
+                    fail_fast=fail_fast,
+                    required_outcome=required_outcome,
+                )
+                cursor = result["cursor"]
+                if result["status"] == "failed":
+                    print(result["output"])
+                    return False
+            else:
+                cursor = runtime.execute(command_str, verbose=verbose)
+            if wait_for and diagnostic_request(command_str) is None:
+                runtime.wait(
+                    "pattern",
+                    cursor=cursor,
+                    timeout=wait_timeout,
+                    pattern=wait_for,
+                    fail_fast=fail_fast,
+                    required_outcome=required_outcome,
+                )
+            elif wait_for_file:
+                from nanos_middleware.commands import compilation_failure
+
+                deadline = time.monotonic() + wait_timeout
+                while True:
+                    error = (
+                        compilation_failure(runtime.logs(cursor)) if fail_fast else None
+                    )
+                    if error:
+                        raise RuntimeError(
+                            "LUA_COMPILE_ERROR (observed after command): " + error
+                        )
+                    record = runtime.owned_server()
+                    if record and record.get("memory_failure"):
+                        raise RuntimeError(
+                            "SERVER_MEMORY_LIMIT_EXCEEDED: "
+                            + str(record["memory_failure"])
+                        )
+                    matched, filename = read_logs.wait_for_file(
+                        wait_for_file, 0, initial_stamp, wait_for_file_max_age
+                    )
+                    if matched or time.monotonic() >= deadline:
+                        break
+                    if runtime.process_status(record) != "alive":
+                        raise RuntimeError(
+                            "Target server exited while waiting for completion file"
+                        )
+                    time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+                if not matched:
+                    raise TimeoutError(
+                        f"Timed out waiting for completion file: {wait_for_file}"
+                    )
+                print(f"[wait-for-file] File created/updated: {filename}")
+            else:
+                # Bound waiting for actual output rather than boot-time sleeps.
+                deadline = time.monotonic() + 1
+                while not runtime.logs(cursor) and time.monotonic() < deadline:
+                    if runtime.process_status(runtime.owned_server()) != "alive":
+                        break
+                    time.sleep(0.02)
+            print(runtime.logs(cursor) or f"[Command sent: {command_str}]")
+            return True
+        except Exception as exc:
+            print(f"Error: {exc}")
+            if cursor:
+                print("Log output after command issue:")
+                print(runtime.logs(cursor))
+            return False
+
+    def status():
+        record = runtime.owned_server()
+        state = runtime.process_status(record) if record else "dead"
+        text = (
+            "RUNNING"
+            if state == "alive"
+            else "STOPPED"
+            if state == "dead"
+            else "UNKNOWN"
+        )
+        print(
+            f"Status: {text}"
+            + (f" (PID: {record['pid']})" if record and record.get("pid") else "")
+        )
+        if record and record.get("memory"):
+            print("Memory: " + json.dumps(record["memory"]))
+        if record and record.get("memory_failure"):
+            print(
+                "SERVER_MEMORY_LIMIT_EXCEEDED: " + json.dumps(record["memory_failure"])
+            )
+        if record and record.get("timeout") and state == "alive":
+            print(
+                f"Auto-Stop in: {max(0, int(record['spawn_time'] + record['timeout'] - time.time()))}s"
+            )
+        return state == "alive"
+
+    def collect():
+        record = runtime.owned_server() or {}
+        path = record.get("log")
+        snapshot = {
+            "generated_at": time.time(),
+            "log_path": path,
+            "server_started_at": None,
+            "steam_connected_at": None,
+            "clients_connected_at": None,
+            "clients_ready_at": None,
+            "last_connected_player": None,
+        }
+        if path:
+            snapshot.update(signals.parse_signals(path))
+        snapshot.update(runtime.signals())
+        snapshot["clients_ready_total"] = snapshot["client_ready_events"]
+        snapshot["offline_mode"] = bool((runtime.owned_server() or {}).get("offline"))
+        snapshot["server_running"] = snapshot["process_status"] == "alive"
+        signals.ensure_logs_dir()
+        Path(signals.SIGNALS_FILE).write_text(json.dumps(snapshot))
+        return snapshot
+
+    def wait(flags, count, timeout):
+        selected = [name for name, enabled in flags.items() if enabled]
+        if not selected:
+            print("Specify a signal condition")
+            return 2
+        try:
+            deadline = time.monotonic() + timeout
+            for name in selected:
+                runtime.wait(
+                    name, count=count, timeout=max(0, deadline - time.monotonic())
+                )
+            print(signals.format_state(collect()))
+            return 0
+        except Exception as exc:
+            print(f"Error: {exc}")
+            return 1
+
+    def start_clients(
+        connect="127.0.0.1:7777",
+        light=True,
+        count=1,
+        client_path=None,
+        timeout=600,
+        extra_args="",
+        skip_steam_check=False,
+    ):
+        try:
+            port = int(connect.rpartition(":")[2])
+            exe = Path(client.to_wsl_path(client_path)) if client_path else None
+            client_runtime = Runtime(
+                RuntimeContext(
+                    root,
+                    runtime.context.state_dir,
+                    client_executable=exe,
+                    windows_host_dir=root / ".logs/windows-host"
+                    if (root / ".logs/windows-host/host.json").is_file()
+                    else None,
+                )
+            )
+            records = client_runtime.start_clients(
+                count,
+                port,
+                light,
+                timeout,
+                connect,
+                client.split_windows_args(extra_args),
+                skip_steam_check=skip_steam_check,
+            )
+            print(f"Started owned clients: {[record['pid'] for record in records]}")
+            return True
+        except Exception as exc:
+            print(f"Error: {exc}")
+            return False
+
+    def stop_clients(target_pid=None):
+        try:
+            records = runtime.owned_clients()
+            if target_pid is not None:
+                records = [
+                    record for record in records if record.get("pid") == target_pid
+                ]
+                if not records:
+                    raise ValueError("PID is not owned by this standalone context")
+            runtime.stop_clients(records)
+            print("Owned standalone clients stopped.")
+            return True
+        except Exception as exc:
+            print(f"Error: {exc}")
+            return False
+
+    def client_status(verbose=False):
+        records = runtime.owned_clients()
+        if not records:
+            print("No owned standalone clients.")
+        for record in records:
+            print(
+                f"PID: {record.get('pid', 'unknown')} Status: {runtime.process_status(record)} Connect: {record.get('connect')}"
+            )
+        return any(runtime.process_status(record) == "alive" for record in records)
+
+    def log_path(fallback_latest=True):
+        record = runtime.owned_server()
+        return (
+            (record["log"], "owned standalone output")
+            if record and record.get("log")
+            else (None, "No standalone log")
+        )
+
+    def current_log():
+        record = runtime.owned_server()
+        if (
+            not record
+            or runtime.process_status(record) != "alive"
+            or not Path(record["log"]).is_file()
+        ):
+            raise RuntimeError(
+                "No current-session server output; start server with runner.py"
+            )
+        return Path(record["log"])
+
+    webui.current_log = current_log
+    server.find_running_server_pids = lambda: (
+        [r["pid"]]
+        if (r := runtime.owned_server()) and runtime.process_status(r) == "alive"
+        else []
+    )
+    server.start_server, server.stop_server = start, stop
+    server.execute_command, server.server_status = execute, status
+    signals.collect_signals, signals.wait_for = collect, wait
+    signals.is_server_running = lambda: (
+        runtime.process_status(runtime.owned_server()) == "alive"
+    )
+    signals.get_session_log_path = log_path
+    client.start_client, client.stop_clients, client.client_status = (
+        start_clients,
+        stop_clients,
+        client_status,
+    )
+    client.load_clients_state = lambda: runtime.owned_clients()
+    read_logs.get_server_log_path = log_path
+    return runtime

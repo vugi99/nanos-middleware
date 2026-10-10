@@ -1,0 +1,92 @@
+"""Correlated middleware diagnostics without shell-style rewriting of Lua source."""
+
+import json
+import re
+import secrets
+
+DIAGNOSTICS = frozenset(
+    {
+        "lua_run",
+        "client_lua_run",
+        "dump_table",
+        "dump_special",
+        "list_players",
+        "list_entities",
+        "server_stats",
+        "list_packages",
+    }
+)
+
+
+def diagnostic_request(command):
+    if not isinstance(command, str) or not command.strip():
+        raise ValueError("Command must be nonempty text")
+    parts = command.strip().split(None, 1)
+    name = parts[0]
+    if name not in DIAGNOSTICS:
+        return None
+    source = parts[1] if len(parts) == 2 else ""
+    args = [source] if source else []
+    if name == "client_lua_run" and source:
+        target = source.split(None, 1)
+        if target[0] == "all" or target[0].isdigit():
+            args = [target[0], target[1] if len(target) == 2 else ""]
+    if sum(len(value.encode("utf-8")) for value in args) > 8192:
+        raise ValueError("Middleware diagnostic arguments exceed 8192 bytes")
+    return {"id": secrets.token_hex(16), "command": name, "args": args}
+
+
+def parse_report(output, request):
+    output = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", output)
+    for line in output.splitlines():
+        match = re.search(
+            r"COMMAND_END " + re.escape(request["id"]) + r" (\{.*\})$", line
+        )
+        if not match:
+            continue
+        result = json.loads(match[1])
+        if not isinstance(result, dict):
+            raise ValueError("Middleware result must be a JSON object")
+        if (
+            result.get("id") != request["id"]
+            or result.get("command") != request["command"]
+            or type(result.get("ok")) is not bool
+            or result.get("status") != ("completed" if result["ok"] else "failed")
+        ):
+            raise ValueError("Invalid correlated middleware command result")
+        return result
+    raise ValueError("Middleware completion signal has no matching result")
+
+
+def compilation_failure(output):
+    """Fresh native parse errors are observed failures, not correlated verdicts."""
+    output = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", output)
+    active = set()
+    for line in output.splitlines():
+        begin = re.search(r"COMMAND_BEGIN ([a-f0-9]{32}) ", line)
+        end = re.search(r"COMMAND_END ([a-f0-9]{32}) ", line)
+        if begin:
+            active.add(begin[1])
+            continue
+        if end:
+            active.discard(end[1])
+            continue
+        if active:
+            continue
+        if re.search(r"\b(?:PASS|ok)\b", line, re.I):
+            continue
+        if "CONSOLE:" in line or "Executing:" in line or "[echo]" in line:
+            continue
+        if re.search(
+            r"Failed: (?:Syntax Error:|Required Lua file could not compile:)",
+            line,
+            re.I,
+        ):
+            return line.strip()
+        if re.search(
+            r"\b(?:S_ERR|ScriptingError|ERROR|FATAL)\b.*?(?:Syntax Error:|unexpected symbol near|Error loading[^:]*:|Lua Error on loading file|could not compile)",
+            line,
+            re.I,
+        ):
+            return line.strip()
+    return None

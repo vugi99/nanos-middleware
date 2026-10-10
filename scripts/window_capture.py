@@ -29,9 +29,20 @@ def _positive_int(value, name):
 
 
 def _tracked_clients():
-    return [entry for entry in client.load_clients_state()
-            if isinstance(entry, dict) and isinstance(entry.get("pid"), int)
-            and not isinstance(entry.get("pid"), bool) and entry["pid"] > 0]
+    entries = []
+    for entry in client.load_clients_state():
+        if (not isinstance(entry, dict) or type(entry.get('pid')) is not int or entry['pid'] < 1):
+            continue
+        if isinstance(entry.get('identity'), str):
+            primary = next((node for node in entry.get('processes', [])
+                            if node.get('pid') == entry['pid'] and node.get('identity') == entry['identity']), None)
+            if not entry.get('verified_tree') or entry.get('tree_uncertain') or not primary or not entry.get('run_id'):
+                raise CaptureError('Client runtime identity is unavailable; preserve ownership and inspect the host')
+            entry = {**entry, 'runtime_record': True,
+                     'identity': {'created': primary['identity'], 'executable': primary['executable']},
+                     'launch_marker': '-nanos-session-' + entry['run_id']}
+        entries.append(entry)
+    return entries
 
 
 def _tracked_pids(client_pid):
@@ -98,6 +109,9 @@ def _call_host(request, timeout, python_exe):
             return windows_host.request('capture', {'request': request, 'entries': _tracked_clients()}, timeout=timeout)
         except windows_host.HostError as exc:
             raise CaptureError(str(exc)) from exc
+    identities = [entry for entry in _tracked_clients() if entry.get('runtime_record')]
+    if identities:
+        request['identities'] = identities
     script = Path(__file__).resolve().with_name("windows_capture_host.py")
     command = _python_command(python_exe) + [_windows_path(script)]
     try:

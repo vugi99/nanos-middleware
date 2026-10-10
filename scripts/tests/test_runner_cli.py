@@ -31,37 +31,37 @@ class RunnerCliTests(unittest.TestCase):
     def test_server_start(self):
         with patch("runner.server.start_server") as m:
             run_cli(["server", "start", "--timeout", "10", "--offline"])
-        m.assert_called_once_with(timeout=10, offline=True, exe_path=None, port=None, custom_settings=None, extra_args="")
+        m.assert_called_once_with(timeout=10, offline=True, exe_path=None, port=None, custom_settings=None, extra_args="", max_memory_mb=1024)
 
     def test_server_start_exe(self):
         with patch("runner.server.start_server") as m:
             run_cli(["server", "start", "--exe", "/tmp/srv.sh"])
-        m.assert_called_once_with(timeout=300, offline=False, exe_path=os.path.abspath("/tmp/srv.sh"), port=None, custom_settings=None, extra_args="")
+        m.assert_called_once_with(timeout=300, offline=False, exe_path=os.path.abspath("/tmp/srv.sh"), port=None, custom_settings=None, extra_args="", max_memory_mb=1024)
 
     def test_server_start_with_port(self):
         with patch("runner.server.start_server") as m:
             run_cli(["server", "start", "--port", "7020"])
-        m.assert_called_once_with(timeout=300, offline=False, exe_path=None, port=7020, custom_settings=None, extra_args="")
+        m.assert_called_once_with(timeout=300, offline=False, exe_path=None, port=7020, custom_settings=None, extra_args="", max_memory_mb=1024)
 
     def test_server_start_with_custom_settings(self):
         with patch("runner.server.start_server") as m:
             run_cli(["server", "start", "--custom-settings", "dev_mode=true, benchmark=true"])
-        m.assert_called_once_with(timeout=300, offline=False, exe_path=None, port=None, custom_settings="dev_mode=true, benchmark=true", extra_args="")
+        m.assert_called_once_with(timeout=300, offline=False, exe_path=None, port=None, custom_settings="dev_mode=true, benchmark=true", extra_args="", max_memory_mb=1024)
 
     def test_server_start_with_custom_settings_underscore_alias(self):
         with patch("runner.server.start_server") as m:
             run_cli(["server", "start", "--custom_settings", "dev_mode=true"])
-        m.assert_called_once_with(timeout=300, offline=False, exe_path=None, port=None, custom_settings="dev_mode=true", extra_args="")
+        m.assert_called_once_with(timeout=300, offline=False, exe_path=None, port=None, custom_settings="dev_mode=true", extra_args="", max_memory_mb=1024)
 
     def test_server_start_extra_args(self):
         with patch("runner.server.start_server") as m:
             run_cli(["server", "start", "--extra-args", "--enable_unsafe_libs"])
-        m.assert_called_once_with(timeout=300, offline=False, exe_path=None, port=None, custom_settings=None, extra_args="--enable_unsafe_libs")
+        m.assert_called_once_with(timeout=300, offline=False, exe_path=None, port=None, custom_settings=None, extra_args="--enable_unsafe_libs", max_memory_mb=1024)
 
     def test_server_start_combined_options(self):
         with patch("runner.server.start_server") as m:
             run_cli(["server", "start", "--port", "7020", "--custom-settings", "mode='test'", "--extra-args", "--enable_unsafe_libs", "--offline"])
-        m.assert_called_once_with(timeout=300, offline=True, exe_path=None, port=7020, custom_settings="mode='test'", extra_args="--enable_unsafe_libs")
+        m.assert_called_once_with(timeout=300, offline=True, exe_path=None, port=7020, custom_settings="mode='test'", extra_args="--enable_unsafe_libs", max_memory_mb=1024)
 
     def test_server_exec(self):
         with patch("runner.server.execute_command") as m:

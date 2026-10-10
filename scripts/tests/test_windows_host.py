@@ -14,6 +14,14 @@ from support import SandboxTestCase
 
 
 class HostTests(SandboxTestCase):
+    def test_runtime_installation_is_read_only_and_uses_configured_path(self):
+        evidence = {'path': '/configured/game.exe', 'version': '1.158.2', 'status': 'known'}
+        with patch('nanos_middleware.versions.client_installation', return_value=evidence) as read, \
+                patch('windows_host.subprocess.run') as launch:
+            self.assertEqual(windows_host.dispatch('runtime_installation', {}, '/configured/game.exe'), evidence)
+        read.assert_called_once_with('/configured/game.exe')
+        launch.assert_not_called()
+
     def test_stale_host_is_not_available(self):
         windows_host.publish({'token': 'secret', 'heartbeat': time.time() - 30})
         self.assertFalse(windows_host.available())
@@ -39,6 +47,38 @@ class HostTests(SandboxTestCase):
             with self.assertRaises(windows_host.HostError):
                 windows_host.dispatch('stop', {'entry': entry}, 'game.exe')
         kill.assert_not_called()
+
+    def test_runtime_action_checks_actual_executable_not_supplied_path(self):
+        node = {'pid': 42, 'identity': 'creation', 'executable': '/game/NanosWorld.exe'}
+        actual = dict(node, executable='/other/unrelated.exe')
+        with patch('nanos_middleware.runtime._windows_snapshot', return_value={42: actual}), \
+                patch('nanos_middleware.runtime._windows_actions') as action:
+            with self.assertRaises(windows_host.HostError):
+                windows_host.dispatch('runtime_actions', {'nodes': [node], 'action': 'terminate'}, '/game/NanosWorld.exe')
+        action.assert_not_called()
+
+    def test_runtime_action_refuses_reused_identity(self):
+        node = {'pid': 42, 'identity': 'old', 'executable': '/game/NanosWorld.exe'}
+        with patch('nanos_middleware.runtime._windows_snapshot', return_value={42: dict(node, identity='new')}), \
+                patch('nanos_middleware.runtime._windows_actions') as action:
+            with self.assertRaises(windows_host.HostError):
+                windows_host.dispatch('runtime_actions', {'nodes': [node], 'action': 'terminate'}, '/game/NanosWorld.exe')
+        action.assert_not_called()
+
+    def test_runtime_action_allows_confirmed_dead_external_child(self):
+        node = {'pid': 42, 'identity': 'old', 'executable': '/windows/system32/conhost.exe'}
+        with patch('nanos_middleware.runtime._windows_snapshot', return_value={}), \
+                patch('nanos_middleware.runtime._windows_actions', return_value=[]) as action:
+            self.assertEqual(windows_host.dispatch('runtime_actions', {'nodes': [node], 'action': 'terminate'}, '/game/NanosWorld.exe'), [])
+        action.assert_called_once_with([node], 'terminate')
+
+    def test_runtime_action_refuses_live_external_child(self):
+        node = {'pid': 42, 'identity': 'old', 'executable': '/windows/system32/conhost.exe'}
+        with patch('nanos_middleware.runtime._windows_snapshot', return_value={42: node}), \
+                patch('nanos_middleware.runtime._windows_actions') as action:
+            with self.assertRaises(windows_host.HostError):
+                windows_host.dispatch('runtime_actions', {'nodes': [node], 'action': 'terminate'}, '/game/NanosWorld.exe')
+        action.assert_not_called()
 
     def test_host_rejects_arbitrary_commands_and_other_executables(self):
         with self.assertRaises(windows_host.HostError):

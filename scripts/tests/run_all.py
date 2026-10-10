@@ -25,6 +25,10 @@ import support  # noqa: E402, F401  (bootstraps sys.path for the middleware modu
 def main():
     verbosity = 2 if "-v" in sys.argv else 1
     suite = unittest.defaultTestLoader.discover(TESTS_DIR, pattern="test_*.py")
+    repo_root = os.path.dirname(os.path.dirname(TESTS_DIR))
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    suite.addTests(unittest.defaultTestLoader.discover(os.path.join(repo_root, "tests"), pattern="test_*.py", top_level_dir=os.path.join(repo_root, "tests")))
     result = unittest.TextTestRunner(verbosity=verbosity).run(suite)
     return 0 if result.wasSuccessful() else 1
 
