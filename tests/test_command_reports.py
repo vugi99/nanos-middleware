@@ -27,6 +27,7 @@ class CommandReportTests(unittest.TestCase):
             command="lua_run",
             ok=False,
             status="failed",
+            code="LUA_COMPILE_ERROR",
             error="Lua error",
         )
         output = (
@@ -46,22 +47,40 @@ class CommandReportTests(unittest.TestCase):
             )
 
     def test_runtime_awaits_exact_completion_and_preserves_failure(self):
+        for code, source in (
+            ("LUA_COMPILE_ERROR", "local ="),
+            ("LUA_RUNTIME_ERROR", "error('bad')"),
+        ):
+            with self.subTest(code=code):
+                self.assert_failed_report(code, source)
+
+    def assert_failed_report(self, code, source):
         runtime = object.__new__(Runtime)
-        request = dict(id="a" * 32, command="lua_run", args=["error('bad')"])
-        report = dict(id=request["id"], command="lua_run", ok=False, status="failed")
+        request = dict(id="a" * 32, command="lua_run", args=[source])
+        report = dict(
+            id=request["id"], command="lua_run", ok=False, status="failed", code=code
+        )
         cursor = {"offset": 100}
+        output = "COMMAND_END " + request["id"] + " " + json.dumps(report)
+        self.assertEqual(parse_report(output, request), report)
         with (
             patch("nanos_middleware.commands.diagnostic_request", return_value=request),
             patch.object(runtime, "execute", return_value=cursor) as execute,
-            patch.object(runtime, "wait") as wait,
+            patch.object(
+                runtime, "wait", side_effect=[{}, AssertionError("success wait")]
+            ) as wait,
             patch.object(
                 runtime,
                 "logs",
-                return_value="COMMAND_END " + request["id"] + " " + json.dumps(report),
+                return_value=output,
             ),
         ):
-            result = runtime.execute_report("lua_run error('bad')", wait_for="success")
+            result = runtime.execute_report(
+                "lua_run " + source, wait_for="success", required_outcome="complete"
+            )
         self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["report"], report)
+        self.assertEqual(result["report"]["code"], code)
         self.assertEqual(wait.call_count, 1)
         self.assertEqual(
             wait.call_args.kwargs["pattern"], "COMMAND_END " + request["id"] + " "
