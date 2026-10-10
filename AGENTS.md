@@ -125,6 +125,18 @@ This is the preferred recovery for `UtilBindVsockAnyPort ... socket failed 1`;
 do not repeatedly attempt direct Windows launches in that sandbox. The bridge
 survives Linux runner exits and sandbox disposal; bootstrap it again after
 Windows/WSL restarts or explicit `host stop`. Use `host status` to check readiness.
+If bootstrap also times out outside the sandbox, inspect `.logs/windows-host/host.log`.
+A missing or stale heartbeat with a live `windows_host.py --serve` process can
+indicate an old bridge holding the Windows mutex after heartbeat failure. Try
+`host start --repair-stale` from an allowed host context. This stops only one
+verified stale host for the exact workspace, script, interpreter and client
+installation, using a pinned process identity. Healthy hosts, hosts younger than
+15 seconds and ambiguous or unverifiable identities are preserved. New hosts
+exit on sustained heartbeat publication failure so their mutex can be reused.
+If automatic recovery refuses, try `host stop` using the retained endpoint, or inspect
+the process command line, workspace, executable and creation identity from
+Windows, then stop only that verified host process and retry `host start`.
+Preserve client ownership records; stopping the bridge does not stop game clients.
 It requires Windows Python and allows only the client executable selected at
 bootstrap (`host start --exe PATH`); use `host stop` before changing it. Keep
 Server commands and `signals wait --client-ready` in the retained Server

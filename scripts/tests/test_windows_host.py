@@ -5,8 +5,9 @@ import json
 import threading
 import time
 import unittest
-from contextlib import redirect_stdout
-from unittest.mock import patch
+from contextlib import contextmanager, redirect_stdout
+from datetime import timedelta
+from unittest.mock import Mock, patch
 
 import support  # noqa: F401
 import windows_host
@@ -14,6 +15,174 @@ from support import SandboxTestCase
 
 
 class HostTests(SandboxTestCase):
+    @contextmanager
+    def repair_fixture(self, *, health=None, rows=None, argv=None, result=None):
+        workspace = str(windows_host.Path.cwd())
+        executable = str(windows_host.Path('game.exe').resolve())
+        arguments = [windows_host.sys.executable, windows_host.__file__, '--serve', workspace, executable]
+        created = windows_host.datetime.fromtimestamp(time.time() - 60, windows_host.timezone.utc).isoformat()
+        row = {'pid': 42, 'identity': created, 'executable': windows_host.sys.executable,
+               'command': 'python windows_host.py --serve workspace game.exe'}
+        with patch('windows_host.sys.platform', 'win32'), \
+                patch('windows_host._read_endpoint', side_effect=health or [None, None]), \
+                patch('windows_host._command_argv', return_value=argv or arguments), \
+                patch('nanos_middleware.runtime._windows_snapshot', return_value=rows if rows is not None else {42: row}) as snapshot, \
+                patch('nanos_middleware.runtime._windows_actions', return_value=result if result is not None else [{'pid': 42, 'status': 'terminated'}]) as action, \
+                redirect_stdout(io.StringIO()):
+            yield workspace, executable, row, snapshot, action
+
+    def test_repair_stops_only_exact_stale_host_with_pinned_identity(self):
+        with self.repair_fixture() as (workspace, executable, row, snapshot, action):
+            windows_host.repair_stale(workspace, executable)
+        action.assert_called_once_with([row], 'terminate')
+
+    def test_repair_leaves_healthy_host_untouched(self):
+        with self.repair_fixture(health=[{'pid': 42}]) as (workspace, executable, row, snapshot, action):
+            windows_host.repair_stale(workspace, executable)
+        snapshot.assert_not_called()
+        action.assert_not_called()
+
+    def test_repair_rechecks_health_before_stopping(self):
+        with self.repair_fixture(health=[None, {'pid': 42}]) as (workspace, executable, row, snapshot, action):
+            windows_host.repair_stale(workspace, executable)
+        action.assert_not_called()
+
+    def test_repair_refuses_ambiguous_hosts(self):
+        with self.repair_fixture() as (workspace, executable, row, snapshot, action):
+            snapshot.return_value = {42: row, 43: dict(row, pid=43)}
+            with self.assertRaisesRegex(windows_host.HostError, 'Multiple matching'):
+                windows_host.repair_stale(workspace, executable)
+        action.assert_not_called()
+
+    def test_repair_refuses_new_hosts_and_unknown_creation_time(self):
+        for identity in [windows_host.datetime.now(windows_host.timezone.utc).isoformat(), 'unreadable', '2026-01-01T00:00:00']:
+            with self.subTest(identity=identity):
+                with self.repair_fixture() as (workspace, executable, row, snapshot, action):
+                    row['identity'] = identity
+                    with self.assertRaises(windows_host.HostError):
+                        windows_host.repair_stale(workspace, executable)
+                action.assert_not_called()
+
+    @unittest.skipUnless(windows_host.sys.platform == 'win32', 'Windows command-line parser')
+    def test_native_command_parser_preserves_quoted_paths(self):
+        command = '"C:\\Program Files\\Python\\python.exe" "C:\\server root\\windows_host.py" --serve "C:\\server root" "C:\\game root\\NanosWorld.exe"'
+        self.assertEqual(windows_host._command_argv(command), [
+            r'C:\Program Files\Python\python.exe', r'C:\server root\windows_host.py',
+            '--serve', r'C:\server root', r'C:\game root\NanosWorld.exe'])
+
+    @unittest.skipUnless(windows_host.sys.platform == 'win32', 'Native pinned Windows process recovery')
+    def test_native_repair_terminates_exact_host_and_preserves_other_workspace(self):
+        workspace = windows_host.Path.cwd()
+        script = workspace / 'windows_host.py'
+        script.write_text('import time\ntime.sleep(60)\n')
+        executable = str(workspace / 'game.exe')
+        command = [windows_host.sys.executable, str(script), '--serve']
+        owned = windows_host.subprocess.Popen(command + [str(workspace), executable])
+        peer = None
+        try:
+            peer = windows_host.subprocess.Popen(command + [str(workspace / 'peer'), executable])
+            # Advance only recovery's age guard; the real CIM creation identity
+            # and pinned Windows termination remain unmodified.
+            clock = Mock(wraps=windows_host.datetime)
+            clock.now.return_value = windows_host.datetime.now(windows_host.timezone.utc) + timedelta(seconds=30)
+            with patch('windows_host.__file__', str(script)), patch('windows_host.datetime', clock), \
+                    redirect_stdout(io.StringIO()):
+                windows_host.repair_stale(str(workspace), executable)
+            owned.wait(timeout=5)
+            self.assertIsNone(peer.poll())
+        finally:
+            for process in (owned, peer):
+                if process is not None:
+                    if process.poll() is None:
+                        process.kill()
+                    process.wait(timeout=5)
+
+    def test_start_forwards_repair_flag_to_windows_bootstrap(self):
+        with patch('windows_host.available', side_effect=[False, True]), \
+                patch('windows_host.request', return_value=[]), \
+                patch('client.resolve_client_path', return_value=__file__), \
+                patch('window_capture._windows_path', side_effect=str), \
+                patch('window_capture._python_command', return_value=['python.exe']), \
+                patch('windows_host.subprocess.run', return_value=Mock(returncode=0)) as bootstrap, \
+                redirect_stdout(io.StringIO()):
+            windows_host.start(repair=True)
+        self.assertEqual(bootstrap.call_args.args[0][-1], '--repair-stale')
+        self.assertEqual(bootstrap.call_args.kwargs['timeout'], 30)
+
+    def test_repair_refuses_incomplete_identity_and_wrong_interpreter(self):
+        for field, value in [('identity', None), ('executable', None), ('executable', '/other/python.exe')]:
+            with self.subTest(field=field, value=value):
+                with self.repair_fixture() as (workspace, executable, row, snapshot, action):
+                    row[field] = value
+                    with self.assertRaisesRegex(windows_host.HostError, 'uncertain'):
+                        windows_host.repair_stale(workspace, executable)
+                action.assert_not_called()
+
+    def test_repair_does_not_stop_foreign_workspace_script_or_game(self):
+        workspace = str(windows_host.Path.cwd())
+        executable = str(windows_host.Path('game.exe').resolve())
+        original = [windows_host.sys.executable, windows_host.__file__, '--serve', workspace, executable]
+        for index, value in [(1, '/other/windows_host.py'), (2, '--watch'), (3, '/other/workspace')]:
+            argv = original.copy()
+            argv[index] = value
+            with self.subTest(index=index):
+                with self.repair_fixture(argv=argv) as (workspace, executable, row, snapshot, action):
+                    windows_host.repair_stale(workspace, executable)
+                action.assert_not_called()
+        with self.repair_fixture(rows={9: {'pid': 9, 'command': 'NanosWorld.exe +connect localhost'}}) as (workspace, executable, row, snapshot, action):
+            windows_host.repair_stale(workspace, executable)
+        action.assert_not_called()
+
+    def test_repair_refuses_changed_client_installation(self):
+        with self.repair_fixture() as (workspace, executable, row, snapshot, action):
+            with self.assertRaisesRegex(windows_host.HostError, 'uncertain'):
+                windows_host.repair_stale(workspace, executable + '.other')
+        action.assert_not_called()
+
+    def test_repair_refuses_unconfirmed_stop_or_reused_pid(self):
+        for result in [[], [{'pid': 42, 'status': 'mismatch'}], [{'pid': 99, 'status': 'terminated'}]]:
+            with self.subTest(result=result):
+                with self.repair_fixture(result=result) as (workspace, executable, row, snapshot, action):
+                    with self.assertRaisesRegex(windows_host.HostError, 'exit unconfirmed'):
+                        windows_host.repair_stale(workspace, executable)
+
+    def test_initial_heartbeat_failure_releases_mutex(self):
+        kernel = Mock()
+        kernel.CreateMutexW.return_value = 123
+        with patch('windows_host.sys.platform', 'win32'), \
+                patch('windows_host.ctypes.WinDLL', return_value=kernel, create=True), \
+                patch('windows_host.ctypes.get_last_error', return_value=0, create=True), \
+                patch('windows_host.publish', side_effect=PermissionError('UNC access denied')):
+            with self.assertRaisesRegex(PermissionError, 'UNC access denied'):
+                windows_host.serve(str(windows_host.Path.cwd()), 'game.exe')
+        kernel.CloseHandle.assert_called_once_with(123)
+
+    def test_later_heartbeat_failure_stops_host_and_releases_mutex(self):
+        kernel = Mock()
+        kernel.CreateMutexW.return_value = 123
+        with patch('windows_host.sys.platform', 'win32'), \
+                patch('windows_host.ctypes.WinDLL', return_value=kernel, create=True), \
+                patch('windows_host.ctypes.get_last_error', return_value=0, create=True), \
+                patch('windows_host.publish', side_effect=[None, PermissionError('UNC access denied')]), \
+                redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(windows_host.HostError, 'heartbeat publication failed'):
+                windows_host.serve(str(windows_host.Path.cwd()), 'game.exe')
+        kernel.CloseHandle.assert_called_once_with(123)
+
+    def test_bootstrap_timeout_includes_new_host_log_diagnostics(self):
+        def bootstrap(*args, **kwargs):
+            (windows_host.directory() / 'host.log').write_text('Windows host mutex is held by another bridge process.')
+            return Mock(returncode=0)
+
+        with patch('windows_host.available', return_value=False), \
+                patch('client.resolve_client_path', return_value=__file__), \
+                patch('window_capture._windows_path', side_effect=str), \
+                patch('window_capture._python_command', return_value=['python.exe']), \
+                patch('windows_host.subprocess.run', side_effect=bootstrap), \
+                patch('windows_host.time.monotonic', side_effect=[0, 16]):
+            with self.assertRaisesRegex(windows_host.HostError, 'mutex is held by another bridge process'):
+                windows_host.start()
+
     def test_runtime_installation_is_read_only_and_uses_configured_path(self):
         evidence = {'path': '/configured/game.exe', 'version': '1.158.2', 'status': 'known'}
         with patch('nanos_middleware.versions.client_installation', return_value=evidence) as read, \

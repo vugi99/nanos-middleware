@@ -107,6 +107,22 @@ Steam launch options can add `-playtest` outside the middleware, so check the ac
 
 Client launch checks Steam on the Windows host before spawning. If Steam or host inspection is unavailable, the client action fails before launch; server-only work remains available. Mock/custom environments can opt out with `client start --skip-steam-check`; this does not remove the game's Steam requirement. See [explicit runtime compatibility](docs/parallel-runtime.md#master-workflow-compatibility) for the durable Windows bridge, native health monitoring and direct-runtime limits.
 
+For sandboxed WSL agents, start the durable Windows bridge once from an allowed
+host shell. If bootstrap also times out outside the sandbox, use:
+
+```bash
+python3 nanos-middleware/scripts/runner.py host start --repair-stale
+python3 nanos-middleware/scripts/runner.py host status
+```
+
+Repair verifies the exact workspace, host script, Python interpreter, client
+installation and process creation identity before stopping a stale bridge. It
+preserves healthy hosts and refuses new, ambiguous or unverifiable processes.
+The bridge exits after persistent heartbeat write failure, and startup timeouts
+include new diagnostics from `.logs/windows-host/host.log`. Repair requires
+Windows interoperability; the healthy bridge then serves ordinary sandbox
+commands through workspace files.
+
 ### Multiline Lua & Script Execution
 
 Execute Lua files or scripts directly via `exec --file` or standard input:

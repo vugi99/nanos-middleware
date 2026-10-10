@@ -149,6 +149,8 @@ def main(argv=None):
     host_parser.add_argument('action', choices=['start', 'status', 'stop'])
     host_parser.add_argument('--python-exe', help='Windows Python interpreter')
     host_parser.add_argument('--exe', help='Client executable allowed by the bridge')
+    host_parser.add_argument('--repair-stale', action='store_true',
+                             help='With start, stop one verified stale host before bootstrap; requires Windows host access')
     session_parser = subparsers.add_parser("session", help="Keep one sandbox invocation alive; accept JSON-line argv/stdin requests")
     session_parser.add_argument("--request-file", help="Append-only JSONL requests inside the workspace")
     session_parser.add_argument("--response-file", help="Append-only JSONL replies inside the workspace")
@@ -358,9 +360,11 @@ def main(argv=None):
         install()
 
     if args.component == 'host':
+        if args.repair_stale and args.action != 'start':
+            host_parser.error('--repair-stale requires host start')
         try:
             if args.action == 'start':
-                windows_host.start(args.python_exe, args.exe)
+                windows_host.start(args.python_exe, args.exe, repair=args.repair_stale)
             elif args.action == 'stop':
                 windows_host.request('shutdown', host=windows_host.endpoint(max_age=None))
                 print('Windows host bridge stopped; client processes and watchers retain ownership.')

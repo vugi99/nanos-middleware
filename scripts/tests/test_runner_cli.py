@@ -22,6 +22,18 @@ def run_cli(argv):
 
 
 class RunnerCliTests(unittest.TestCase):
+    def test_host_start_stale_repair_flag(self):
+        with patch('runner.windows_host.start') as start:
+            run_cli(['host', 'start', '--repair-stale'])
+        start.assert_called_once_with(None, None, repair=True)
+
+    def test_host_repair_requires_start(self):
+        with patch('runner.windows_host.request') as request:
+            with self.assertRaises(SystemExit) as raised:
+                run_cli(['host', 'stop', '--repair-stale'])
+        self.assertEqual(raised.exception.code, 2)
+        request.assert_not_called()
+
     def test_server_start_failure_exits_nonzero(self):
         with patch("runner.server.start_server", return_value=False):
             with self.assertRaises(SystemExit) as raised:
