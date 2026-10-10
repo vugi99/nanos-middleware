@@ -104,7 +104,7 @@ def install():
             if wait_for and wait_for_file:
                 raise ValueError("Choose --wait-for or --wait-for-file")
             if required_outcome is not None and not wait_for:
-                raise ValueError('required_outcome requires --wait-for')
+                raise ValueError("required_outcome requires --wait-for")
             initial_stamp = (
                 read_logs.file_stamp(wait_for_file) if wait_for_file else None
             )
@@ -139,7 +139,9 @@ def install():
 
                 deadline = time.monotonic() + wait_timeout
                 while True:
-                    error = compilation_failure(runtime.logs(cursor)) if fail_fast else None
+                    error = (
+                        compilation_failure(runtime.logs(cursor)) if fail_fast else None
+                    )
                     if error:
                         raise RuntimeError(
                             "LUA_COMPILE_ERROR (observed after command): " + error
