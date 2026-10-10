@@ -73,6 +73,15 @@ for line in sys.stdin:
         with self.assertRaises(ValueError):
             runtime.execute("players\nquit")
 
+    def test_server_record_keeps_effective_udp_port(self):
+        runtime = self.runtimes[0]
+        (runtime.context.root / "Config.toml").write_text("[discover]\nport = 7130\n")
+        configured = runtime.start_server()
+        self.assertEqual(configured["port"], 7130)
+        runtime.stop_server(configured)
+        overridden = runtime.start_server(port=7124)
+        self.assertEqual(overridden["port"], 7124)
+
     def test_heartbeat_errors_are_context_scoped_and_reset_on_reload(self):
         a, b = self.runtimes
         ra = a.start_server()

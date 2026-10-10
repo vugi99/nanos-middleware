@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Unit tests for runner.py CLI dispatch wiring (no subprocess side effects)."""
 
+import importlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -10,9 +12,11 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
-import support  # noqa: F401  (adds scripts/ to sys.path)
+import support  # noqa: F401  (adds scripts/ to sys.path before imports)
 import runner
 from support import SCRIPTS_DIR
+
+standalone = importlib.import_module("standalone")
 
 
 def run_cli(argv):
@@ -202,6 +206,92 @@ class RunnerCliTests(unittest.TestCase):
     def test_client_status(self):
         with patch("runner.client.client_status"):
             run_cli(["client", "status"])
+
+    def test_unified_status_outputs_runtime_snapshot(self):
+        output = io.StringIO()
+        runtime = type(
+            "StatusRuntime",
+            (),
+            {"status_snapshot": lambda self: {"server": {"state": "STOPPED"}}},
+        )()
+        with patch("standalone.install", return_value=runtime):
+            with redirect_stdout(output):
+                runner.main(["status"])
+        self.assertEqual(json.loads(output.getvalue()), {"server": {"state": "STOPPED"}})
+
+    def test_status_snapshot_includes_server_clients_session_and_host(self):
+        class RuntimeFixture:
+            def owned_server(self):
+                return {
+                    "pid": 41,
+                    "port": 7124,
+                    "run_id": "session-a",
+                    "timeout": 80,
+                    "spawn_time": 50,
+                    "memory": {
+                        "limit_mb": 512,
+                        "rss_bytes": 1024,
+                        "backend": "rss-watchdog",
+                    },
+                }
+
+            def process_status(self, record):
+                return "alive" if record["pid"] in (41, 52) else "dead"
+
+            def owned_clients(self):
+                return [{"pid": 52, "connect": "127.0.0.1:7124"}]
+
+            def signals(self, include_client_health=True):
+                return {"clients_connected": 1, "clients_ready": 1}
+
+        with tempfile.TemporaryDirectory() as root:
+            with patch("standalone.time.time", return_value=100):
+                with patch(
+                    "windows_host.endpoint",
+                    return_value={"token": "private", "port": 43210},
+                ):
+                    snapshot = standalone.runtime_status_snapshot(
+                        RuntimeFixture(), root, "worker-a"
+                    )
+            self.assertEqual(
+                snapshot["server"],
+                {
+                    "state": "RUNNING",
+                    "pid": 41,
+                    "udp_port": 7124,
+                    "auto_stop_in_seconds": 30,
+                    "memory": {
+                        "limit_mb": 512,
+                        "rss_bytes": 1024,
+                        "backend": "rss-watchdog",
+                    },
+                    "memory_failure": None,
+                },
+            )
+            self.assertEqual(snapshot["clients"]["processes"][0]["pid"], 52)
+            self.assertEqual(snapshot["clients"]["state"], "RUNNING")
+            self.assertEqual(snapshot["clients"]["connected_count"], 1)
+            self.assertTrue(snapshot["clients"]["ready"])
+            self.assertEqual(
+                snapshot["session"],
+                {"active": True, "id": "session-a", "client_context": "worker-a"},
+            )
+            self.assertTrue(snapshot["host"]["windows_bridge"]["available"])
+            self.assertNotIn("token", snapshot["host"]["windows_bridge"])
+
+    def test_logs_lines_and_tail_are_aliases(self):
+        for flag in ("--lines", "--tail"):
+            with self.subTest(flag=flag):
+                with patch("runner.server.find_running_server_pids", return_value=[]):
+                    with patch(
+                        "runner.read_logs.get_server_log_path",
+                        return_value=("/tmp/server.log", "active output"),
+                    ):
+                        with patch("runner.read_logs.read_log_file") as read_log:
+                            runner.main(["logs", flag, "30"])
+                read_log.assert_called_once_with(
+                    "/tmp/server.log", lines=30, grep_pattern=None, since=None
+                )
 
     def test_client_cache_clear_package(self):
         with patch("runner.client.clear_client_cache") as m:
