@@ -34,7 +34,7 @@ Two setups are supported:
 
 The middleware is designed to be run from the **Nanos World Server root directory** (the workspace root), where standalone mode writes state and logs to `.logs/standalone/` and auto-detects the server executable (`NanosWorldServer.sh` / `NanosWorldServer.exe`).
 
-For full operational rules (ownership constraints, client log limitations, signal semantics, and failure handling), see [AGENTS.md](AGENTS.md). For security considerations (IPC session authentication), see [docs/security.md](docs/security.md).
+For full operational rules (ownership constraints, client log limitations, signal semantics, and failure handling), see [NAT-AGENTS.md](NAT-AGENTS.md). For security considerations (IPC session authentication), see [docs/security.md](docs/security.md).
 
 ---
 
@@ -144,7 +144,7 @@ python3 nanos-middleware/scripts/runner.py exec --lua - < /tmp/probe.lua
 
 A multiline request beginning with `lua_run`, `client_lua_run [id]`, or `package run <package>` is treated as one complete Lua script, encoded into a single console line, and loaded in text mode with the execution environment. Separate console commands must be submitted as distinct requests. Files with `.lua` extension are automatically treated as raw Lua source; other file types are treated as console commands unless `--lua` is specified.
 
-See [AGENTS.md](AGENTS.md) for the complete command reference and operational rules.
+See [NAT-AGENTS.md](NAT-AGENTS.md) for the complete command reference and operational rules.
 
 ---
 
@@ -305,8 +305,10 @@ Environment variables fall back into the flags above: `NANOS_TEST_SERVER_EXE`, `
 
 ## Operational Guidelines & Agent Tool Sessions
 
+For repository development, stack, linting, and test rules, read [AGENTS.md](AGENTS.md).
+
 For in-depth operational architecture, client ownership contexts, persistent agent sandbox loops (stdin/JSONL file transports), crash/hang detection, and server recovery rules, consult:
-- **[AGENTS.md](AGENTS.md)** — Comprehensive runtime rules, sandbox transport protocols, and error-handling reference.
+- **[NAT-AGENTS.md](NAT-AGENTS.md)** — Comprehensive runtime rules, sandbox transport protocols, and error-handling reference.
 - **[docs/security.md](docs/security.md)** — IPC authentication and Windows host bridge security architecture.
 
 ---
