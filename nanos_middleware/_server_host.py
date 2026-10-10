@@ -115,7 +115,9 @@ def main(path):
             with open(launch["log"], "ab", buffering=0) as log:
                 limit_mb = launch.get("max_memory_mb", 1024)
                 memory_group = prepare_cgroup(
-                    launch["run_id"], limit_mb, launch.get("memory_cgroup_root"),
+                    launch["run_id"],
+                    limit_mb,
+                    launch.get("memory_cgroup_root"),
                     required=launch.get("require_cgroup", False),
                 )
                 engine_args = launch["args"]
@@ -167,9 +169,13 @@ def main(path):
                     memory_cgroup_root=launch.get("memory_cgroup_root"),
                     require_cgroup=launch.get("require_cgroup", False),
                     memory_diagnostic=(
-                        "CGROUP_UNAVAILABLE: configured root " + str(launch["memory_cgroup_root"])
+                        "CGROUP_UNAVAILABLE: configured root "
+                        + str(launch["memory_cgroup_root"])
                         + " could not establish containment; using sampled RSS watchdog"
-                        if launch.get("memory_cgroup_root") and limit_mb and not memory_group else None
+                        if launch.get("memory_cgroup_root")
+                        and limit_mb
+                        and not memory_group
+                        else None
                     ),
                     memory=memory_snapshot(
                         limit_mb,
@@ -427,9 +433,15 @@ def main(path):
         if memory_group:
             record = _read(launch["state"], {})
             if record.get("memory"):
-                record["memory"].update(memory_snapshot(
-                    launch.get("max_memory_mb", 1024), record["memory"].get("rss_bytes", 0),
-                    "cgroup-v2", launch["run_id"], memory_group))
+                record["memory"].update(
+                    memory_snapshot(
+                        launch.get("max_memory_mb", 1024),
+                        record["memory"].get("rss_bytes", 0),
+                        "cgroup-v2",
+                        launch["run_id"],
+                        memory_group,
+                    )
+                )
                 persist_record()
             try:
                 (memory_group / "cgroup.kill").write_text("1")

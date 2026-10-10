@@ -20,14 +20,22 @@ def validate_limit(value):
 def verify_cgroup_migration(group):
     """Probe actual migration permissions without moving the runtime controller."""
     result = subprocess.run(
-        [sys.executable, "-c",
-         "import os,sys; from pathlib import Path; "
-         "Path(sys.argv[1], 'cgroup.procs').write_text(str(os.getpid()))",
-         str(group)],
-        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=5,
+        [
+            sys.executable,
+            "-c",
+            "import os,sys; from pathlib import Path; "
+            "Path(sys.argv[1], 'cgroup.procs').write_text(str(os.getpid()))",
+            str(group),
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=5,
     )
     if result.returncode:
-        raise OSError("Delegated process migration failed: " + result.stderr.strip()[-1024:])
+        raise OSError(
+            "Delegated process migration failed: " + result.stderr.strip()[-1024:]
+        )
 
 
 def prepare_cgroup(run_id, limit_mb, root=None, *, required=False):
@@ -118,5 +126,6 @@ def memory_snapshot(limit_mb, rss_bytes, backend, run_id, cgroup=None):
         unlimited=limit_mb == 0,
         cgroup_bytes=int((cgroup / "memory.current").read_text()) if cgroup else None,
         cgroup_peak_bytes=int((cgroup / "memory.peak").read_text())
-        if cgroup and (cgroup / "memory.peak").exists() else None,
+        if cgroup and (cgroup / "memory.peak").exists()
+        else None,
     )

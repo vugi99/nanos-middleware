@@ -166,8 +166,13 @@ def install():
             runtime.stop_server()
             exe = Path(server.to_wsl_path(exe_path)) if exe_path else None
             launch_runtime = Runtime(
-                RuntimeContext(root, runtime.context.state_dir, server_executable=exe,
-                               memory_cgroup_root=memory_cgroup_root, require_cgroup=require_cgroup)
+                RuntimeContext(
+                    root,
+                    runtime.context.state_dir,
+                    server_executable=exe,
+                    memory_cgroup_root=memory_cgroup_root,
+                    require_cgroup=require_cgroup,
+                )
             )
             record = launch_runtime.start_server(
                 offline, timeout, port, extra_args, custom_settings, max_memory_mb
