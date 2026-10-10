@@ -1,3 +1,16 @@
+[build-system]
+requires = ["setuptools>=65"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nanos-middleware"
+version = "0.2.0"
+description = "Isolated Nanos World runtime management"
+requires-python = ">=3.11"
+
+[tool.setuptools.packages.find]
+include = ["nanos_middleware*"]
+
 [tool.ruff]
 target-version = "py311"
 

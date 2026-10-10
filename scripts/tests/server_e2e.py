@@ -10,6 +10,10 @@ middleware expects to find `.logs/` and the server executable:
 
     python3 nanos-middleware/scripts/tests/server_e2e.py
 
+Use --port and --query-port with a private server root when another runtime is
+active. The suite and cross-invocation runner share .logs/standalone state;
+closed runtime records and logs remain available for diagnosis.
+
 The suite temporarily replaces the workspace Config.toml with a zero-package
 configuration (restored afterwards), so it only exercises the built-in console
 commands - it never depends on custom packages such as agent-tools (no
@@ -21,8 +25,8 @@ authenticated IPC command round trips via built-in commands (`players`,
 (connect/disconnect signals, log flush) is covered by `live_e2e.py` instead.
 
 Safety:
-  - Aborts if a NanosWorldServer is already running in this workspace: the
-    middleware's single-instance logic would stop those instances.
+  - Aborts if a NanosWorldServer is already running in this workspace or the
+    standalone context has uncertain ownership.
   - Always cleans up every spawned process in a finally block, even on failure.
   - Always restores the original Config.toml, even on failure.
 
@@ -33,11 +37,13 @@ import argparse
 import io
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
 import time
 from contextlib import redirect_stdout
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import support  # noqa: F401  (bootstraps sys.path for the middleware modules)
@@ -62,11 +68,11 @@ def cleanup():
         server.stop_server()
 
 
-def exec_command(command_str):
+def exec_command(command_str, *, wait_for):
     """Runs server.execute_command and returns (ok, captured output)."""
     buf = io.StringIO()
     with redirect_stdout(buf):
-        ok = server.execute_command(command_str)
+        ok = server.execute_command(command_str, wait_for=wait_for, wait_timeout=15)
     return ok, buf.getvalue()
 
 
@@ -93,6 +99,7 @@ def main():
     parser.add_argument("--server-exe", default=os.environ.get("NANOS_TEST_SERVER_EXE"), help="Path to NanosWorldServer.sh/.exe (default: auto-detect in workspace root)")
     parser.add_argument("--timeout", type=int, default=int(os.environ.get("NANOS_TEST_SERVER_TIMEOUT", "300")), help="Process auto-stop timeout in seconds (default: 300)")
     parser.add_argument("--port", type=int, default=None, help="Optional server UDP port override")
+    parser.add_argument("--query-port", type=int, default=None, help="Optional isolated query UDP port")
     parser.add_argument("--custom-settings", dest="custom_settings", default=None, help="Optional custom settings string")
     parser.add_argument("--extra-args", default="", help="Optional extra CLI arguments")
     args = parser.parse_args(_normalize_argv())
@@ -106,8 +113,17 @@ def main():
         print("This test stops every instance it spawns and must not run on an active workspace.")
         return 2
 
+    from standalone import install
+    runtime = install()
+    if (record := runtime.owned_server()) and runtime.process_status(record) != "dead":
+        print("ABORT: The standalone context has live or uncertain ownership; preserve it for operator recovery.")
+        return 2
+    server_log = None
     try:
         with zero_packages_config_toml():
+            if args.query_port is not None:
+                config = Path("Config.toml")
+                config.write_text(config.read_text().replace("query_port = 7778", f"query_port = {args.query_port}"))
             print("\n[1/6] Starting server (zero packages loaded)...")
             with redirect_stdout(io.StringIO()):
                 ok = server.start_server(
@@ -120,6 +136,21 @@ def main():
                 )
             if not check("server start", ok):
                 return 1
+            srv_state = runtime.owned_server()
+            pid = str(srv_state["pid"])
+            server_log = srv_state["log"]
+            launch_file = runtime.context.state_dir / ("ipc-" + srv_state["run_id"]) / "launch.json"
+            launch = json.loads(launch_file.read_text())
+            launch_args = launch["args"]
+            if args.port is not None:
+                index = launch_args.index("--port")
+                check("owned launch records port", launch_args[index + 1] == str(args.port))
+            if args.custom_settings is not None:
+                index = launch_args.index("--custom_settings")
+                check("owned launch records custom settings", launch_args[index + 1] == args.custom_settings)
+            if args.extra_args:
+                extra = shlex.split(args.extra_args)
+                check("owned launch records extra args", launch_args[-len(extra):] == extra if extra else True)
 
             print("[2/6] Waiting for server_ready signal...")
             with redirect_stdout(io.StringIO()):
@@ -136,31 +167,13 @@ def main():
                 check("signals.json reports server running", state.get("server_running") is True)
                 check("signals.json reports server_ready", state.get("server_ready") is True)
 
-            if os.path.exists(server.STATE_FILE):
-                with open(server.STATE_FILE, encoding="utf-8") as f:
-                    srv_state = json.load(f)
-                if args.port is not None:
-                    check("server_state.json records port", srv_state.get("port") == args.port)
-                if args.custom_settings is not None:
-                    check("server_state.json records custom_settings", srv_state.get("custom_settings") == args.custom_settings)
-                if args.extra_args:
-                    check("server_state.json records extra_args", srv_state.get("extra_args") == args.extra_args)
-
             print("[4/6] Checking server status...")
             buf = io.StringIO()
             with redirect_stdout(buf):
                 ok = server.server_status()
             status_output = buf.getvalue()
             check("server status reports RUNNING", ok and "RUNNING" in status_output, status_output.strip()[:200])
-            with open(server.PID_FILE) as f:
-                pid = f.read().strip()
             check("server status shows PID", pid in status_output, f"pid {pid}")
-            if args.port is not None:
-                check("server status shows port", f"Port: {args.port}" in status_output)
-            if args.custom_settings is not None:
-                check("server status shows custom settings", f"Custom Settings: '{args.custom_settings}'" in status_output)
-            if args.extra_args:
-                check("server status shows extra args", f"Extra Args: '{args.extra_args}'" in status_output)
 
             # Fresh invocation from an unrelated directory uses the same state.
             runner_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "runner.py"))
@@ -172,23 +185,24 @@ def main():
                 check("cross-invocation instance discovery", result.returncode == 0 and pid in result.stdout,
                       result.stdout.strip()[:200])
                 result = subprocess.run([sys.executable, runner_path, "--workspace", workspace_path,
-                                         "exec", "players"], cwd=other_directory,
-                                        capture_output=True, text=True, timeout=15)
+                                         "exec", "players", "--wait-for", "There is no Player connected",
+                                         "--timeout", "15"], cwd=other_directory,
+                                        capture_output=True, text=True, timeout=20)
                 check("cross-invocation authenticated exec", result.returncode == 0 and "There is no Player connected" in result.stdout,
                       result.stdout.strip()[:200])
                 result = subprocess.run([sys.executable, runner_path, "--workspace", workspace_path,
-                                         "exec", "chat file-completion-fixture", "--wait-for-file", ".logs/server_stdout.log", "--timeout", "5"],
+                                         "exec", "chat file-completion-fixture", "--wait-for-file", server_log, "--timeout", "5"],
                                         cwd=other_directory, capture_output=True, text=True, timeout=15)
                 check("file-based command completion", result.returncode == 0 and "[wait-for-file] File created/updated" in result.stdout,
                       result.stdout.strip()[:200])
 
             print("[5/6] Executing built-in console commands via IPC...")
-            ok, output = exec_command("players")
+            ok, output = exec_command("players", wait_for="There is no Player connected")
             check("server exec (players)", ok, output.strip()[:200])
             check("players reports no connected players", "There is no Player connected" in output, output.strip()[:200])
 
             marker = f"server-e2e-marker-{int(time.time())}"
-            ok, output = exec_command(f"chat {marker}")
+            ok, output = exec_command(f"chat {marker}", wait_for=f"CONSOLE: {marker}")
             check("server exec (chat)", ok, output.strip()[:200])
             marker_found = marker in output
             if not marker_found:
@@ -198,7 +212,7 @@ def main():
                         marker_found = marker in f.read()
             check("chat marker in server log", marker_found)
 
-            ok, output = exec_command("log_level 2")
+            ok, output = exec_command("log_level 2", wait_for="The log level has been changed")
             check("server exec (log_level 2)", ok, output.strip()[:200])
             check("log_level change confirmed", "The log level has been changed" in output, output.strip()[:200])
 
@@ -214,12 +228,11 @@ def main():
                 ok = server.stop_server()
             check("server stop", ok)
             check("no server processes remain", not server.find_running_server_pids())
-            check("PID file removed", not os.path.exists(server.PID_FILE))
-            check("state file removed", not os.path.exists(server.STATE_FILE))
-            check("token file removed", not os.path.exists(server.TOKEN_FILE))
+            check("retained runtime record reports stopped", runtime.process_status(runtime.owned_server()) == "dead")
+            check("owned command channel removed", not os.path.exists(srv_state["channel"]) if srv_state["transport"] == "unix" else True)
 
         print("\n=== Server E2E finished ===")
-        print(f"Server log: {os.path.abspath('.logs/server_stdout.log')}")
+        print(f"Server log: {server_log}")
         if FAILURES:
             print(f"FAILURES ({len(FAILURES)}): {', '.join(FAILURES)}")
             return 1

@@ -2,18 +2,26 @@ name: Middleware Scripts Tests
 
 on:
   push:
+    branches: [main, master]
     paths:
       - "scripts/**"
+      - "nanos_middleware/**"
+      - "tests/**"
+      - "pyproject.toml"
       - ".github/workflows/**"
   pull_request:
     paths:
       - "scripts/**"
+      - "nanos_middleware/**"
+      - "tests/**"
+      - "pyproject.toml"
       - ".github/workflows/**"
 
 jobs:
   test:
     name: Unit & sandbox tests (no Nanos binaries)
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}

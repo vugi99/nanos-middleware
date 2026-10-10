@@ -1,0 +1,256 @@
+# Explicit runtime contexts
+
+The public Python API requires Python 3.11+ and has no runtime dependencies:
+
+```bash
+python3 -m pip install -e /path/to/nanos-middleware
+```
+
+```python
+from pathlib import Path
+from nanos_middleware import Runtime, RuntimeContext
+
+runtime = Runtime(RuntimeContext(
+    root=Path('/srv/nanos/session-a'),
+    state_dir=Path('/srv/nanos/state/session-a'),
+))
+server = runtime.start_server(offline=True, timeout=300)
+runtime.wait('server_ready', timeout=120)
+clients = runtime.start_clients(count=1, game_port=7020, light=True, timeout=600)
+runtime.wait('client_ready', count=1, timeout=90)
+cursor = runtime.execute('package reload all')
+runtime.wait('client_ready', count=1, cursor=cursor, timeout=90)
+cursor = runtime.execute('client_lua_run return "round-" .. "trip:" .. tostring(Client.GetLocalPlayer():GetID())')
+runtime.wait('pattern', pattern='round-trip:', cursor=cursor, timeout=30)
+print(runtime.logs(cursor))
+runtime.stop_clients(clients)
+runtime.stop_server(server)
+```
+
+The manager selects and stages canonical package sources, writes each isolated
+Config.toml and assigns game ports. Its adapter constructs this context and
+passes its assigned port to client launch. Agents using the manager do not
+allocate ports themselves. Runtime accepts explicit roots; it does not create
+Git worktrees, synchronize packages, rename engine packages or alter Config.toml.
+A staged snapshot can combine several editable worktrees plus frozen dependencies.
+Two snapshots may contain different builds of the same canonical package name.
+
+Linux/WSL launches the native NanosWorldServer executable directly with an
+explicit cwd and LD_LIBRARY_PATH, avoiding NanosWorldServer.sh's resolved-path
+cd. Native Windows server launch uses a private authenticated loopback endpoint;
+Linux uses a private per-run Unix socket in a random directory under the OS temp
+directory. The helper retains stdin across manager restarts. On Linux the native server
+and ordinary descendants inherit the detached helper's private process group.
+The helper's PID/start identity is persisted with the engine identity. Stop signals
+that verified helper via pidfd; only the still-live helper sends TERM/KILL to its
+own group, and the caller verifies helper and engine exit. If the helper has died, stop
+pins the surviving engine and verifies its private group, then pins and stops the
+discovered members individually. No numeric group signal is sent from the caller.
+Missing ownership still requires operator recovery. Context B therefore
+remains untouched even when A has a child that ignores TERM. Deliberately detached
+`setsid`/daemonized descendants escape this ownership contract and are unsupported;
+packages used for managed testing must keep subprocesses in the owned group. WSL Windows server
+exe launch is unsupported: use the native Linux server. Native Windows server
+behavior is implemented but has not been exercised on this Linux development host.
+
+Server state is `state_dir/runtime_server.json`, Windows client state is
+`state_dir/runtime_clients.json`, and each run has its own `server-<run>.log`.
+State/channel files are private to the owning OS account; protect state directory
+permissions and Windows ACLs. Tokens and channel paths change every run. Per-run
+`ipc-<run>/launch.json`, `go` and `helper.log` remain in the private state directory
+after stop for diagnosis. Launch records contain the expired IPC token; all three files
+use mode 0600 on Linux. Operators may remove stopped run directories after inspecting
+their evidence. The
+helper cannot spawn a child until its identity and pending launch have been
+persisted. Atomic ownership writes fsync the file and (on Linux) its directory
+before the durable launch gate is released. `owned_server()` and `owned_clients()` support restart recovery.
+
+Records contain PID, process identity, platform, context, root and run identity.
+Linux identity combines boot ID and /proc start time; Windows uses CIM CreationDate. Client launch records retain the launcher and
+verified Shipping game/CEF descendant identities. The Shipping game is the primary
+client PID; launcher exit alone never establishes that the client stopped. Child
+discovery follows only a verified parent identity and requires a strictly later
+CreationDate; no process-name kill or broad process adoption is used.
+`process_status(record)` returns `alive`, `dead` or `unknown`. Missing identity,
+foreign context, or unavailable Windows inspection returns unknown and termination
+is refused. Managers must retain capacity for uncertain records. Windows launch
+uses Start-Process -PassThru and verifies executable and exact +connect address;
+a durable unknown launch intent is persisted before spawning, and failed attribution
+retains that intent/PID without adopting another process. Each client gets a unique
+`-nanos-session-<run_id>` command-line tag. `recover_clients()` queries only that
+exact tag and promotes exactly one candidate after executable, endpoint and identity
+verification; absent or ambiguous results remain uncertain. Managers can call
+`recover_clients()` during reconciliation before reading `owned_clients()`.
+Operators can invoke it on the exact runtime context after an interrupted launch. A failure stopping one client does not prevent attempts on other selected clients; successful exits are archived, while uncertain records and aggregate errors remain visible.
+Zero matches never prove absence of a delayed/unattributed client and never free
+reservations; ambiguous matches also retain unknown capacity. Recovery only
+inspects tagged launches and cannot stop or claim an untagged client. Localized PowerShell
+diagnostics are decoded safely using an explicit UTF-8 output configuration.
+Only verified selected PIDs are stopped; no process-name termination is used.
+Stop sends CloseMainWindow to the verified Shipping game, refreshes its descendant
+graph, and force-stops remaining exact identities in leaf-before-parent order.
+Tree refresh uses two batched process snapshots to verify parent identities before
+and after discovery; status uses one batch for the recorded PIDs. Graceful parent
+exit preserves already verified descendants. A final graph audit catches late
+children created while a recorded parent was provably alive. An untracked child
+born after the last parent proof remains uncertain: stop reports failure and
+retains ownership instead of claiming a complete shutdown or killing an unproven
+process. Avoid packages that create new Windows subprocesses during shutdown.
+Both graceful close and force termination retain a native OpenProcess handle
+across exact CIM CreationDate verification and the action. Force uses
+TerminateProcess on that same handle and waits for process exit, closing the
+handle afterwards; numeric PID reuse cannot redirect the operation.
+The operation verifies the complete recorded tree is absent before removing active
+ownership. `runtime_clients_history.json` retains stopped process-tree diagnostics.
+`owned_clients()` refreshes known live graphs, and status remains alive if any
+verified owned descendant remains; incomplete or unavailable attribution remains
+unknown and retains reservations.
+
+`start_server` refuses an existing live or uncertain run. `stop_server(record)`
+and `stop_clients(records)` return True only after verified absence. Errors are
+raised as `nanos_middleware.RuntimeError`, invalid arguments as ValueError, and
+expired waits as TimeoutError. Waits fail immediately on server exit or uncertain
+ownership. Timeout helpers operate on their captured run identity, never a future run.
+Client connection/readiness waits also report fresh engine version rejections as
+`CLIENT_VERSION_MISMATCH`, including server and client versions. Inspect
+`client_connection_errors` in the signal snapshot. A launch checkpoint excludes
+rejections from earlier attempts, so an old failure does not block a fresh join.
+Use matching server binaries before relaunching the owned clients.
+The client watcher refreshes its context-owned graph before each status/timeout
+check, so launcher exit does not abandon a still-running game or known late CEF
+helper.
+A server launch failure retains logs and available ownership state for diagnosis.
+
+`execute(command)` returns the checkpoint captured immediately before writing
+that command to the target server's stdin. Checkpoints contain run ID, inode and
+byte offset. `logs(cursor)` and `signals(cursor)` reject another run, a rotated
+file or truncation. They never fall back to archived or unrelated logs. Logs
+return at most the most recent 1 MiB by default; pass `max_bytes=None` to obtain
+all matching bytes. `read_log_page(cursor=None, max_bytes=65536)` returns
+`{output, cursor, truncated_before, has_more}`. An initial request reads a bounded
+tail and marks omitted earlier bytes; subsequent cursors read sequential bounded
+pages and report whether additional bytes remain. Cursors contain exactly run ID,
+inode and non-negative integer byte offset; rotated/truncated/foreign logs are
+rejected. Page sizes are bounded to 1 MiB, and malformed byte sequences are decoded
+with replacement characters. Signals inspect the full selected range and return structured
+snapshots. Checkpointed readiness waits require newly emitted ready lines; a ready
+line preceding package reload cannot satisfy them. Pattern waits accept `count`
+and require that many matching log lines after the supplied checkpoint.
+
+## Standalone workflow
+
+No manager installation or MCP connection is required. Run from a server root
+containing Config.toml, Packages and the native server binary:
+
+```bash
+python3 nanos-middleware/scripts/runner.py server start --offline --timeout 300
+python3 nanos-middleware/scripts/runner.py signals wait --server-ready --timeout 120
+python3 nanos-middleware/scripts/runner.py client start --count 1 --connect 127.0.0.1:7777
+python3 nanos-middleware/scripts/runner.py signals wait --client-ready --timeout 90
+python3 nanos-middleware/scripts/runner.py exec 'list_players'
+python3 nanos-middleware/scripts/runner.py exec 'package reload all' --wait-for '[middleware] Player ready:' --timeout 90
+python3 nanos-middleware/scripts/runner.py logs --target server
+python3 nanos-middleware/scripts/runner.py client stop
+python3 nanos-middleware/scripts/runner.py server stop
+```
+
+Standalone state is isolated in `.logs/standalone/`. Start replaces only this
+standalone context's server; stop never adopts an untracked process or manager
+record. Existing global `.logs/server.pid` files are not ownership evidence and
+are not adopted by the adapter. An existing manually launched/legacy server must
+be stopped by its operator before a conflicting standalone launch. Server/client
+stop status always concerns the selected local context.
+
+## Windows client cache verification
+
+Clients share Unreal's Saved/Packages cache and buffered client log paths. Default
+simulated tests establish runtime routing and state isolation; they cannot prove
+the engine cache isolates same-name, same-version package builds. Use fresh
+checkpointed client-ready signals and per-build client Lua markers before and
+after reload/reconnect. A complete live matrix passed on nanos world 1.157.1
+with offline Linux/WSL servers and Windows clients on 2026-10-03. Two repository
+worktrees per session supplied divergent builds of the same canonical package
+names and versions. Client replies proved initial builds, isolated reload and
+deletion, fresh reconnects, and a separate combined integration snapshot while
+the other session remained active. Five client launches and 35 saved process
+identities were verified stopped; all three servers exited. Evidence is retained
+in `<server-workspace>/session-validation/process-tree-final-20261003-resumed/report.json`.
+
+This establishes the tested engine/client configuration only. Repeat the matrix
+after engine/client upgrades or cache changes; do not infer support for other
+platforms from simulated tests. If fresh build checks fail or are unavailable,
+use server-only parallel testing or serial client verification after other
+clients have stopped. Do not rename packages to
+hide this matrix or clear another active session's cache. `client cache-clear`
+refuses deletion while any Windows Nanos game or WebUI helper process is detected running. Standalone
+cache clear remains available when clients are stopped.
+
+Independent user sessions require no supervising agent or child-agent delegation.
+NAT's `parallel_agents` setting concerns coexistence and editable worktrees;
+optional delegation is a separate choice. See the
+[NAT guide](https://github.com/vugi99/nanos-agent-tools/blob/master/AGENTS.md),
+[manager guide](https://github.com/vugi99/nanos-session-manager/blob/master/README.md)
+and manager's operator guide for source selection, synchronization and targeted
+build verification through its implemented session API.
+
+## Validation
+
+```bash
+python3 scripts/tests/run_all.py
+python3 -m unittest discover -s tests -v
+```
+
+The default suite preserves CLI parsing, utility, WebUI and sandbox regressions
+and includes the explicit Runtime tests. The second command runs just those
+Runtime tests, which start stub servers in two contexts, verifies routing, recovery,
+reload checkpoints, same-name staged builds, frozen dependencies, exact client
+ownership, attribution failure, timeouts and the actual standalone subprocess CLI.
+Both run without game binaries or Windows interop. The opt-in manager live harness
+is the integration test for two offline real servers, Windows clients and the
+per-build cache matrix; invoke it explicitly from nanos-session-manager. It must
+preserve original Config.toml/source checkouts, retain per-session logs and clean
+up only identities it created. Missing client interop is reported as a limitation,
+not evidence of successful cache isolation.
+
+The multi-server/multi-client live matrix is maintained in
+`nanos-session-manager/scripts/live_parallel.py`; it exercises this API through
+its real adapter. Middleware's own live harnesses cover standalone commands.
+CI triggers on the reusable package and its tests, and checks their formatting.
+
+For a standalone client record that remains irrecoverable, quiesce all writers
+and timeout watchers for that context, inspect every recorded process and
+establish absence or take responsibility for any remaining process before
+releasing ownership. Use the explicit operator command:
+
+```bash
+python -m nanos_middleware.recovery --root /srv/nanos/session-a \
+  --state-dir /srv/nanos/state/session-a --run-id <client-run-id> \
+  --reason "Manually verified recorded process tree absent" \
+  --acknowledge-processes-checked
+```
+
+It performs no process termination and retains an abandonment tombstone plus
+all recorded identities in client history. Delayed watchers refuse to stop or
+re-persist an abandoned record. For manager-owned contexts, stop the manager
+and use its offline session recovery command instead. No normal stop command
+automatically discards uncertain ownership.
+
+## Master workflow compatibility
+
+`Runtime.execute` accepts multiline Lua requests with `lua_run`, targeted `client_lua_run`, or `package run <name>` headers. The shared encoder preserves UTF-8 and line endings in one physical console command. Other multiline batches are rejected; send their commands separately. The standalone CLI also supports `--file`, stdin, `--lua`, completion-file waits and client/player signal aliases.
+
+New helpers advertise request-ID support. A failed console connection is retried once with the same authenticated ID; the helper returns the original checkpoint without repeating stdin delivery. It retains bounded replies/unknown-delivery tombstones for sixty seconds, and rejects expired retry requests before fresh dispatch. Old helpers receive no automatic replay. An unconfirmed result reports delivery unknown and requires log inspection. `--verbose` displays a retry. `stop_server(kill=True)` skips graceful engine shutdown after exact identity verification and still verifies owned-helper/group cleanup. Standalone `--force --pid` can select only its already-owned PID; untracked PID adoption and legacy `--stale-session` recovery are unavailable on this route.
+
+Standalone `--workspace` resolves the explicit root before installing the adapter. `--client-context NAME` selects a private `.logs/contexts/NAME` runtime; the default remains `.logs/standalone`. A `runner.py session` handle retains a sandbox invocation, while a manager handle owns an application runtime. Concurrent managed development always uses the manager route. Console sessions, source worktrees and manager handles are separate resources.
+
+Client records retain their server run ID. Readiness waits report stale-run disconnection, unavailable ownership, exited clients and session-scoped heartbeat hangs before timing out. They never infer a process-to-player mapping. Shared cache deletion fails closed if any Windows game is active or inspection is unavailable.
+
+For sandboxed WSL clients without direct Windows interoperability, an operator starts `runner.py --workspace <host-workspace> host start` outside the sandbox. Set `RuntimeContext.windows_host_dir` to that workspace's absolute `.logs/windows-host` directory; the manager exposes the same operator setting. The reusable package sends authenticated, bounded file requests without changing cwd or invoking local PowerShell. It supports launch, full process snapshots, pinned identity actions, Steam preflight and native client health monitoring. A configured but unavailable host never falls back to another launch path. Each runtime keeps its own launch intents, client identities and timeout watcher; the watcher retains the explicit bridge path across manager restarts. Bridge stop actions are limited to recorded identities inside the configured client installation. The operator must update the host script alongside the reusable API.
+
+Native host monitoring supplies crash/modal/Steam diagnostics and protects client console QuickEdit. Heartbeats supply game-thread hang evidence in both direct and bridge routes. Native monitoring without the bridge and native Windows server execution require separate verification. No new process-to-player attribution guarantee is introduced.
+
+### Diagnostic completion and versions
+
+`Runtime.execute_report(command, wait_for=None, timeout=30)` sends middleware diagnostics with unique IDs and awaits their exact completion signal. It returns failed Lua results as failed reports and raises on a missing completion/transport timeout. Native engine commands return `sent`, or `observed` following the requested fresh log wait. Loading the Lua `middleware` package is sufficient; agent-tools is a legacy API shim.
+
+`Runtime.preflight_clients(policy=...)` returns and persists selected server/client installations and exact engine build comparison evidence. Managed callers use `reject_unknown`; standalone contexts default to `allow_unknown`. Metadata detection uses engine-specific binary literals, never arbitrary version strings or Unreal file product versions. Unknown layouts remain unknown; no automatic updates occur. Checks are repeated before client launch and changed running server installation identities require an owned restart. Windows bridge hosts expose the read-only `runtime_installation` action for their configured client installation.

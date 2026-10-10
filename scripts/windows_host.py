@@ -97,9 +97,75 @@ def request(action, payload=None, timeout=15, host=None):
 
 
 def dispatch(action, payload, executable):
+    if action == 'runtime_installation':
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from nanos_middleware.versions import client_installation
+        return client_installation(executable)
     import client
     import client_processes
 
+    if action in ('runtime_snapshot', 'runtime_actions', 'runtime_executable'):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from nanos_middleware.runtime import _windows_actions, _windows_snapshot
+        if action == 'runtime_executable':
+            return executable
+        if action == 'runtime_snapshot':
+            pids = payload.get('pids')
+            if pids is not None and (not isinstance(pids, list) or any(type(pid) is not int or pid < 1 for pid in pids)):
+                raise HostError('Invalid runtime PIDs')
+            return list(_windows_snapshot(pids).values())
+        nodes = payload.get('nodes')
+        if not isinstance(nodes, list) or not nodes or len(nodes) > 128:
+            raise HostError('Invalid runtime process nodes')
+        allowed = os.path.normcase(os.path.dirname(executable)) + os.sep
+        if any(not isinstance(node, dict) or type(node.get('pid')) is not int or node['pid'] < 1
+               or not isinstance(node.get('identity'), str) or not node['identity']
+               or not isinstance(node.get('executable'), str) or not node['executable'] for node in nodes):
+            raise HostError('Runtime action requires identified process records')
+        current = _windows_snapshot([node['pid'] for node in nodes])
+        for node in nodes:
+            actual = current.get(node['pid'])
+            if actual and actual.get('identity') == node['identity'] and not actual.get('executable'):
+                raise HostError(
+                    'CLIENT_CHILD_EXIT_PENDING: PID ' + str(node['pid'])
+                    + ' exact identity remains alive with unreadable executable (' + str(actual.get('name') or 'unknown')
+                    + '); retry cleanup after child exit; state preserved'
+                )
+            if actual and (actual.get('identity') != node['identity'] or os.path.normcase(actual.get("executable") or "")
+                != os.path.normcase(node['executable'])
+            ):
+                raise HostError('Runtime client identity or installation changed; state preserved')
+            if actual and not os.path.normcase(actual.get('executable') or '').startswith(allowed):
+                raise HostError(
+                    "CLIENT_CHILD_EXIT_PENDING: PID "
+                    + str(node["pid"])
+                    + " exact identity remains alive outside the game installation; retry cleanup after child exit; state preserved"
+                )
+        # Exited system children need no termination and must not prevent cleanup.
+        # The pinned action still rechecks creation identity before any operation.
+        return _windows_actions(nodes, payload.get('action'))
+    if action in ('runtime_monitor', 'runtime_health'):
+        entry = payload.get('entry', {})
+        pid = entry.get('pid')
+        if type(pid) is not int or pid < 1 or not isinstance(entry.get('identity'), str):
+            raise HostError('Invalid runtime client identity')
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from nanos_middleware.runtime import _windows_snapshot
+        current = _windows_snapshot([pid]).get(pid)
+        if not current or current.get('identity') != entry['identity']:
+            if action == 'runtime_health':
+                return {'code': 'CLIENT_EXITED', 'pid': pid, 'detail': 'Tracked game process exited or its PID was reused'}
+            raise HostError('Runtime client identity changed; monitor was not started')
+        allowed = os.path.normcase(os.path.dirname(executable)) + os.sep
+        if not os.path.normcase(current.get('executable', '')).startswith(allowed):
+            raise HostError('Runtime monitor requires a client-installation process')
+        if action == 'runtime_monitor':
+            return client.start_health_monitor(pid, entry['spawn_time'])
+        try:
+            health = json.loads((Path('.logs') / f'client_health_{pid}.json').read_text())
+            return health if health.get('spawn_time') == entry.get('spawn_time') else {}
+        except (OSError, ValueError):
+            return {}
     if action == 'snapshot':
         processes = client_processes.snapshot()
         if processes is None:
@@ -110,7 +176,7 @@ def dispatch(action, payload, executable):
     if action == 'launch':
         argv = payload.get('argv', [])
         if (not argv or os.path.normcase(argv[0]) != os.path.normcase(executable)
-                or not any(arg.startswith('-NanosMiddlewareLaunch=') for arg in argv[1:])):
+                or not any(arg.startswith('-NanosMiddlewareLaunch=') or client.re.fullmatch(r'-nanos-session-[0-9a-f]{24}', arg) for arg in argv[1:])):
             raise HostError('Launch requires the configured client executable and launch marker')
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, **runtime.hidden_process_options())

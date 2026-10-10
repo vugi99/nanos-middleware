@@ -17,8 +17,6 @@ from support import IS_WINDOWS, SandboxTestCase, make_stub_server
 class SessionTests(SandboxTestCase):
     def setUp(self):
         super().setUp()
-        with open("Config.toml", "w", encoding="utf-8") as config:
-            config.write("")
 
     def request(self, requests):
         stream = io.StringIO("\n".join(json.dumps(item) for item in requests) + "\n")

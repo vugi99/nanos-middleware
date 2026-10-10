@@ -2,7 +2,12 @@
 
 Python middleware for running the **Nanos World** Server and Client through a single command-line interface.
 
-The middleware lets AI agents and developers control the Nanos World Server and Client processes, execute console commands (`package reload all`, `lua_run`, `client_lua_run`), wait on deterministic runtime signals (instead of guessing sleep durations), spawn lightweight debugging clients, enforce single-instance constraints, inspect WebUIs, capture Windows client windows, and read game logs.
+The middleware lets AI agents and developers control the Nanos World Server and Client processes, execute console commands (`package reload all`, `lua_run`, `client_lua_run`), wait on deterministic runtime signals (instead of guessing sleep durations), spawn lightweight debugging clients, isolate runtime sessions, inspect WebUIs, capture Windows client windows, and read game logs.
+
+An importable explicit-context API supports manager-backed parallel runtimes;
+`runner.py` remains a standalone single-session adapter with no manager required.
+See [parallel runtime API and standalone operation](docs/parallel-runtime.md) for
+ownership, checkpoints, Windows cache limitations and integration examples.
 
 Two setups are supported:
 
@@ -18,7 +23,7 @@ Two setups are supported:
 | Module | Responsibility |
 |--------|----------------|
 | `runner.py` | Unified CLI entry point (`host`, `session`, `server`, `exec`, `client`, `signals`, `logs`, `webui`, `windows`) |
-| `server.py` | Nanos World Server lifecycle: start, stop, status, console command execution via an authenticated IPC daemon (`127.0.0.1:28888`), single-instance enforcement, and auto-stop timeout |
+| `server.py` | Nanos World Server lifecycle: start, stop, status, console command execution via an private authenticated per-run helper, context ownership, and auto-stop timeout |
 | `client.py` | Nanos World Client lifecycle: spawn lightweight debugging clients (`-nullrhi -log`), WSL2 networking (`+connect` IP rewriting), real-PID resolution, cache clearing, graceful shutdown |
 | `signals.py` | Deterministic runtime signal detection (`server_started`, `steam_connected`, `server_ready`, `client_connected`, `client_ready`, `client_disconnected`) and `signals wait` blocking |
 | `webui.py` | Requests to the runtime package for WebUI listing, DOM inspection, JavaScript expression evaluation, and DevTools windows |
@@ -27,18 +32,18 @@ Two setups are supported:
 | `windows_host.py` | Durable Windows host bridge for sandboxed WSL clients |
 | `session_transport.py` | Long-lived tool session loops via stdin or JSONL workspace files |
 
-The middleware is designed to be run from the **Nanos World Server root directory** (the workspace root), where it writes state and logs to `.logs/` and auto-detects the server executable (`NanosWorldServer.sh` / `NanosWorldServer.exe`).
+The middleware is designed to be run from the **Nanos World Server root directory** (the workspace root), where standalone mode writes state and logs to `.logs/standalone/` and auto-detects the server executable (`NanosWorldServer.sh` / `NanosWorldServer.exe`).
 
-For full operational rules (single-instance constraints, client log flushing, signal semantics, and failure handling), see [AGENTS.md](AGENTS.md). For security considerations (IPC session authentication), see [docs/security.md](docs/security.md).
+For full operational rules (ownership constraints, client log limitations, signal semantics, and failure handling), see [AGENTS.md](AGENTS.md). For security considerations (IPC session authentication), see [docs/security.md](docs/security.md).
 
 ---
 
 ## Prerequisites
 
-- **Python 3.x** on `PATH`. No external pip dependencies required.
+- **Python 3.11+** on `PATH`. No external pip dependencies required.
 - **Nanos World Server**: server executable in the workspace root (`NanosWorldServer.sh` / `NanosWorldServer` on Linux/WSL, `NanosWorldServer.exe` on Windows).
 - **`middleware` runtime package (mandatory for NAT runtime work)**: install in `Packages/middleware/` and list it in server `Config.toml` `[game].packages`. It provides the client readiness handshake and the WebUI inspection bridge.
-- **`agent-tools` package (optional, highly recommended)**: load it for `lua_run` / `client_lua_run` diagnostics. Readiness and WebUI inspection work without it.
+- **`middleware` package**: supplies Lua diagnostics, readiness, WebUI inspection and client error forwarding. The optional `agent-tools` package preserves legacy Lua API names.
 - **Nanos World Client (Windows)** — for client management only: installed via Steam at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world\NanosWorld.exe`, or at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world-playtest\NanosWorld.exe` for playtest-only accounts. The middleware prefers the regular install and falls back to the playtest install. Client launches include `-playtest`. When running under WSL, the middleware resolves `/mnt/c/...` paths and rewrites loopback connect targets to the WSL2 VM IP automatically.
 
 ---
@@ -87,7 +92,7 @@ python3 nanos-middleware/scripts/runner.py logs --list
 python3 nanos-middleware/scripts/runner.py logs --clean
 ```
 
-`server start` checks for an immediate exit for up to one second. Launch failures and immediate exits return a nonzero CLI status, remove session state, and print the exit code (when available) and startup log. A surviving process is reported as **launched**, with readiness still unchecked; use `signals wait --server-ready --timeout 120` before runtime commands. Later failures remain detectable through status, readiness signals and logs.
+`server start` records an owned process identity and returns a nonzero status on an observed launch failure. Runtime state and logs are retained for diagnosis. Use `signals wait --server-ready --timeout 120` before runtime commands; launch acknowledgment alone does not establish readiness. `server stop --kill` immediately stops only the verified owned engine and checks helper/group cleanup.
 
 
 > **Client logs (single-client only, last resort).** `logs --target client` exists but is a last resort: Unreal Engine buffers client log output in memory, files are frequently 0 bytes/incomplete while a client runs, and reading does not work for multiple clients. A graceful `client stop` forces a flush, so a **single** client's log is usually complete after `client stop` (force-kill still loses output). Prefer server-side capture (`clogs-bridge`) or `client_lua_run` round-trips (results echo back to the server console).
@@ -100,17 +105,7 @@ python3 nanos-middleware/scripts/runner.py server start --extra-args '--steam_ap
 
 Steam launch options can add `-playtest` outside the middleware, so check the account's configured options when diagnosing App ID behavior.
 
-Client launch checks Steam first (Windows `steam.exe` for Windows/WSL clients,
-exact `steam` process for native Linux custom clients). If Steam is absent,
-`STEAM_NOT_RUNNING` exits with code 1 before spawning a client, avoiding the
-"Please launch Steam first" window. If process inspection fails or exceeds five
-seconds, `STEAM_CHECK_UNAVAILABLE` also exits with code 1. Agents should ask the
-user to start Steam on the client host, explain and continue any work possible
-without the client, or stop if the remaining work requires the client. Retry
-client launch after Steam starts, then wait for readiness. Mock/custom
-environments can opt out with `client start --skip-steam-check`; this flag does
-not remove the game's Steam requirement. Server-only commands have no Steam
-client preflight.
+Client launch checks Steam on the Windows host before spawning. If Steam or host inspection is unavailable, the client action fails before launch; server-only work remains available. Mock/custom environments can opt out with `client start --skip-steam-check`; this does not remove the game's Steam requirement. See [explicit runtime compatibility](docs/parallel-runtime.md#master-workflow-compatibility) for the durable Windows bridge, native health monitoring and direct-runtime limits.
 
 ### Multiline Lua & Script Execution
 
@@ -147,7 +142,7 @@ python3 nanos-middleware/scripts/runner.py webui eval --player 1 --ui 7 --expres
 python3 nanos-middleware/scripts/runner.py webui open-devtools --player 1 --ui 7
 python3 nanos-middleware/scripts/runner.py webui close-devtools --player 1 --ui 7
 
-# Use the tracked game PID from client status; select an HWND from windows list.
+# Use the tracked client PID from client status (Shipping when available); select an HWND from windows list.
 python3 nanos-middleware/scripts/runner.py windows list --pid 1234
 python3 nanos-middleware/scripts/runner.py windows screenshot --pid 1234 --hwnd 5678 --output /tmp/client.png
 # Alternatively select an unambiguous window by kind (game, devtools, or any).
@@ -159,7 +154,7 @@ python3 nanos-middleware/scripts/runner.py windows screenshot --pid 1234 --kind 
 - WebUI requests support bounded JSON results and errors, including Promise expressions for `eval`; use `--timeout` to bound waiting. Keep expressions and results small. Run evaluation only on trusted development servers.
 - Light clients run CEF, so DOM inspection and native DevTools windows work without game rendering. They cannot produce a game screenshot, and auto-resizing UI dimensions may be tiny. Use `client start --full` for layout and game-rendering checks. `--client-ready` does not guarantee that every UI has reached its final layout.
 - **Screenshots require a `--full` client.** A light client runs with `-nullrhi`, so it never creates a game render window (the class the capture helper looks for, alongside DevTools). `windows screenshot` refuses a tracked light client by PID with `restart the client with 'client start --full'` instead of returning an empty window list. A full client still runs CEF, so its DevTools windows are capturable too.
-- Window capture is available for Windows clients, natively or through WSL. It uses Windows Python 3 and the standard library; set `NAT_WINDOWS_PYTHON` to the Windows interpreter path if discovery fails. Capture resolves child processes from the tracked game PID and validates the selected window belongs to that client.
+- Window capture is available for Windows clients, natively or through WSL. It uses Windows Python 3 and the standard library; set `NAT_WINDOWS_PYTHON` to the Windows interpreter path if discovery fails. Capture resolves child processes from the tracked client PID and validates the selected window belongs to that client.
 - A screenshot needs an unambiguous window: select an HWND from `windows list` or a unique `--kind game|devtools` match. Inspect the PNG to verify visible content.
 - **Frame capture is composited from two passes, because no single one suffices.** `PrintWindow` with `PW_RENDERFULLCONTENT` is the only variant that returns GPU-composited (DirectX) content, but it leaves the title bar and borders blank — measured on a live windowed client, the whole chrome strip comes back as the flat window brush with a black border, so `--no-frame` is not a frame-less picture of a *decorated* window, just a border-less one. Plain `PrintWindow` paints those decorations correctly but returns a blank/white client area for the game. The default capture therefore splices the rendered client area onto the decorated frame, so the PNG is the full window (`window size = client size + frame`) with both the rendered game and the frame visible. Known cosmetic artifact: the title-bar strip is composited from a separate pass, so it can occasionally show a stale or overlapping window there; the client area is always the requested window's content.
 - A minimized window is refused (`restore it before capture`), and a window whose handle changed owner between `windows list` and the capture is rejected rather than captured.
@@ -181,7 +176,7 @@ The middleware ships with a cross-platform test suite built exclusively on the P
 
 ### Prerequisites
 
-- **Python 3.x** on `PATH` in both environments (WSL and Windows PowerShell).
+- **Python 3.11+** on `PATH` in both environments (WSL and Windows PowerShell).
 - **Nanos World Server**: server executable in the workspace root (`NanosWorldServer.sh` / `NanosWorldServer` on Linux/WSL, `NanosWorldServer.exe` on Windows). Required for the live tiers (`server_e2e.py`, `live_e2e.py`).
 - **Nanos World Client (Windows)**: installed via Steam at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world\NanosWorld.exe`, or at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world-playtest\NanosWorld.exe` for playtest-only accounts. Required for the `live_e2e.py` tier only — even when running the tests from WSL, the client process runs on the **Windows host**; the middleware resolves `/mnt/c/...` paths and rewrites loopback connects to the WSL2 VM IP automatically.
 
@@ -223,7 +218,7 @@ The file name deliberately has no `test_` prefix, so `unittest discover` never p
 
 **Safety rules (read before running):**
 - Run from the workspace root so the middleware finds the server executable and writes `.logs/` in the right place.
-- **The test aborts if a server is already running** — the middleware's single-instance logic would otherwise stop your active session.
+- **The test aborts if a server is already running** — these legacy live harnesses share their temporary workspace configuration.
 - **The workspace `Config.toml` is temporarily replaced with a zero-package test configuration and always restored afterwards** (even on failure).
 - All spawned processes are stopped in a `finally` block, even on failure.
 
@@ -263,7 +258,7 @@ The file name deliberately has no `test_` prefix, so `unittest discover` never p
 
 **Safety rules (read before running):**
 - Run from the workspace root so the middleware finds the server executable and writes `.logs/` in the right place.
-- **The test aborts if a server or client is already running** — the middleware's single-instance logic would otherwise stop your active session.
+- **The test aborts if a server or client is already running** — these legacy live harnesses share their temporary workspace configuration.
 - **The workspace `Config.toml` is temporarily replaced with a zero-package test configuration and always restored afterwards** (even on failure).
 - All spawned processes are stopped in a `finally` block, even on failure.
 
@@ -284,10 +279,10 @@ Environment variables fall back into the flags above: `NANOS_TEST_SERVER_EXE`, `
 - **`Server executable not found`** — the server binary is located automatically by walking up from the current directory and from the middleware repo's parent. If it is still not found, pass `--server-exe` with an explicit path.
 - **`Client executable not found`** — install Nanos World on the Windows host via Steam, or pass `--client-exe`.
 - **Live tests abort with "already running"** — stop your instances first with `python3 nanos-middleware/scripts/runner.py server stop` / `client stop`.
-- **`chat` marker not found in the server log** (`server_e2e.py`) — the built-in `chat` command echoes its message to the server console; if it is missing, the IPC round trip or log capture is broken (verify the server was started via `runner.py server start` so it writes `.logs/server_stdout.log`).
+- **`chat` marker not found in the server log** (`server_e2e.py`) — the built-in `chat` command echoes its message to the server console; if it is missing, the IPC round trip or log capture is broken (verify the server was started via `runner.py server start` to use its owned run log in `.logs/standalone/`).
 - **`players` reports unexpected output** (`server_e2e.py`) — expected with zero packages loaded: `There is no Player connected.`; the suite replaces `Config.toml` with a zero-package configuration for this.
 - **Sandbox tests skip on Windows** — expected: the stub-server tier needs a POSIX shell; run the live tiers instead (`server_e2e.py` needs no client).
-- **Port 28888 bind retries** — IPC daemons from previous sessions release the port within ~2s; the middleware retries the bind for 10s and the sandbox tests warm up deterministically against the current session's daemon.
+- **IPC startup failures** — inspect the selected run's `ipc-<run>/helper.log`; each run has its own private endpoint and cannot reuse another session's channel.
 
 ---
 
@@ -302,3 +297,104 @@ For in-depth operational architecture, client ownership contexts, persistent age
 ## License
 
 Distributed under the MIT License. See [LICENSE](LICENSE) for details.
+
+### Lua evaluation and command failures
+
+`eval` accepts raw Lua, including single-line nested quotes, UTF-8 and multiline sources:
+
+```bash
+python scripts/runner.py eval 'return "quoted value"'
+python scripts/runner.py server eval -f probe.lua
+cat probe.lua | python scripts/runner.py eval -
+python scripts/runner.py eval --client 'return Client.GetTime()'
+python scripts/runner.py client eval --player 7 'return "client"'
+```
+
+The CLI transports source bytes in hex-encoded JSON through `middleware_command`.
+This avoids console quote parsing entirely; raw `Runtime.execute` retains decimal
+escaping for multiline Lua. `eval` and diagnostic `exec` commands require the
+middleware package and wait for their exact `COMMAND_END` ID. Compile and runtime
+errors return failed reports, print the actual error, and exit nonzero before any
+requested success marker or completion file wait. Native commands report dispatch
+or observed output, not a correlated verdict; fresh native compilation errors
+abort waits, while echoed commands and nested diagnostic negative tests are excluded.
+
+IPC retries reuse the same deduplicated request ID once. Timeout diagnostics use
+only post-request console echoes to distinguish delivered/response-lost from
+unknown delivery; missing buffered echoes cannot prove non-delivery. The helper
+bounds stdin writes and incoming requests so a stalled command cannot block its
+resource guard or status inspection. Do not blindly replay unknown delivery.
+
+### Server memory and client cleanup
+
+`server start --max-memory-mb 1024` is the default server-tree budget (1024 MiB,
+1 GiB). `Runtime.start_server(max_memory_mb=512)` overrides it; 0 explicitly means
+unlimited. Negative/bool/non-integer budgets are invalid. Clients have no memory cap.
+
+Linux prefers a new server-only cgroup v2 under a delegated subtree; it sets
+`memory.max`, disables swap with `memory.swap.max=0`, and leaves the controller
+outside the cgroup. Set `RuntimeContext(memory_cgroup_root=...)` for an operator
+provided delegated root. No ancestor limits are changed. Without delegation,
+a persistent identity/ownership-scoped RSS watchdog monitors the private process
+group, including ordinary descendants, independently of IPC calls. Its 50 ms
+sampling can overshoot, shared mappings can be counted more than once, and
+intentionally detached descendants are outside the existing group-ownership
+contract. This is not a virtual-address-space limit. Kernel cgroup accounting
+includes more than RSS; reports distinguish `rss_bytes` and `cgroup_bytes`.
+See the [kernel cgroup reference](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html).
+
+Native Windows servers use a sampled exact-process/descendant RSS fallback;
+Job Object containment and native Windows server execution remain unverified.
+`SERVER_MEMORY_LIMIT_EXCEEDED` includes the limit, observed usage, run ID and
+retained log path. Status and signals expose the memory state. The manager's
+client count caps are separate from memory budgets.
+
+Client cleanup never force-kills captured children outside the game installation.
+It waits for their exact identities under a bounded deadline; a still-live child
+returns `CLIENT_CHILD_EXIT_PENDING` with its PID/role and a retry hint. PID reuse,
+foreign executable changes or failed inspection preserve ownership. Reservations
+are released only after the complete owned tree is proven dead.
+
+### Live WSL verification
+
+Install the session manager from the matching source branch, bootstrap the durable
+Windows host from an authorized host context, then run the opt-in suite:
+
+```bash
+python scripts/tests/wsl_e2e.py --server-root /workspace/server \
+  --middleware-source /workspace/Packages/middleware \
+  --collider-source /workspace/Packages/collider \
+  --host-dir /workspace/server/.logs/windows-host --output /workspace/validation/wsl-run
+```
+
+The output directory must be new. The suite creates two manager-owned server roots,
+uses fresh command/reload checkpoints, verifies correlated success/failure and peer
+preservation, and retains a cleanup report. It never swaps the source Config.toml,
+clears shared caches, or stops existing game processes. Failed/uncertain cleanup
+makes the suite fail. Player build replies remain `unattributed` until a
+process-to-player identity bridge is available.
+
+### Command waits and terminal outcomes
+
+`exec` and `server exec` normally abort waits on observed Lua compile errors.
+Use `--no-fail-fast` when a suite intentionally loads invalid syntax fixtures.
+Process exits, memory limits and wait timeouts still fail the command.
+
+For structured terminal markers, `--require-outcome VALUE` requires exactly one
+`outcome=VALUE` field on the matched log line. A different, missing, unknown or
+duplicate outcome returns exit code 1 and prints the command output and matched
+marker. This option requires `--wait-for`; command echoes cannot satisfy it.
+Use a session-specific marker so an unrelated suite cannot satisfy the wait.
+Generic `--wait-for` retains its pattern-appearance semantics when this option is
+omitted.
+
+```sh
+python3 nanos-middleware/scripts/runner.py exec "collider ptest collider" \
+  --wait-for "PTEST_SESSION_FINISH id=<session-id>" \
+  --no-fail-fast --require-outcome complete --timeout 120
+```
+
+The API equivalents are `Runtime.wait("pattern", pattern=marker,
+fail_fast=False, required_outcome="complete")` and
+`Runtime.execute_report(command, wait_for=marker, fail_fast=False,
+required_outcome="complete")`. Use the command's returned cursor for fresh waits.

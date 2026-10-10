@@ -216,7 +216,6 @@ class ProtocolLifecycleTests(SandboxTestCase):
         if server.find_running_server_pids():
             self.skipTest('Refusing to run stub lifecycle alongside an existing server')
         support.make_stub_server(self._sandbox_dir)
-        Path('Config.toml').write_text('')
 
     def tearDown(self):
         try:
