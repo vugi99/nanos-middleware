@@ -253,4 +253,12 @@ Native host monitoring supplies crash/modal/Steam diagnostics and protects clien
 
 `Runtime.execute_report(command, wait_for=None, timeout=30)` sends middleware diagnostics with unique IDs and awaits their exact completion signal. It returns failed Lua results as failed reports and raises on a missing completion/transport timeout. Native engine commands return `sent`, or `observed` following the requested fresh log wait. Loading the Lua `middleware` package is sufficient; agent-tools is a legacy API shim.
 
+Failed middleware diagnostics return `status="failed"` and the complete correlated
+report in `result["report"]`. Its `code` field preserves stable failure codes such
+as `LUA_COMPILE_ERROR` (invalid Lua source) and `LUA_RUNTIME_ERROR` (an error during
+evaluation), alongside the report's error details. A failed terminal report
+returns immediately, without waiting for an optional `wait_for` success marker
+or its `required_outcome`. Callers can use `report.code` to distinguish failures
+without parsing human-readable error text.
+
 `Runtime.preflight_clients(policy=...)` returns and persists selected server/client installations and exact engine build comparison evidence. Managed callers use `reject_unknown`; standalone contexts default to `allow_unknown`. Metadata detection uses engine-specific binary literals, never arbitrary version strings or Unreal file product versions. Unknown layouts remain unknown; no automatic updates occur. Checks are repeated before client launch and changed running server installation identities require an owned restart. Windows bridge hosts expose the read-only `runtime_installation` action for their configured client installation.
