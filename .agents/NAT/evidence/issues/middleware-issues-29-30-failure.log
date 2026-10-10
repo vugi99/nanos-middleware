@@ -1,0 +1,7 @@
+Command: python3 -m unittest discover -s tests -p test_exec_waits.py
+Before implementation: Ran 4 tests; FAILED (failures=8, errors=2).
+Observed failure excerpts:
+runner.py: error: unrecognized arguments: --no-fail-fast --require-outcome complete
+TypeError: Runtime.wait() got an unexpected keyword argument required_outcome
+Native compile failure observed:
+nanos_middleware.runtime.RuntimeError: LUA_COMPILE_ERROR (observed after command): S_ERR [collider] Syntax Error: unexpected symbol near )

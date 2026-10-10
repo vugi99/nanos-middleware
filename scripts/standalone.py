@@ -96,11 +96,15 @@ def install():
         wait_for_file=None,
         wait_for_file_max_age=None,
         verbose=False,
+        fail_fast=True,
+        required_outcome=None,
     ):
         cursor = None
         try:
             if wait_for and wait_for_file:
                 raise ValueError("Choose --wait-for or --wait-for-file")
+            if required_outcome is not None and not wait_for:
+                raise ValueError('required_outcome requires --wait-for')
             initial_stamp = (
                 read_logs.file_stamp(wait_for_file) if wait_for_file else None
             )
@@ -112,6 +116,8 @@ def install():
                     wait_for=wait_for,
                     timeout=wait_timeout,
                     verbose=verbose,
+                    fail_fast=fail_fast,
+                    required_outcome=required_outcome,
                 )
                 cursor = result["cursor"]
                 if result["status"] == "failed":
@@ -125,14 +131,15 @@ def install():
                     cursor=cursor,
                     timeout=wait_timeout,
                     pattern=wait_for,
-                    fail_fast=True,
+                    fail_fast=fail_fast,
+                    required_outcome=required_outcome,
                 )
             elif wait_for_file:
                 from nanos_middleware.commands import compilation_failure
 
                 deadline = time.monotonic() + wait_timeout
                 while True:
-                    error = compilation_failure(runtime.logs(cursor))
+                    error = compilation_failure(runtime.logs(cursor)) if fail_fast else None
                     if error:
                         raise RuntimeError(
                             "LUA_COMPILE_ERROR (observed after command): " + error

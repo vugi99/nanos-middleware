@@ -446,3 +446,13 @@ python3 nanos-middleware/scripts/runner.py logs --clean
 > **Note:** `--client-ready` depends on the `middleware` package being loaded. `agent-tools` is optional. It reports a per-player **ready state** (idempotent per player), not a raw count of ready events.
 
 File-based completion is available with `exec --wait-for-file PATH [--wait-for-file-max-age SECONDS] --timeout SECONDS`. Existing files require an mtime advance after command issue. `--wait-for` remains a literal substring, not regex alternation; waits are mutually exclusive. Timeouts print recent command-era output. See [completion files](README.md#completion-files-and-timeout-diagnostics).
+
+
+### Expected fixture errors and structured completion
+
+For suites containing intentional invalid Lua fixtures, pass `--no-fail-fast` to
+`exec` or `server exec`. Server exits, memory failures and timeouts still fail.
+For Collider PTEST, wait for the exact session's `PTEST_SESSION_FINISH id=...`
+marker and add `--require-outcome complete`: failed, timed_out, missing or unknown
+outcomes return a nonzero exit code and retain the marker and command output.
+Generic pattern waits only require a match unless this option is supplied.

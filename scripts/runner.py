@@ -200,6 +200,12 @@ def main(argv=None):
     exec_parser.add_argument("--wait-for-file-max-age", type=float, help="Maximum age in seconds for the completion file")
     exec_parser.add_argument("--timeout", type=int, default=120, help="Timeout in seconds for --wait-for (default: 120)")
 
+    for command_parser in (exec_parser, server_exec):
+        command_parser.add_argument('--no-fail-fast', dest='fail_fast', action='store_false',
+                                    help='Keep waiting through native Lua compile errors from expected fixtures')
+        command_parser.add_argument('--require-outcome', dest='required_outcome',
+                                    help='Require outcome=VALUE on the matched --wait-for line; other or missing outcomes fail')
+
     # Lua evaluation always uses the correlated diagnostics route, even for one line.
     for parent in (subparsers, server_sub):
         evaluation = parent.add_parser("eval", help="Evaluate raw Lua source")
@@ -460,6 +466,12 @@ def main(argv=None):
             except (OSError, UnicodeError, ValueError) as error:
                 server_exec.error(str(error))
             execute_options = {"wait_for": args.wait_for, "wait_timeout": args.timeout}
+            if not args.fail_fast:
+                execute_options["fail_fast"] = False
+            if args.required_outcome is not None:
+                if not args.wait_for:
+                    server_exec.error("--require-outcome requires --wait-for")
+                execute_options["required_outcome"] = args.required_outcome
             if args.verbose:
                 execute_options["verbose"] = True
             if args.wait_for_file:
@@ -487,6 +499,12 @@ def main(argv=None):
         except (OSError, UnicodeError, ValueError) as error:
             exec_parser.error(str(error))
         execute_options = {"wait_for": args.wait_for, "wait_timeout": args.timeout}
+        if not args.fail_fast:
+            execute_options["fail_fast"] = False
+        if args.required_outcome is not None:
+            if not args.wait_for:
+                exec_parser.error("--require-outcome requires --wait-for")
+            execute_options["required_outcome"] = args.required_outcome
         if args.verbose:
             execute_options["verbose"] = True
         if args.wait_for_file:
