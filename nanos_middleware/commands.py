@@ -23,7 +23,11 @@ def diagnostic_request(command, *, package=None):
         raise ValueError("Command must be nonempty text")
     parts = command.strip().split(None, 1)
     name = parts[0]
-    if package is not None and (not isinstance(package, str) or not package or len(package.encode("utf-8")) > 256):
+    if package is not None and (
+        not isinstance(package, str)
+        or not package
+        or len(package.encode("utf-8")) > 256
+    ):
         raise ValueError("Package selector must be nonempty text of at most 256 bytes")
     if package is not None and name not in ("lua_run", "client_lua_run"):
         raise ValueError("Package selector requires a Lua evaluation command")

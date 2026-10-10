@@ -23,7 +23,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 
 SCRIPTS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if SCRIPTS_DIR not in sys.path:
@@ -141,6 +141,37 @@ def without_env(*names):
                 os.environ[name] = value
 
 
+@contextmanager
+def reserved_test_port(*, udp=False):
+    """Select a port usable by every protocol the fixture will probe."""
+    last_error = None
+    for _ in range(128):
+        sockets = []
+        try:
+            # Windows TCP and UDP excluded ranges can differ. Let UDP choose
+            # an eligible port first, then check TCP at that same number.
+            first = socket.socket(socket.AF_INET, socket.SOCK_DGRAM if udp else socket.SOCK_STREAM)
+            sockets.append(first)
+            first.bind(('127.0.0.1', 0))
+            port = first.getsockname()[1]
+            if udp:
+                tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                sockets.append(tcp)
+                tcp.bind(('127.0.0.1', port))
+        except OSError as exc:
+            last_error = exc
+            for listener in sockets:
+                listener.close()
+            continue
+        try:
+            yield port
+        finally:
+            for listener in sockets:
+                listener.close()
+        return
+    raise OSError("Cannot allocate a test port usable by the required protocols") from last_error
+
+
 class SandboxTestCase(unittest.TestCase):
     """Base class: every test runs in a fresh temporary working directory."""
 
@@ -152,18 +183,14 @@ class SandboxTestCase(unittest.TestCase):
         import server
         self._previous_cmd_port = server.CMD_PORT
         self._previous_ipc_env = os.environ.get("NANOS_MIDDLEWARE_IPC_PORT")
-        allocated = []
-        for _ in range(3):
-            listener = socket.socket()
-            listener.bind(('127.0.0.1', 0))
-            allocated.append(listener)
-        game, query, command = [item.getsockname()[1] for item in allocated]
-        server.CMD_PORT = command
-        os.environ["NANOS_MIDDLEWARE_IPC_PORT"] = str(command)
-        with open('Config.toml', 'w', encoding='utf-8') as stream:
-            stream.write(f'[discover]\nport={game}\nquery_port={query}\n')
-        for listener in allocated:
-            listener.close()
+        with ExitStack() as ports:
+            game = ports.enter_context(reserved_test_port(udp=True))
+            query = ports.enter_context(reserved_test_port(udp=True))
+            command = ports.enter_context(reserved_test_port())
+            server.CMD_PORT = command
+            os.environ["NANOS_MIDDLEWARE_IPC_PORT"] = str(command)
+            with open('Config.toml', 'w', encoding='utf-8') as stream:
+                stream.write(f'[discover]\nport={game}\nquery_port={query}\n')
 
     def tearDown(self):
         import server

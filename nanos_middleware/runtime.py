@@ -682,12 +682,18 @@ class Runtime:
         from .memory import validate_limit
 
         validate_limit(max_memory_mb)
-        require_cgroup = self.context.require_cgroup if require_cgroup is None else require_cgroup
+        require_cgroup = (
+            self.context.require_cgroup if require_cgroup is None else require_cgroup
+        )
         if type(require_cgroup) is not bool:
             raise ValueError("require_cgroup must be a boolean")
         if require_cgroup and not max_memory_mb:
             raise ValueError("require_cgroup requires a positive memory limit")
-        cgroup_root = memory_cgroup_root if memory_cgroup_root is not None else self.context.memory_cgroup_root
+        cgroup_root = (
+            memory_cgroup_root
+            if memory_cgroup_root is not None
+            else self.context.memory_cgroup_root
+        )
         if cgroup_root is not None:
             cgroup_root = Path(cgroup_root).absolute()
         if timeout < 0:
