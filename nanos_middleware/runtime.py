@@ -726,6 +726,20 @@ class Runtime:
             shlex.split(extra_args) if isinstance(extra_args, str) else extra_args
         )
         run_id = secrets.token_hex(12)
+        game_port = int(port) if port is not None else None
+        if game_port is None:
+            game_port = 7777
+            try:
+                import tomllib
+
+                with (self.context.root / "Config.toml").open("rb") as config_file:
+                    configured_port = (
+                        tomllib.load(config_file).get("discover", {}).get("port")
+                    )
+                if configured_port is not None:
+                    game_port = int(configured_port)
+            except (OSError, ValueError, TypeError):
+                pass
         run_dir = self.context.state_dir / ("ipc-" + run_id)
         run_dir.mkdir(mode=0o700)
         channel_dir = Path(tempfile.mkdtemp(prefix="nanos-ipc-"))
@@ -746,6 +760,7 @@ class Runtime:
             log=str(self.context.state_dir / ("server-" + run_id + ".log")),
             offline=bool(offline),
             timeout=timeout,
+            port=game_port,
             library_dir=str(exe.resolve().parent),
             max_memory_mb=max_memory_mb,
             memory_cgroup_root=str(self.context.memory_cgroup_root)

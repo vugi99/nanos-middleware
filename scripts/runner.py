@@ -9,6 +9,7 @@ Usage:
   python3 runner.py server start [--timeout 300] [--offline] [--exe PATH] [--port PORT] [--custom-settings SETTINGS] [--extra-args ARGS]
   python3 runner.py server stop
   python3 runner.py server status
+  python3 runner.py status
   python3 runner.py server exec <command> [--wait-for PATTERN] [--timeout S]
   python3 runner.py exec <command> [--wait-for PATTERN] [--timeout S]
   python3 runner.py client start [--count 1] [--light] [--offline] [--connect 127.0.0.1:7777] [--exe PATH] [--extra-args ARGS]
@@ -151,6 +152,7 @@ def main(argv=None):
     host_parser.add_argument('--exe', help='Client executable allowed by the bridge')
     host_parser.add_argument('--repair-stale', action='store_true',
                              help='With start, stop one verified stale host before bootstrap; requires Windows host access')
+    subparsers.add_parser("status", help="Show unified server, client, session and host status")
     session_parser = subparsers.add_parser("session", help="Keep one sandbox invocation alive; accept JSON-line argv/stdin requests")
     session_parser.add_argument("--request-file", help="Append-only JSONL requests inside the workspace")
     session_parser.add_argument("--response-file", help="Append-only JSONL replies inside the workspace")
@@ -305,7 +307,8 @@ def main(argv=None):
     # --- Logs Subcommand ---
     log_parser = subparsers.add_parser("logs", help="Read game logs")
     log_parser.add_argument("--target", choices=["server", "client", "all"], default="server", help="Log target (default: server)")
-    log_parser.add_argument("--lines", type=int, default=50, help="Number of lines to read (default: 50)")
+    log_parser.add_argument("--lines", "--tail", dest="lines", type=int, default=50,
+                            help="Number of lines to read (default: 50)")
     log_parser.add_argument("--grep", type=str, default=None, help="Pattern filter")
     log_parser.add_argument("--since", type=str, default=None, help="Only show lines at or after a timestamp (YYYY-MM-DD HH:MM:SS or HH:MM:SS)")
     log_parser.add_argument("--list", action="store_true", help="List log files")
@@ -355,9 +358,10 @@ def main(argv=None):
     except ValueError as exc:
         parser.error(str(exc))
 
+    active_runtime = None
     if __name__ == "__main__":
         from standalone import install
-        install()
+        active_runtime = install()
 
     if args.component == 'host':
         if args.repair_stale and args.action != 'start':
@@ -377,6 +381,14 @@ def main(argv=None):
         except windows_host.HostError as exc:
             print(f'CLIENT_HOST_UNAVAILABLE: {exc}')
             sys.exit(1)
+        return
+
+    if args.component == "status":
+        if active_runtime is None:
+            from standalone import install
+
+            active_runtime = install()
+        print(json.dumps(active_runtime.status_snapshot(), indent=2, ensure_ascii=False))
         return
 
     if args.component == "session":

@@ -160,6 +160,7 @@ def main(path):
                     log=launch["log"],
                     offline=launch["offline"],
                     timeout=launch["timeout"],
+                    port=launch.get("port"),
                     spawn_time=time.time(),
                     max_memory_mb=limit_mb,
                     memory=memory_snapshot(

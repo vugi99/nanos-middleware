@@ -68,6 +68,7 @@ Run from the Nanos World Server root directory (the workspace root):
 # Server lifecycle & command execution
 python3 nanos-middleware/scripts/runner.py server start [--timeout 300] [--offline] [--exe PATH] [--port PORT] [--custom-settings "SETTINGS"] [--extra-args "ARGS"]
 python3 nanos-middleware/scripts/runner.py server status
+python3 nanos-middleware/scripts/runner.py status  # Unified JSON snapshot of server, clients, session, and host
 python3 nanos-middleware/scripts/runner.py exec "<command>"  # e.g. "package reload all", lua_run, client_lua_run (alias: server exec)
 python3 nanos-middleware/scripts/runner.py exec "<command>" --wait-for "Testing Session Finished" --timeout 120  # or --wait-for-file <path>
 python3 nanos-middleware/scripts/runner.py server stop
@@ -87,7 +88,7 @@ python3 nanos-middleware/scripts/runner.py signals wait --client-ready --count 1
 python3 nanos-middleware/scripts/runner.py signals wait --client-disconnected --timeout 30
 
 # Log inspection
-python3 nanos-middleware/scripts/runner.py logs --target server [--lines 50] [--grep PATTERN] [--since "YYYY-MM-DD HH:MM:SS"]
+python3 nanos-middleware/scripts/runner.py logs --target server [--lines 50 | --tail 50] [--grep PATTERN] [--since "YYYY-MM-DD HH:MM:SS"]
 python3 nanos-middleware/scripts/runner.py logs --list
 python3 nanos-middleware/scripts/runner.py logs --clean
 ```

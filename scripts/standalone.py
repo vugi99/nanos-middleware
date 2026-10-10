@@ -1,12 +1,114 @@
 """Compatibility adapter: runner commands use one explicit local runtime context."""
 
 import json
+import os
+import platform
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from nanos_middleware import Runtime, RuntimeContext
+
+
+def runtime_status_snapshot(runtime, root, context_name):
+    """Return one machine-readable view of the active standalone runtime."""
+    server_record = runtime.owned_server()
+    server_process = runtime.process_status(server_record) if server_record else "dead"
+    server_status = {
+        "state": {
+            "alive": "RUNNING",
+            "dead": "STOPPED",
+            "unknown": "UNKNOWN",
+        }.get(server_process, "UNKNOWN"),
+        "pid": server_record.get("pid") if server_record else None,
+        "udp_port": server_record.get("port") if server_record else None,
+        "auto_stop_in_seconds": None,
+        "memory": None,
+    }
+    if server_record:
+        timeout = server_record.get("timeout")
+        spawn_time = server_record.get("spawn_time")
+        if timeout and spawn_time is not None and server_process == "alive":
+            server_status["auto_stop_in_seconds"] = max(
+                0, int(spawn_time + timeout - time.time())
+            )
+        memory = server_record.get("memory")
+        if memory:
+            server_status["memory"] = {
+                "limit_mb": memory.get("limit_mb"),
+                "rss_bytes": memory.get("rss_bytes"),
+                "backend": memory.get("backend"),
+            }
+
+    client_records = runtime.owned_clients()
+    client_processes = [
+        {
+            "pid": record.get("pid"),
+            "state": {
+                "alive": "RUNNING",
+                "dead": "STOPPED",
+                "unknown": "UNKNOWN",
+            }.get(runtime.process_status(record), "UNKNOWN"),
+            "connect": record.get("connect"),
+        }
+        for record in client_records
+    ]
+    client_states = [entry["state"] for entry in client_processes]
+    clients_state = (
+        "RUNNING"
+        if "RUNNING" in client_states
+        else "UNKNOWN"
+        if "UNKNOWN" in client_states
+        else "STOPPED"
+    )
+    signal_state = runtime.signals(include_client_health=False)
+    connected = int(signal_state.get("clients_connected", 0))
+    ready = int(signal_state.get("clients_ready", 0))
+
+    import windows_host
+
+    bridge = windows_host.endpoint()
+    if bridge:
+        bridge_status = {key: value for key, value in bridge.items() if key != "token"}
+        bridge_status["available"] = True
+    else:
+        bridge_status = {"available": False}
+    try:
+        pid_namespace = os.readlink("/proc/self/ns/pid")
+    except OSError:
+        pid_namespace = None
+    active_server = server_process == "alive"
+    return {
+        "server": {
+            **server_status,
+            "memory_failure": server_record.get("memory_failure")
+            if server_record
+            else None,
+        },
+        "clients": {
+            "state": clients_state,
+            "processes": client_processes,
+            "connected_count": connected,
+            "ready_count": ready,
+            "ready": connected > 0 and ready >= connected,
+        },
+        "session": {
+            "active": active_server,
+            "id": server_record.get("run_id") if active_server else None,
+            "client_context": context_name,
+        },
+        "host": {
+            "system": platform.system(),
+            "release": platform.release(),
+            "machine": platform.machine(),
+            "python": platform.python_version(),
+            "pid": os.getpid(),
+            "pid_namespace": pid_namespace,
+            "workspace": str(root),
+            "windows_bridge": bridge_status,
+        },
+    }
 
 
 def install():
@@ -208,6 +310,10 @@ def install():
                 f"Auto-Stop in: {max(0, int(record['spawn_time'] + record['timeout'] - time.time()))}s"
             )
         return state == "alive"
+
+    runtime.status_snapshot = lambda: runtime_status_snapshot(
+        runtime, root, context_name
+    )
 
     def collect():
         record = runtime.owned_server() or {}
