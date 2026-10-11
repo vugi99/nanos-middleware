@@ -326,6 +326,19 @@ For repository development, stack, linting, and test rules, read [AGENTS.md](AGE
 
 Choose the runtime route that matches the caller's process lifetime:
 
+`server status` and unified JSON `status` show the state directory, current
+execution identity (including Linux PID and network namespaces), recorded owner,
+and session ID. Client connection counts describe only the selected context's
+logs. A zero count in a fresh context does not establish that another session has
+no connected clients. With no verified live server, status probes the configured
+TCP game port and UDP game/query ports: occupied or restricted ports produce
+`UNTRACKED` (no record) or `INACCESSIBLE` (record present), with conflict details.
+`server start` checks these ports before launching and points to another possible
+execution context/session. Port probes are observations in the current network
+namespace and cannot identify or authorize actions against the owning process;
+use the retained session or owning host for further inspection. A start can still
+lose a race to another process after the probe.
+
 | Work mode | Runtime route |
 | --- | --- |
 | The server remains accessible after a one-shot runner command | Use ordinary `runner.py` commands. |

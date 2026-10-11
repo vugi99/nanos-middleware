@@ -164,6 +164,8 @@ def main(path):
                     offline=launch["offline"],
                     timeout=launch["timeout"],
                     port=launch.get("port"),
+                    ports=launch.get("ports"),
+                    owner=launch.get("owner", {}),
                     spawn_time=time.time(),
                     max_memory_mb=limit_mb,
                     memory_cgroup_root=launch.get("memory_cgroup_root"),
@@ -197,6 +199,7 @@ def main(path):
                         identity=_linux_identity(os.getpid()),
                         context=launch["context"],
                         root=launch["root"],
+                        owner=launch.get("owner", {}),
                         run_id=launch["run_id"],
                         process_group=os.getpgrp(),
                     )

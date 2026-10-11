@@ -9,6 +9,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from nanos_middleware import Runtime, RuntimeContext
+from nanos_middleware.server_diagnostics import (
+    execution_context,
+    server_diagnostics,
+)
 
 
 def runtime_status_snapshot(runtime, root, context_name):
@@ -16,11 +20,9 @@ def runtime_status_snapshot(runtime, root, context_name):
     server_record = runtime.owned_server()
     server_process = runtime.process_status(server_record) if server_record else "dead"
     server_status = {
-        "state": {
-            "alive": "RUNNING",
-            "dead": "STOPPED",
-            "unknown": "UNKNOWN",
-        }.get(server_process, "UNKNOWN"),
+        **server_diagnostics(root, server_record, server_process),
+        "context": server_record.get("context") if server_record else None,
+        "owner": server_record.get("owner") if server_record else None,
         "pid": server_record.get("pid") if server_record else None,
         "udp_port": server_record.get("port") if server_record else None,
         "auto_stop_in_seconds": None,
@@ -100,6 +102,17 @@ def runtime_status_snapshot(runtime, root, context_name):
             "active": active_server,
             "id": server_record.get("run_id") if active_server else None,
             "client_context": context_name,
+            "state_dir": str(
+                Path(root)
+                / ".logs"
+                / (
+                    "standalone"
+                    if context_name == "standalone"
+                    else "contexts/" + context_name
+                )
+            ),
+            "execution_context": execution_context(),
+            "recorded_id": server_record.get("run_id") if server_record else None,
         },
         "host": {
             "system": platform.system(),
@@ -163,6 +176,20 @@ def install():
             from nanos_middleware.memory import validate_limit
 
             validate_limit(max_memory_mb)
+            previous = runtime.owned_server()
+            if previous and runtime.process_status(previous) != "alive":
+                diagnostic = server_diagnostics(
+                    root, previous, runtime.process_status(previous)
+                )
+                if diagnostic["state"] == "INACCESSIBLE":
+                    raise ValueError(
+                        "Prior server is inaccessible from this execution context; "
+                        "inspect through the retained session or owning host. "
+                        f"State preserved at {runtime.context.state_dir}; "
+                        f"session={previous.get('run_id')}; owner={previous.get('owner')}; "
+                        f"execution={execution_context()}; "
+                        f"conflicts={diagnostic['port_conflicts']}"
+                    )
             runtime.stop_server()
             exe = Path(server.to_wsl_path(exe_path)) if exe_path else None
             launch_runtime = Runtime(
@@ -304,17 +331,25 @@ def install():
     def status():
         record = runtime.owned_server()
         state = runtime.process_status(record) if record else "dead"
-        text = (
-            "RUNNING"
-            if state == "alive"
-            else "STOPPED"
-            if state == "dead"
-            else "UNKNOWN"
-        )
+        diagnostic = server_diagnostics(root, record, state)
+        text = diagnostic["state"]
         print(
             f"Status: {text}"
             + (f" (PID: {record['pid']})" if record and record.get("pid") else "")
         )
+        print(
+            f"Context: {runtime.context.state_dir}; Execution: {execution_context()}; "
+            f"Recorded session: {(record or {}).get('run_id')}; "
+            f"Owner: {(record or {}).get('owner')}"
+        )
+        if diagnostic["port_conflicts"]:
+            print(
+                "Configured ports unavailable: "
+                + json.dumps(diagnostic["port_conflicts"])
+            )
+            print(
+                "Inspect through the retained session or owning host; process ownership is unverified."
+            )
         if record and record.get("memory"):
             print("Memory: " + json.dumps(record["memory"]))
         if record and record.get("memory_failure"):
