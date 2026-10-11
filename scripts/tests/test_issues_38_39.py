@@ -3,6 +3,7 @@
 import importlib
 import io
 import json
+import os
 import subprocess
 import sys
 import time
@@ -24,7 +25,15 @@ from nanos_middleware.runtime import _shipping_path, _write
 standalone = importlib.import_module("standalone")
 
 
-class RecoveryTests(SandboxTestCase):
+class StandaloneSandboxTestCase(SandboxTestCase):
+    def setUp(self):
+        super().setUp()
+        # Windows temp paths may use an 8.3 alias. CLI workspace resolution
+        # expands it; create fixtures in that same canonical owner context.
+        os.chdir(Path.cwd().resolve())
+
+
+class RecoveryTests(StandaloneSandboxTestCase):
     def test_foreign_owner_cli_paths_preserve_state_and_explain_recovery(self):
         root = Path.cwd()
         runtime = Runtime(RuntimeContext(root, root / ".logs/standalone"))
@@ -77,7 +86,7 @@ class RecoveryTests(SandboxTestCase):
         self.assertEqual(runtime.state_path.read_bytes(), original)
 
 
-class BridgeSelectionTests(SandboxTestCase):
+class BridgeSelectionTests(StandaloneSandboxTestCase):
     def install(self, host_dir=None):
         # The adapter replaces legacy module functions; restore them for other tests.
         stack = self.enterContext(ExitStack())
@@ -195,12 +204,13 @@ class BridgeSelectionTests(SandboxTestCase):
                 side_effect=AssertionError("direct interop forbidden"),
             ),
             patch("nanos_middleware.runtime.subprocess.Popen") as watcher,
-            redirect_stdout(io.StringIO()),
+            redirect_stdout(io.StringIO()) as output,
         ):
             self.assertTrue(
                 client.start_client(
                     connect="192.0.2.1:7777", timeout=30, skip_steam_check=True
-                )
+                ),
+                output.getvalue(),
             )
             record = json.loads(runtime.clients_path.read_text())[0]
             self.assertEqual(record["windows_host_dir"], str(bridge))
