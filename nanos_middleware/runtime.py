@@ -11,6 +11,7 @@ import secrets
 import shlex
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,7 @@ import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import wraps
 from pathlib import Path
 
 from .console import format_console_command
@@ -34,6 +36,43 @@ from .versions import installation
 
 class RuntimeError(Exception):
     """A runtime operation could not establish safe ownership or completion."""
+
+
+def _exclusive_launch_state(operation):
+    """Prevent administrative eviction from racing another caller's launch."""
+
+    @wraps(operation)
+    def invoke(self, *args, **kwargs):
+        lock_path = self.context.state_dir / "runtime_admin.lock"
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        with os.fdopen(fd, "r+b") as lock:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    if os.fstat(lock.fileno()).st_size == 0:
+                        lock.write(b"0")
+                        lock.flush()
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as error:
+                raise RuntimeError(
+                    "Runtime launch or administrative cleanup is in progress; retry later"
+                ) from error
+            try:
+                return operation(self, *args, **kwargs)
+            finally:
+                if os.name == "nt":
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+    return invoke
 
 
 class ClientPreflightError(RuntimeError):
@@ -320,6 +359,103 @@ class Runtime:
         self.state_path = context.state_dir / "runtime_server.json"
         self.clients_path = context.state_dir / "runtime_clients.json"
         self.client_history_path = context.state_dir / "runtime_clients_history.json"
+
+    @_exclusive_launch_state
+    def clean_stale_state(self, *, force=False, reason="", records=()):
+        """Archive dead state; force acknowledges inaccessible processes are gone.
+
+        This never terminates a process and never permits eviction of a verified
+        live process. A dead launcher alone does not prove its children exited.
+        Operators must quiesce other callers before using this administrative API.
+        """
+        if force and (not isinstance(reason, str) or not reason.strip()):
+            raise ValueError(
+                "Forced eviction requires a reason and acknowledgement that processes are gone"
+            )
+        paths = [
+            self.state_path,
+            self.clients_path,
+            self.context.state_dir / "runtime_client.json",
+        ]
+        found = list(records)
+        for path in paths:
+            data = _read(path)
+            if data:
+                found.extend(data if isinstance(data, list) else [data])
+        for record in found:
+            if (
+                not isinstance(record, dict)
+                or record.get("context") != str(self.context.state_dir)
+                or record.get("root") != str(self.context.root)
+            ):
+                raise RuntimeError(
+                    "State does not belong to this runtime context; retained"
+                )
+            status = self.process_status(record)
+            if status == "alive":
+                raise RuntimeError(
+                    "Live runtime must be stopped through verified teardown; state retained"
+                )
+            if status != "dead" and force and context_matches(record.get("owner", {})):
+                raise RuntimeError(
+                    "Ownership uncertain in the current context; inspect and stop exact processes before eviction"
+                )
+            if status != "dead" and not force:
+                raise RuntimeError(
+                    "Ownership uncertain or inaccessible; use force with a reason only after checking the owning host"
+                )
+        # Restrict socket cleanup to recorded Unix sockets, never arbitrary files.
+        sockets = []
+        for record in found:
+            channel = record.get("channel")
+            if not isinstance(channel, str):
+                continue
+            path = Path(channel)
+            try:
+                mode = path.lstat().st_mode
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISSOCK(mode):
+                raise RuntimeError("Recorded channel is not a socket; retained")
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+                probe.settimeout(1)
+                try:
+                    probe.connect(str(path))
+                except (ConnectionRefusedError, FileNotFoundError):
+                    pass
+                except OSError as error:
+                    raise RuntimeError(
+                        "Cannot verify orphaned socket; retained"
+                    ) from error
+                else:
+                    raise RuntimeError(
+                        "Recorded channel is still accepting connections; retained"
+                    )
+            sockets.append(path)
+        existing = [path for path in paths if path.exists()]
+        if not existing and not sockets and not found:
+            return {"archive": None, "evicted": []}
+        archive = (
+            self.context.state_dir
+            / "evicted"
+            / (str(time.time_ns()) + "-" + secrets.token_hex(4))
+        )
+        archive.mkdir(parents=True, mode=0o700)
+        _write(
+            archive / "eviction.json",
+            {
+                "reason": reason.strip(),
+                "forced": force,
+                "at": time.time(),
+                "records": found,
+                "sockets": [str(p) for p in sockets],
+            },
+        )
+        for path in existing:
+            path.replace(archive / path.name)
+        for path in sockets:
+            path.unlink(missing_ok=True)
+        return {"archive": str(archive), "evicted": [str(p) for p in existing]}
 
     def _windows_snapshot(self, pids=None):
         if self.bridge is None:
@@ -702,6 +838,7 @@ class Runtime:
                     self._persist_client(record)
         return records
 
+    @_exclusive_launch_state
     def start_server(
         self,
         offline=True,
@@ -1712,6 +1849,7 @@ class Runtime:
             )
         return evidence
 
+    @_exclusive_launch_state
     def start_clients(
         self,
         count,

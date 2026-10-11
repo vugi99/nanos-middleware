@@ -67,7 +67,7 @@ Run from the Nanos World Server root directory (the workspace root):
 
 ```bash
 # Server lifecycle & command execution
-python3 nanos-middleware/scripts/runner.py server start [--timeout 300] [--offline] [--exe PATH] [--port PORT] [--custom-settings "SETTINGS"] [--extra-args "ARGS"]
+python3 nanos-middleware/scripts/runner.py server start [--timeout 1200] [--offline] [--exe PATH] [--port PORT] [--custom-settings "SETTINGS"] [--extra-args "ARGS"]
 python3 nanos-middleware/scripts/runner.py server status
 python3 nanos-middleware/scripts/runner.py status  # Unified JSON snapshot of server, clients, session, and host
 python3 nanos-middleware/scripts/runner.py exec "<command>"  # e.g. "package reload all", lua_run, client_lua_run (alias: server exec)
@@ -551,3 +551,31 @@ package-relative loaders use that environment; global assignments update it.
 Omission keeps middleware's environment. Missing packages produce a correlated
 `PACKAGE_NOT_LOADED` failure, including client replies. The Python equivalent is
 `Runtime.execute_report("lua_run return Package.GetName()", package="collider")`.
+
+### Administrative runtime cleanup
+
+`runner.py server start` defaults to a 1200-second (20-minute) auto-stop
+watchdog. Set `--timeout` explicitly to override it; `--timeout 0` disables it.
+The separate live test harnesses retain their own timeout defaults.
+
+Use the selected workspace and `--client-context` when archiving dead runtime
+state. Stop verified live clients and servers before cleanup:
+
+```bash
+python3 nanos-middleware/scripts/runner.py server cleanup
+python3 nanos-middleware/scripts/runner.py --client-context isolated server cleanup \
+  --force --reason "Owning container removed; host processes checked"
+```
+
+The reusable API is `Runtime.clean_stale_state(force=False, reason="", records=())`.
+Default cleanup requires verified dead processes. `--force` explicitly acknowledges
+that inaccessible owner processes are gone and requires a reason. Inspect through
+the recorded owning host before using it: a dead launcher alone does not prove
+that its server, helper or Windows clients have exited. Live identities and
+uncertain ownership in the current PID namespace remain refused even with force.
+Cleanup never signals processes. It archives runtime server/client records and
+an eviction audit under `<state_dir>/evicted/`, removes recorded orphaned Unix
+sockets, and preserves client history, logs, diagnostics, packages and source
+worktrees. Launches and cleanup share an exclusive per-context lock; quiesce
+other operations before administrative intervention. A listening channel or
+foreign context record prevents eviction.

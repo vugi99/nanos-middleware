@@ -223,7 +223,7 @@ def install(host_dir=None):
     runtime = LazyRuntime()
 
     def start(
-        timeout=300,
+        timeout=1200,
         offline=False,
         exe_path=None,
         port=None,
