@@ -22,6 +22,13 @@ from datetime import datetime
 from pathlib import Path
 
 from .console import format_console_command
+from .server_diagnostics import (
+    PORT_CONFLICT_MESSAGE,
+    configured_ports,
+    context_matches,
+    execution_context,
+    port_conflicts,
+)
 from .versions import installation
 
 
@@ -358,6 +365,8 @@ class Runtime:
 
     def _single_process_status(self, record):
         if not self._owned(record):
+            return "unknown"
+        if not context_matches(record.get("owner", {})):
             return "unknown"
         try:
             identity = (
@@ -742,21 +751,15 @@ class Runtime:
         args.extend(
             shlex.split(extra_args) if isinstance(extra_args, str) else extra_args
         )
+        ports = configured_ports(self.context.root, port, args[1:], custom_settings)
+        conflicts = port_conflicts(ports)
+        if conflicts:
+            raise RuntimeError(
+                f"{PORT_CONFLICT_MESSAGE} Conflicts: {conflicts}; "
+                f"context={self.context.state_dir}; execution={execution_context()}"
+            )
         run_id = secrets.token_hex(12)
-        game_port = int(port) if port is not None else None
-        if game_port is None:
-            game_port = 7777
-            try:
-                import tomllib
-
-                with (self.context.root / "Config.toml").open("rb") as config_file:
-                    configured_port = (
-                        tomllib.load(config_file).get("discover", {}).get("port")
-                    )
-                if configured_port is not None:
-                    game_port = int(configured_port)
-            except (OSError, ValueError, TypeError):
-                pass
+        game_port = ports[0][1]
         run_dir = self.context.state_dir / ("ipc-" + run_id)
         run_dir.mkdir(mode=0o700)
         channel_dir = Path(tempfile.mkdtemp(prefix="nanos-ipc-"))
@@ -778,6 +781,8 @@ class Runtime:
             offline=bool(offline),
             timeout=timeout,
             port=game_port,
+            ports=ports,
+            owner=execution_context(),
             library_dir=str(exe.resolve().parent),
             max_memory_mb=max_memory_mb,
             memory_cgroup_root=str(cgroup_root) if cgroup_root is not None else None,
@@ -837,6 +842,8 @@ class Runtime:
             channel=str(channel),
             log=launch["log"],
             pending_launch=True,
+            owner=launch["owner"],
+            ports=ports,
         )
         _write(self.state_path, pending)
         _write(run_dir / "go", {"ready": True})
