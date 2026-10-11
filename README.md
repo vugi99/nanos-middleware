@@ -308,12 +308,18 @@ Environment variables fall back into the flags above: `NANOS_TEST_SERVER_EXE`, `
 
 For repository development, stack, linting, and test rules, read [AGENTS.md](AGENTS.md).
 
-For a server that must survive disposable Linux/WSL controller namespaces, use
-the opt-in [durable host session](docs/durable-session.md). Bootstrap through the
-host systemd user manager, then submit requests through shared workspace files.
-This helper is for standalone sessions only. **Do not use it for parallel
-`nanos-session-manager` sessions**; run the shared manager daemon in a persistent
-host context and use its authenticated MCP endpoint.
+Choose the runtime route that matches the caller's process lifetime:
+
+| Work mode | Runtime route |
+| --- | --- |
+| The server remains accessible after a one-shot runner command | Use ordinary `runner.py` commands. |
+| Standalone calls use separate namespaces, but the tool can retain a live invocation | Start `runner.py ... session` first and keep using its retained handle; use stdin JSON or the documented JSONL file transport. |
+| The tool or sandbox cannot retain that invocation between calls | Use the opt-in [durable host session](docs/durable-session.md) through the host systemd user manager, then send all runtime operations through its request interface. This is standalone-only. |
+| Parallel development or concurrent managed runtimes | Use `nanos-session-manager` and its authenticated MCP endpoint. Never use `durable_session.py` for manager sessions. |
+
+For the retained-session setup, file transport, and fallback decision, see
+[Agent Sandbox Sessions](NAT-AGENTS.md#agent-sandbox-sessions). A durable host
+session is not needed when the tool can keep the runner invocation alive.
 
 For in-depth operational architecture, client ownership contexts, persistent agent sandbox loops (stdin/JSONL file transports), crash/hang detection, and server recovery rules, consult:
 - **[NAT-AGENTS.md](NAT-AGENTS.md)** — Comprehensive runtime rules, sandbox transport protocols, and error-handling reference.

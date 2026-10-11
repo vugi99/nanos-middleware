@@ -10,7 +10,7 @@ Python middleware for controlling the Nanos World Server and Client, executing c
 Read [the explicit runtime/operator guide](docs/parallel-runtime.md) for API contracts, fresh reload checkpoints, staged worktree builds, ownership/failure rules, cache limitations and a complete standalone workflow. Independent user sessions do not require delegation; NAT worktrees, manager staging/ports and middleware runtime contexts have separate responsibilities.
 
 ## Operational Rules
-- **Agent sandbox sessions**: When tool calls have separate PID namespaces, start a persistent runner session before starting the server. Keep all Server commands in that same tool session; see [Agent Sandbox Sessions](#agent-sandbox-sessions). Windows host access is a separate prerequisite.
+- **Choose the runtime session for the tool boundary**: Use ordinary `runner.py` commands only when the server remains accessible after the launch command returns in that tool environment. If calls have separate PID namespaces or a server launched in one call disappears in the next, start a retained `runner.py ... session` before starting the server and keep all runtime commands on that handle. If the tool or sandbox cannot keep that invocation alive between calls, use the opt-in [durable host session](docs/durable-session.md) as a standalone fallback when a host systemd user manager is available. Parallel work always uses `nanos-session-manager`; never point `durable_session.py` at a manager runtime. See [Agent Sandbox Sessions](#agent-sandbox-sessions) for the decision and transports. Windows host access is a separate prerequisite.
 - **Never Use Random Wait Times**: Do **NOT** guess arbitrary sleep/wait durations after starting the server or clients. Always block on deterministic runtime signals via `runner.py signals wait` (see [Signal-Based Waiting](#signal-based-waiting-replaces-random-waits)). Signals are detected from the server log by the middleware, not by timing guesses.
 - **Client Boot Time**: Clients take 5-15 seconds to boot and connect to the server. Wait for the `client_connected` signal (`signals wait --client-connected`) instead of a fixed sleep before checking server logs or performing tests.
 - **Client restart diagnosis**: Local client launch records carry the server instance ID. A changed instance produces `DISCONNECTED (server restarted)` in `client status` and fails client-ready/connected waits with `CLIENT_DISCONNECTED` and the `client stop` then `client start` recovery hint. Process liveness remains separate. Multi-client PID-to-player mapping and remote server connections are unknown; do not infer individual readiness from roster counts. Auto-stop notes are bounded; use `client status --verbose` for the full history.
@@ -36,7 +36,11 @@ The explicit runtime guide describes shared multiline encoding, deduplicated IPC
 Use this workflow when separate tool calls report `INACCESSIBLE or stale tracked
 instance`, or a server launched in one call disappears in the next. Start the
 session before starting a new server; it cannot adopt an inaccessible process
-from a different namespace.
+from a different namespace. Keep the launching tool invocation alive and retain
+its handle while the runtime is in use. If the tool cannot retain that
+invocation, skip to [Durable host fallback](#durable-host-fallback) before
+starting a server; ordinary detached processes cannot survive a sandbox that
+destroys their PID namespace.
 
 1. Open one long-lived tool invocation:
    `python3 /absolute/path/to/nanos-middleware/scripts/runner.py --workspace /absolute/path/to/server session`.
@@ -102,6 +106,19 @@ the response `.cursor` resumes consumption; in-flight requests return
 ignore unrelated IDs and tolerate a damaged trailing response or duplicate
 interruption diagnostics. See [file session contract](README.md#file-sessions-for-tools-without-writable-stdin)
 for examples, locking, checkpoints and reader recovery.
+
+### Durable host fallback
+
+Use the [durable Linux host session](docs/durable-session.md) only when the
+calling tool cannot keep a `runner.py session` invocation alive across its
+operations and an authorized host context has a systemd user manager. Bootstrap
+the host service once, then send every runner operation through
+`durable_session.py ... request`; do not mix direct runner calls with requests
+for the same runtime. The durable helper creates standalone `.logs/standalone`
+ownership and cannot attach to a `nanos-session-manager` runtime. If neither a
+retained runner invocation nor the host systemd fallback is available, report
+runtime verification as unavailable instead of launching a server that later
+tool calls cannot inspect or stop.
 
 ### Windows clients from a Server session
 
