@@ -31,7 +31,12 @@ class ServerDiagnosticsTests(SandboxTestCase):
                 f"[discover]\nport={port}\nquery_port={port}\n"
             )
             # An executable exists, but no subprocess may be launched.
-            (self.root / "NanosWorldServer").write_text("fixture")
+            name = (
+                "NanosWorldServer.exe"
+                if sys.platform == "win32"
+                else "NanosWorldServer"
+            )
+            (self.root / name).write_text("fixture")
             with patch("windows_host.endpoint", return_value=None):
                 result = standalone.runtime_status_snapshot(
                     self.runtime, self.root, "standalone"
