@@ -67,7 +67,11 @@ def port_conflicts(ports):
             socket.AF_INET,
             socket.SOCK_STREAM if protocol == "tcp" else socket.SOCK_DGRAM,
         ) as sock:
-            if protocol == "tcp" and sys.platform != "win32":
+            if sys.platform == "win32":
+                # Windows permits default wildcard/specific binds to coexist.
+                # An exclusive probe detects occupied interfaces for TCP and UDP.
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            elif protocol == "tcp":
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 sock.bind(("0.0.0.0", number))
