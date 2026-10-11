@@ -26,6 +26,7 @@ import math
 import os
 import subprocess
 import sys
+from functools import partial
 
 import client
 import read_logs
@@ -37,7 +38,7 @@ import window_capture
 import windows_host
 
 
-def dispatch_session_request(line, workspace):
+def dispatch_session_request(line, workspace, host_dir=None):
     """Run one bounded worker in the retained session's namespace."""
     request_id = None
     try:
@@ -59,7 +60,8 @@ def dispatch_session_request(line, workspace):
         if isinstance(timeout, bool) or not isinstance(timeout, (float, int)) or not 0 < timeout <= 86400 or not math.isfinite(timeout):
             raise ValueError("timeout must be a positive finite number of seconds (maximum 86400)")
         completed = subprocess.run(
-            [sys.executable, os.path.abspath(__file__), "--workspace", workspace, *argv],
+            [sys.executable, os.path.abspath(__file__), "--workspace", workspace,
+             *(["--host-dir", host_dir] if host_dir else []), *argv],
             input=stdin_text, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, encoding="utf-8", errors="replace", cwd=workspace, timeout=timeout)
         code, output = completed.returncode, completed.stdout
@@ -76,7 +78,7 @@ def dispatch_session_request(line, workspace):
     return {"event": "result", "id": request_id, "exit_code": code, "output": output}, False
 
 
-def run_session(workspace, input_stream=None):
+def run_session(workspace, input_stream=None, host_dir=None):
     """Keep the namespace alive; EOF/close do not implicitly stop processes."""
     workspace = os.path.abspath(workspace)
     stream = input_stream if input_stream is not None else sys.stdin
@@ -84,7 +86,8 @@ def run_session(workspace, input_stream=None):
     for line in stream:
         if not line.strip():
             continue
-        reply, close = dispatch_session_request(line, workspace)
+        reply, close = (dispatch_session_request(line, workspace, host_dir=host_dir)
+                        if host_dir else dispatch_session_request(line, workspace))
         print(json.dumps(reply, ensure_ascii=False), flush=True)
         if close:
             break
@@ -143,6 +146,7 @@ def _normalize_argv(argv=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Unified Nanos World Middleware Tooling")
+    parser.add_argument("--host-dir", help="Operator-started Windows bridge directory, independent of --workspace")
     parser.add_argument("--workspace", help="Stable server workspace (default: auto-detect)")
     parser.add_argument("--client-context", help="Client ownership context (default: NANOS_CLIENT_CONTEXT or standalone)")
     subparsers = parser.add_subparsers(dest="component", help="Component tool to run")
@@ -344,7 +348,7 @@ def main(argv=None):
             action_parser.add_argument("--output", required=True, help="PNG file path")
 
     args = parser.parse_args(_normalize_argv(argv))
-    for name in ("file", "exe"):
+    for name in ("file", "exe", "host_dir"):
         value = getattr(args, name, None)
         if value and value != "-":
             setattr(args, name, os.path.abspath(value))
@@ -365,7 +369,7 @@ def main(argv=None):
     active_runtime = None
     if __name__ == "__main__":
         from standalone import install
-        active_runtime = install()
+        active_runtime = install(host_dir=args.host_dir)
 
     if args.component == 'host':
         if args.repair_stale and args.action != 'start':
@@ -391,7 +395,7 @@ def main(argv=None):
         if active_runtime is None:
             from standalone import install
 
-            active_runtime = install()
+            active_runtime = install(host_dir=args.host_dir)
         print(json.dumps(active_runtime.status_snapshot(), indent=2, ensure_ascii=False))
         return
 
@@ -402,11 +406,11 @@ def main(argv=None):
             import session_transport
             try:
                 session_transport.run_file_session(os.getcwd(), args.request_file, args.response_file,
-                                                   dispatch_session_request, args.partial_timeout)
+                                                   partial(dispatch_session_request, host_dir=args.host_dir) if args.host_dir else dispatch_session_request, args.partial_timeout)
             except (OSError, ValueError) as exc:
                 session_parser.error(str(exc))
         else:
-            run_session(os.getcwd())
+            run_session(os.getcwd(), host_dir=args.host_dir)
         return
 
     if args.component in ("webui", "windows"):

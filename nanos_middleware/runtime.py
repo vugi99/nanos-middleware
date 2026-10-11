@@ -17,7 +17,7 @@ import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -389,7 +389,24 @@ class Runtime:
         ):
             return "unknown"
 
+    def _client_runtime(self, record):
+        """Recorded client transport remains authoritative across invocations."""
+        directory = record.get("windows_host_dir")
+        if (
+            record.get("kind") == "client"
+            and directory
+            and record.get("root") == str(self.context.root)
+            and record.get("context") == str(self.context.state_dir)
+            and Path(directory).absolute() != self.context.windows_host_dir
+        ):
+            return Runtime(replace(self.context, windows_host_dir=Path(directory)))
+        return self
+
     def process_status(self, record):
+        if isinstance(record, dict):
+            routed = self._client_runtime(record)
+            if routed is not self:
+                return routed.process_status(record)
         if (
             isinstance(record, dict)
             and record.get("kind") == "server"
@@ -531,6 +548,9 @@ class Runtime:
             "root"
         ) != str(self.context.root):
             raise RuntimeError("Client record belongs to another context")
+        routed = self._client_runtime(record)
+        if routed is not self:
+            return routed._refresh_client_tree(record, recover=recover)
         try:
             if snapshots is None:
                 before_at = time.time()
@@ -655,16 +675,21 @@ class Runtime:
             for record in records
             if record.get("identity") or record.get("processes")
         ]
-        if selected:
+        groups = {}
+        for record in selected:
+            route = self._client_runtime(record)
+            key = route.context.windows_host_dir
+            groups.setdefault(key, (route, []))[1].append(record)
+        for route, selected in groups.values():
             try:
                 before_at = time.time()
                 snapshots = (
                     before_at,
-                    self._windows_snapshot(),
-                    self._windows_snapshot(),
+                    route._windows_snapshot(),
+                    route._windows_snapshot(),
                 )
                 for record in selected:
-                    self._refresh_client_tree(record, snapshots=snapshots)
+                    route._refresh_client_tree(record, snapshots=snapshots)
             except (
                 OSError,
                 TypeError,
@@ -1354,9 +1379,11 @@ class Runtime:
                         "detail": "Server restarted; stop then start the owned clients",
                     }
                 )
-            elif self.bridge:
+            elif self._client_runtime(record).bridge:
                 try:
-                    health = self.bridge.request("runtime_health", {"entry": record})
+                    health = self._client_runtime(record).bridge.request(
+                        "runtime_health", {"entry": record}
+                    )
                     if health.get("code"):
                         failures.append(health)
                 except (RuntimeError, OSError, ValueError) as error:
@@ -1951,6 +1978,11 @@ class Runtime:
                 )
                 if stored:
                     record.update(stored)
+                routed = self._client_runtime(record)
+                if routed is not self:
+                    routed.stop_clients([record])
+                    stopped.append(record)
+                    continue
                 self._refresh_client_tree(
                     record, recover=not record.get("verified_tree")
                 )

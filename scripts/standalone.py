@@ -3,6 +3,7 @@
 import json
 import os
 import platform
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -73,7 +74,26 @@ def runtime_status_snapshot(runtime, root, context_name):
 
     import windows_host
 
-    bridge = windows_host.endpoint()
+    bridge_dir = getattr(getattr(runtime, "context", None), "windows_host_dir", None)
+    recorded_bridges = {
+        entry.get("windows_host_dir")
+        for entry in client_records
+        if entry.get("windows_host_dir")
+    }
+    if bridge_dir is None and len(recorded_bridges) == 1:
+        bridge_dir = Path(next(iter(recorded_bridges)))
+    if bridge_dir:
+        try:
+            bridge = json.loads((bridge_dir / "host.json").read_text())
+            if (
+                not bridge.get("token")
+                or not 0 <= time.time() - bridge["heartbeat"] < 5
+            ):
+                bridge = None
+        except (OSError, ValueError, KeyError, TypeError):
+            bridge = None
+    else:
+        bridge = windows_host.endpoint()
     if bridge:
         bridge_status = {key: value for key, value in bridge.items() if key != "token"}
         bridge_status["available"] = True
@@ -127,7 +147,7 @@ def runtime_status_snapshot(runtime, root, context_name):
     }
 
 
-def install():
+def install(host_dir=None):
     import client
     import read_logs
     import server
@@ -143,10 +163,51 @@ def install():
         / ("standalone" if context_name == "standalone" else "contexts/" + context_name)
     )
     bridge_dir = (
-        root / ".logs/windows-host"
-        if (root / ".logs/windows-host/host.json").is_file()
-        else None
+        Path(host_dir).resolve()
+        if host_dir
+        else (
+            root / ".logs/windows-host"
+            if (root / ".logs/windows-host/host.json").is_file()
+            else None
+        )
     )
+
+    def recovery(record):
+        record = record or {}
+        command = shlex.join(
+            [
+                sys.executable,
+                str(Path(__file__).with_name("runner.py")),
+                "--workspace",
+                str(root),
+                "--client-context",
+                context_name,
+            ]
+        )
+        durable = shlex.join(
+            [
+                sys.executable,
+                str(Path(__file__).with_name("durable_session.py")),
+                "--workspace",
+                str(root),
+            ]
+        )
+        # Select only public context fields; records may contain private IPC credentials.
+        owner = {
+            key: record.get("owner", {}).get(key)
+            for key in ("launcher_pid", "pid_namespace", "network_namespace", "boot_id")
+        }
+        return (
+            "Explicit runtime: --stale-session is not applicable; no retained control session is recorded. "
+            f"State preserved at {state_dir}; runtime={record.get('run_id')}; owner={owner}. "
+            "If you retained the launching runner session handle, send "
+            '\'{"argv":["server","status"]}\' then \'{"argv":["server","stop"]}\' through that handle. '
+            f"If this runtime was launched through a configured durable host session, check `{durable} status` "
+            f"and use `{durable} request -- --client-context {shlex.quote(context_name)} server stop`. "
+            "Otherwise inspect from the recorded owning host/PID namespace, "
+            f"run `{command} server status`, then `{command} server stop`, then status again. "
+            "Starting a new session cannot attach to the inaccessible owner; middleware preserves state."
+        )
 
     class LazyRuntime:
         def __init__(self):
@@ -216,15 +277,18 @@ def install():
     def stop(force=False, target_pid=None, kill=False, stale_session=False):
         try:
             if stale_session:
-                raise ValueError(
-                    "Explicit runtimes have no retained control session to kill; use owned runtime recovery"
-                )
+                raise ValueError(recovery(runtime.owned_server()))
             record = runtime.owned_server()
             if target_pid is not None and (
                 not record or record.get("pid") != target_pid
             ):
                 raise ValueError("PID is not owned by this standalone context")
-            runtime.stop_server(kill=kill)
+            try:
+                runtime.stop_server(kill=kill)
+            except Exception as exc:
+                if record and runtime.process_status(record) == "unknown":
+                    raise ValueError(f"{exc}. {recovery(record)}") from exc
+                raise
             print("Owned standalone server stopped.")
             return True
         except Exception as exc:
@@ -342,6 +406,8 @@ def install():
             f"Recorded session: {(record or {}).get('run_id')}; "
             f"Owner: {(record or {}).get('owner')}"
         )
+        if diagnostic["state"] == "INACCESSIBLE":
+            print(recovery(record))
         if diagnostic["port_conflicts"]:
             print(
                 "Configured ports unavailable: "
@@ -422,9 +488,7 @@ def install():
                     root,
                     runtime.context.state_dir,
                     client_executable=exe,
-                    windows_host_dir=root / ".logs/windows-host"
-                    if (root / ".logs/windows-host/host.json").is_file()
-                    else None,
+                    windows_host_dir=bridge_dir,
                 )
             )
             records = client_runtime.start_clients(
