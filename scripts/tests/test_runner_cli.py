@@ -260,6 +260,9 @@ class RunnerCliTests(unittest.TestCase):
                 snapshot["server"],
                 {
                     "state": "RUNNING",
+                    "port_conflicts": [],
+                    "context": None,
+                    "owner": None,
                     "pid": 41,
                     "udp_port": 7124,
                     "auto_stop_in_seconds": 30,
@@ -279,7 +282,7 @@ class RunnerCliTests(unittest.TestCase):
             self.assertEqual(snapshot["clients"]["connected_count"], 1)
             self.assertTrue(snapshot["clients"]["ready"])
             self.assertEqual(
-                snapshot["session"],
+                {key: snapshot["session"][key] for key in ("active", "id", "client_context")},
                 {"active": True, "id": "session-a", "client_context": "worker-a"},
             )
             self.assertTrue(snapshot["host"]["windows_bridge"]["available"])
