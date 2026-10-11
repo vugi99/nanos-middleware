@@ -141,6 +141,29 @@ include new diagnostics from `.logs/windows-host/host.log`. Repair requires
 Windows interoperability; the healthy bridge then serves ordinary sandbox
 commands through workspace files.
 
+An isolated CLI runtime can reuse that operator-started bridge without moving
+server state or copying credentials. Put the global option before the command;
+relative paths resolve against the caller's directory, before changing workspace:
+
+```bash
+python3 nanos-middleware/scripts/runner.py --workspace /tmp/isolated-runtime --host-dir /absolute/server/.logs/windows-host client start --connect 192.0.2.1:7777
+python3 nanos-middleware/scripts/runner.py --workspace /tmp/isolated-runtime client status
+python3 nanos-middleware/scripts/runner.py --workspace /tmp/isolated-runtime client stop
+```
+
+`--host-dir` selects the client transport independently of the server workspace.
+It is also forwarded to workers of a retained `session`. The selected path is
+stored in each owned client record and watcher; subsequent inspection, health
+checks and stop use that recorded path, even when the option is omitted or a
+new launch selects a different bridge. Authentication and the bridge's configured
+executable restrictions still apply. An explicitly selected missing or unhealthy
+bridge fails with `CLIENT_HOST_UNAVAILABLE` before launch and preserves existing
+ownership; it never falls back to direct Windows interop. From an allowed host
+shell, check `runner.py --workspace /absolute/server host status` and restore the
+original bridge with `host start --repair-stale`, then retry the client operation.
+Without `--host-dir`, new launches keep using a workspace-local bridge when present.
+The option does not relocate the operator's `host start` service.
+
 ### Multiline Lua & Script Execution
 
 Execute Lua files or scripts directly via `exec --file` or standard input:
@@ -338,6 +361,30 @@ execution context/session. Port probes are observations in the current network
 namespace and cannot identify or authorize actions against the owning process;
 use the retained session or owning host for further inspection. A start can still
 lose a race to another process after the probe.
+
+For an explicit runtime reporting `INACCESSIBLE`, `server stop` refuses unverified
+termination and `server stop --force --stale-session` is inapplicable: the adapter
+does not record a retained controller to kill. Both diagnostics preserve state
+and identify the runtime directory, run ID and recorded owner namespace.
+
+If the original launching runner handle is still retained, send
+`{"argv":["server","status"]}` then `{"argv":["server","stop"]}` through that
+same handle. For a runtime originally launched through a configured durable host
+session, check `durable_session.py --workspace /absolute/server status`, then use
+`durable_session.py --workspace /absolute/server request -- server stop`.
+If neither controller is available, return to the recorded owning host/PID
+namespace and run:
+
+```bash
+python3 nanos-middleware/scripts/runner.py --workspace /absolute/server server status
+python3 nanos-middleware/scripts/runner.py --workspace /absolute/server server stop
+python3 nanos-middleware/scripts/runner.py --workspace /absolute/server server status
+```
+
+Include the original `--client-context` when used. Starting a new retained or
+durable session cannot adopt an already inaccessible process. If its owner context
+cannot be reached, leave the ownership records intact until the operator can
+inspect there; port visibility alone does not establish that the engine is dead.
 
 | Work mode | Runtime route |
 | --- | --- |

@@ -19,7 +19,11 @@ class WindowsBridge:
                 raise ValueError("Host heartbeat is stale")
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise RuntimeError(
-                "CLIENT_HOST_UNAVAILABLE: configured Windows bridge is unavailable"
+                f"CLIENT_HOST_UNAVAILABLE: Windows bridge at {self.directory} is missing or unhealthy; "
+                "from an allowed Windows host context run "
+                f"runner.py --workspace {str(self.directory.parent.parent)!r} host start --repair-stale "
+                "for a workspace .logs/windows-host bridge (otherwise restart its original operator launcher), "
+                "then retry. Ownership is preserved; direct interop is disabled"
             ) from error
         request_id = secrets.token_hex(16)
         incoming = self.directory / (request_id + ".request")
