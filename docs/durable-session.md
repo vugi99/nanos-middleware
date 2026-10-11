@@ -2,9 +2,14 @@
 
 A detached engine survives an ordinary controller exit, but `setsid()` cannot
 save it when a supervisor destroys the controller's PID namespace. Use the
-opt-in host session for disposable Linux/WSL sandboxes. It launches the existing
-JSONL session transport through the **host systemd user manager**; the session,
-workers and server run outside the caller's sandbox namespace.
+opt-in host session only when the tool cannot keep a `runner.py ... session`
+invocation alive across operations. A retained runner session is the normal
+choice when the calling tool supports it; the durable helper is the fallback
+for disposable Linux/WSL sandboxes with an available host systemd user manager.
+It launches the existing JSONL session transport through that manager; the
+session, workers and server run outside the caller's sandbox namespace. See
+[Agent Sandbox Sessions](../NAT-AGENTS.md#agent-sandbox-sessions) for the route
+selection and retained-runner workflow.
 
 ## Scope: standalone sessions only
 

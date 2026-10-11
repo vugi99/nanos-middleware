@@ -140,7 +140,14 @@ and require that many matching log lines after the supplied checkpoint.
 ## Standalone workflow
 
 No manager installation or MCP connection is required. Run from a server root
-containing Config.toml, Packages and the native server binary:
+containing Config.toml, Packages and the native server binary. The direct
+commands below assume the server remains accessible after each command returns.
+For per-invocation PID namespaces, use a retained `runner.py ... session` and
+send these operations through its request handle. If the tool cannot keep that
+invocation alive, use the [durable host fallback](durable-session.md) for
+standalone work; parallel runtimes must use `nanos-session-manager`. See
+[Agent Sandbox Sessions](../NAT-AGENTS.md#agent-sandbox-sessions) for the route
+selection and transports.
 
 ```bash
 python3 nanos-middleware/scripts/runner.py server start --offline --timeout 300
