@@ -94,6 +94,22 @@ python3 nanos-middleware/scripts/runner.py logs --list
 python3 nanos-middleware/scripts/runner.py logs --clean
 ```
 
+### Waiting for Collider PTEST suites
+
+Collider suites can deliberately load invalid Lua fixtures to verify compile-error handling. The runner normally treats a native Lua compile error in the server log as a command failure and stops waiting, even when the suite is expected to continue and report its result. Add `--no-fail-fast` when waiting for a suite that includes these fixtures. This keeps the wait active through fixture compile errors; server exits, memory failures, and timeouts still fail.
+
+For PTEST, use a unique session ID and wait for the matching root-suite completion marker. Require `outcome=complete` so a failed, timed-out, or incomplete test run returns a nonzero exit status:
+
+```bash
+SESSION_ID="collider-$(date +%s)"
+python3 nanos-middleware/scripts/runner.py exec \
+  "collider ptest collider --session-id ${SESSION_ID}" \
+  --wait-for "PTEST_SESSION_FINISH id=${SESSION_ID}" \
+  --require-outcome complete --no-fail-fast --timeout 600
+```
+
+The same flags are available on `server exec`. Prefer the exact `PTEST_SESSION_FINISH` marker over a generic `Summary:` match, which may come from a nested fixture or child suite before the root suite has finished.
+
 `server start` records an owned process identity and returns a nonzero status on an observed launch failure. Runtime state and logs are retained for diagnosis. Use `signals wait --server-ready --timeout 120` before runtime commands; launch acknowledgment alone does not establish readiness. `server stop --kill` immediately stops only the verified owned engine and checks helper/group cleanup.
 
 
