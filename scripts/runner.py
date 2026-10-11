@@ -6,7 +6,7 @@ Single command entrypoint for AI Agents and developers to manage Nanos World
 Server, Client instances, Log inspection, and Command execution.
 
 Usage:
-  python3 runner.py server start [--timeout 300] [--offline] [--exe PATH] [--port PORT] [--custom-settings SETTINGS] [--extra-args ARGS]
+  python3 runner.py server start [--timeout 1200] [--offline] [--exe PATH] [--port PORT] [--custom-settings SETTINGS] [--extra-args ARGS]
   python3 runner.py server stop
   python3 runner.py server status
   python3 runner.py status
@@ -167,7 +167,7 @@ def main(argv=None):
     server_sub = server_parser.add_subparsers(dest="action", help="Server action")
     
     server_start = server_sub.add_parser("start", help="Start NanosWorldServer")
-    server_start.add_argument("--timeout", type=int, default=300, help="Auto-stop timeout in seconds (default: 300)")
+    server_start.add_argument("--timeout", type=int, default=1200, help="Auto-stop timeout in seconds (default: 1200)")
     server_start.add_argument(
         "--max-memory-mb",
         type=int,
@@ -191,6 +191,10 @@ def main(argv=None):
     server_exec.add_argument("--wait-for-file", help="Wait for a completion file to appear or advance its mtime")
     server_exec.add_argument("--wait-for-file-max-age", type=float, help="Maximum age in seconds for the completion file")
     server_exec.add_argument("--timeout", type=int, default=120, help="Timeout in seconds for --wait-for (default: 120)")
+
+    server_cleanup = server_sub.add_parser("cleanup", help="Archive dead runtime state without deleting logs or sources")
+    server_cleanup.add_argument("--force", action="store_true", help="Acknowledge inaccessible owner processes are gone after checking the owning host")
+    server_cleanup.add_argument("--reason", default="", help="Required reason for forced eviction")
 
     server_stop = server_sub.add_parser("stop", help="Stop NanosWorldServer")
     server_stop.add_argument("--force", action="store_true", help="Recover a verified untracked server")
@@ -508,6 +512,15 @@ def main(argv=None):
             if args.wait_for and args.wait_for_file:
                 server_exec.error("Choose --wait-for or --wait-for-file")
             if not server.execute_command(cmd_str, **execute_options):
+                sys.exit(1)
+        elif args.action == "cleanup":
+            try:
+                if active_runtime is None:
+                    from standalone import install
+                    active_runtime = install(host_dir=args.host_dir)
+                print(json.dumps(active_runtime.clean_stale_state(force=args.force, reason=args.reason)))
+            except Exception as error:
+                print(f"Error: {error}")
                 sys.exit(1)
         elif args.action == "stop":
             if not server.stop_server(force=args.force, target_pid=args.pid, kill=args.kill, stale_session=args.stale_session):
