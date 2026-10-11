@@ -141,6 +141,12 @@ include new diagnostics from `.logs/windows-host/host.log`. Repair requires
 Windows interoperability; the healthy bridge then serves ordinary sandbox
 commands through workspace files.
 
+Native client monitors retry transient Windows/UNC status-file replacement
+errors and keep monitoring after publication failures. They reapply the console
+QuickEdit guard while the client runs, because startup code can reset console
+input mode. A console title beginning with “Selection” indicates active text
+selection; restart only the affected owned client when it stops responding.
+
 An isolated CLI runtime can reuse that operator-started bridge without moving
 server state or copying credentials. Put the global option before the command;
 relative paths resolve against the caller's directory, before changing workspace:
