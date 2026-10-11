@@ -223,6 +223,39 @@ if __name__ == "__main__":
     unittest.main()
 
 class CrashHealthTests(unittest.TestCase):
+    def test_monitor_recovers_from_status_publication_failure(self):
+        import tempfile
+        from unittest.mock import MagicMock
+
+        kernel = MagicMock()
+        kernel.OpenProcess.return_value = 123
+        kernel.WaitForSingleObject.side_effect = [258, 0]
+        processes = [{'pid': 42, 'parent': 0, 'name': 'NanosWorld.exe'}]
+        publish = host.atomic
+        attempts = []
+
+        def flaky_publish(output, state):
+            attempts.append(dict(state))
+            if len(attempts) == 1:
+                raise PermissionError('UNC reader holds status file')
+            publish(output, state)
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(host.ct, 'WinDLL', return_value=kernel, create=True), \
+                patch.object(host, 'disable_quick_edit', return_value=True) as guard, \
+                patch.object(host, 'process_snapshot', return_value=processes), \
+                patch.object(host, 'scoped_windows', return_value=[]), \
+                patch.object(host, 'atomic', side_effect=flaky_publish), \
+                patch.object(host.time, 'sleep'), patch('builtins.print'):
+            output = Path(directory, 'health.json')
+            host.monitor_client(42, 100, output)
+            state = json.loads(output.read_text())
+
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(state['code'], 'CLIENT_EXITED')
+        self.assertEqual(guard.call_count, 2)
+        kernel.CloseHandle.assert_called_once_with(123)
+
     def test_monitor_retains_steam_dialog_as_readiness_failure(self):
         import json
         import tempfile

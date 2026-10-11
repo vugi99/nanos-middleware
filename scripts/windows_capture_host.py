@@ -11,6 +11,8 @@ import zlib
 from ctypes import wintypes as wt
 from pathlib import Path
 
+from windows_host import atomic
+
 MAX_PIXELS = 20_000_000
 
 # Class names an Unreal Engine game window has been observed to use. UE renames
@@ -398,7 +400,7 @@ def monitor_client(pid, spawn_time, output):
                         handle = kernel.OpenProcess(0x100000 | 0x1000, False, child)
                         if handle:
                             handles[child] = handle
-                    if child not in protected and disable_quick_edit(kernel, child):
+                    if disable_quick_edit(kernel, child):
                         protected.add(child)
             state = {"pid": pid, "spawn_time": spawn_time, "checked_at": time.time(),
                      "quick_edit_disabled_pids": sorted(protected)}
@@ -425,9 +427,10 @@ def monitor_client(pid, spawn_time, output):
                     state.update(code="CLIENT_CRASHED", detail=detail)
                 elif not scope:
                     state.update(code="CLIENT_EXITED", detail="Process exited before monitor attached; exit code unavailable")
-            temporary = output.with_suffix(".tmp")
-            temporary.write_text(json.dumps(state), encoding="utf-8")
-            temporary.replace(output)
+            try:
+                atomic(output, state)
+            except OSError as error:
+                print(f"Client health publication failed: {error}", flush=True)
             if state.get("code") in ("CLIENT_EXITED", "STEAM_NOT_RUNNING"):
                 break
             time.sleep(0.5)
