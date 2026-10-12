@@ -241,6 +241,7 @@ The middleware ships with a cross-platform test suite built exclusively on the P
 |------|-------|-------------------------|---------|
 | Unit tests | `tests/test_*.py` (`server`, `client`, `signals`, `read_logs`, `runner` CLI) | No | ✅ always |
 | Sandbox end-to-end | `tests/test_sandbox_e2e.py` | No (stub server scripts) | ✅ always (POSIX/WSL; skipped on native Windows) |
+| Required runtime gate | `tests/runtime_e2e.py` | Real server + client + middleware/collider packages | Required after agent changes; see `AGENTS.md` |
 | Server end-to-end | `tests/server_e2e.py` | Yes — real server binary only (`.sh`/`.exe`) | ❌ manual run only |
 | Live end-to-end | `tests/live_e2e.py` | Yes — real server + client | ❌ manual run only |
 
@@ -679,3 +680,17 @@ result = runtime.execute_report(
 
 This pattern preserves authentication, package scoping, and the bounded transport
 contract while allowing larger probe logic to execute reliably.
+
+### Required agent live verification
+
+Run the isolated gate after middleware changes, from one retained host invocation:
+
+```bash
+python3 nanos-middleware/scripts/tests/runtime_e2e.py --server-root /absolute/operator-server \
+  --host-dir /absolute/operator-server/.logs/windows-host \
+  --output /absolute/operator-server/.logs/live-gate-<unique-run>
+```
+
+It authenticates the bridge before launching an engine, copies `middleware` and `collider` into a private server root, verifies server IPC, client readiness, shared Lua on both sides, middleware suites and fresh reload, then confirms owned cleanup. Shared configuration and sources are untouched. `report.json` and runtime logs remain under the output directory. A missing bridge or client returns failure; a server-only success cannot pass this gate. WSL requires the explicit operator bridge; native Windows can omit `--host-dir`. The host must see staged packages at the same path used by the retained invocation.
+
+If bridge bootstrap reports `UtilBindVsockAnyPort`, run `runner.py --workspace <operator-server> host start --repair-stale` from an allowed host context. A retained Linux server session cannot repair Windows interoperability. Direct local startup remains supported for native terminals; disposable agent sandboxes use the retained session, durable host or manager routes documented in `NAT-AGENTS.md`.

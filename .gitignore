@@ -4,3 +4,5 @@ scripts/tests/__pycache__
 
 *.egg-info/
 __pycache__/
+.pytest_cache/
+.ruff_cache/

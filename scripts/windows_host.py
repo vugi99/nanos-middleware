@@ -450,7 +450,16 @@ def start(python_exe=None, client_exe=None, repair=False):
     log_offset = log_path.stat().st_size if log_path.exists() else 0
     result = subprocess.run(command, capture_output=True, text=True, timeout=30 if repair else 15)
     if result.returncode:
-        raise HostError('Windows host bootstrap failed: ' + result.stderr.strip()[:1000])
+        diagnostic = ' '.join((result.stderr or result.stdout).split())[:1000]
+        if sys.platform != 'win32' and 'UtilBindVsockAnyPort' in diagnostic:
+            raise HostError(
+                'WSL_INTEROP_UNAVAILABLE: Windows host bootstrap requires an allowed host context; '
+                'this sandbox cannot create the Windows interoperability socket. '
+                'Run runner.py host start --repair-stale from the operator host, then use '
+                '--host-dir <operator-workspace>/.logs/windows-host for client/session commands. '
+                'A Linux server host does not provide Windows interoperability. Original diagnostic: '
+                + diagnostic)
+        raise HostError('Windows host bootstrap failed: ' + diagnostic)
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         if available():

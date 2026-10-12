@@ -109,6 +109,20 @@ class HostTests(SandboxTestCase):
         self.assertEqual(bootstrap.call_args.args[0][-1], '--repair-stale')
         self.assertEqual(bootstrap.call_args.kwargs['timeout'], 30)
 
+    @patch('windows_host.sys.platform', 'linux')
+    def test_bootstrap_vsock_failure_explains_host_recovery_without_launch_retry(self):
+        diagnostic = '<3>WSL ERROR: UtilBindVsockAnyPort:317: socket failed 1'
+        with patch('windows_host.available', return_value=False), \
+                patch('client.resolve_client_path', return_value=__file__), \
+                patch('window_capture._windows_path', side_effect=str), \
+                patch('window_capture._python_command', return_value=['python.exe']), \
+                patch('windows_host.subprocess.run', return_value=Mock(returncode=1, stderr=diagnostic)) as bootstrap:
+            with self.assertRaisesRegex(windows_host.HostError, 'WSL_INTEROP_UNAVAILABLE.*allowed host context') as failure:
+                windows_host.start(repair=True)
+        self.assertIn(diagnostic, str(failure.exception))
+        self.assertIn('--host-dir', str(failure.exception))
+        bootstrap.assert_called_once()
+
     def test_repair_refuses_incomplete_identity_and_wrong_interpreter(self):
         for field, value in [('identity', None), ('executable', None), ('executable', '/other/python.exe')]:
             with self.subTest(field=field, value=value):

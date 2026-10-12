@@ -53,4 +53,22 @@ This is the CI entry point and requires no Nanos binaries. Tests run in fresh te
 
 Add focused regression coverage for behavioral fixes. Test both successful and refused operations when changing ownership, IPC, memory enforcement, or recovery. Keep platform skips explicit and justified. CI runs the suite on Ubuntu and Windows; verify platform-sensitive changes on both when available and report any unverified platform.
 
-Real-server and client harnesses (`server_e2e.py`, `live_e2e.py`, and `wsl_e2e.py`) are opt-in and are not discovered by the unit runner. Use them when the change requires real engine or host integration. Read their prerequisites in [README.md](README.md) and [NAT-AGENTS.md](NAT-AGENTS.md), use an isolated owned workspace, wait on deterministic signals, restore temporary configuration, and stop only the processes created for the run. Report which checks passed, which were skipped, and any live verification limits.
+## Required Live Gate
+
+After changing middleware code, tests, runtime instructions or startup workflows, run the real server/client/shared gate as well as the unit and lint checks. Unit tests and a server-only run cannot satisfy this requirement. Documentation-only edits outside runtime instructions may omit it with an explicit explanation.
+
+```bash
+python3 scripts/tests/runtime_e2e.py --server-root /absolute/operator-server \
+  --host-dir /absolute/operator-server/.logs/windows-host \
+  --output /absolute/operator-server/.logs/live-gate-<unique-run>
+```
+
+Run from one retained host invocation. The output directory must be new; the gate stages private packages/configuration and uses explicit runtime ownership. Require every check and owned cleanup to pass in `report.json`: authenticated Windows snapshot and installation preflight, server IPC, real client readiness, shared Lua on server and client, middleware suites, fresh reload readiness and a post-reload client round trip. Keep the report and runtime logs as evidence and link them in the final response.
+
+In WSL, first run `runner.py --workspace <operator-server> host status` and verify an authenticated snapshot through the gate. A heartbeat alone is insufficient. If unavailable, run `host start --repair-stale` from an allowed operator host context, then retry with the explicit `--host-dir`. `UtilBindVsockAnyPort` means the caller cannot bootstrap Windows interoperability; repeating bootstrap inside that sandbox or changing the Linux server launch route cannot repair it. Use the available host execution route. Never fall back to direct interop when an explicit bridge fails.
+
+For sandboxed agent work, use the retained session/handoff route, durable host fallback or manager-owned host route described in `NAT-AGENTS.md`; do not launch a detached standalone server across disposable tool contexts. Native local CLI startup remains supported. Never adopt or stop an unowned runtime.
+
+A failed or unavailable bridge, missing client, failed readiness, failed round trip or uncertain cleanup makes live verification **incomplete**. Continue independent fixes and attempt recovery, but do not mark the change fully verified or claim completion of client/shared checks. Report the exact failure and outstanding checks. On native Windows, omit `--host-dir` and verify native process handling; report any platform that was not exercised.
+
+The narrower `server_e2e.py` and `live_e2e.py` harnesses remain useful for targeted lifecycle diagnosis and CI. `wsl_e2e.py` adds the optional two-runtime session-manager matrix; it is not a prerequisite for the standalone gate.

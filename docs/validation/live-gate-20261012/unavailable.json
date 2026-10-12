@@ -1,0 +1,9 @@
+{
+  "status": "failed",
+  "checks": [],
+  "cleanup": [],
+  "failure": {
+    "type": "RuntimeError",
+    "message": "CLIENT_HOST_UNAVAILABLE: Windows bridge at /home/alexa/nanos/paserver/.logs/nonexistent-live-gate-host is missing or unhealthy; from an allowed Windows host context run runner.py --workspace '/home/alexa/nanos/paserver' host start --repair-stale for a workspace .logs/windows-host bridge (otherwise restart its original operator launcher), then retry. Ownership is preserved; direct interop is disabled"
+  }
+}
