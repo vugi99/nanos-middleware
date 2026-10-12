@@ -37,7 +37,7 @@ class HandoffValidationTests(SandboxTestCase):
             "kind": "server",
             "run_id": "run-a",
             "owner": self.owner,
-            "context": str(self.state_dir),
+            "context": str(self.state_dir.resolve()),
             "root": self._sandbox_dir,
         }
         (self.state_dir / "runtime_server.json").write_text(json.dumps(self.record))
