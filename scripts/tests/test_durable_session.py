@@ -109,6 +109,24 @@ class DurableSessionTests(SandboxTestCase):
             self.session.request(["status"])
         self.assertEqual(self.session.requests.read_text().splitlines(), requests)
 
+    def test_request_waits_for_result_after_acceptance(self):
+        def respond(_):
+            request = json.loads(self.session.requests.read_text().splitlines()[-1])
+            with self.session.responses.open("a", encoding="utf-8") as stream:
+                for event in (
+                    {"event": "accepted", "id": request["id"]},
+                    {"event": "result", "id": request["id"], "exit_code": 0, "output": "done"},
+                ):
+                    stream.write(json.dumps(event) + "\n")
+
+        with (
+            patch.object(self.session, "active", return_value=True),
+            patch("durable_session.time.sleep", side_effect=respond),
+        ):
+            reply = self.session.request(["status"], timeout=2)
+        self.assertEqual(reply["event"], "result")
+        self.assertEqual(reply["output"], "done")
+
     def test_stale_or_foreign_health_is_not_running(self):
         self.session.prepare()
         for health in [

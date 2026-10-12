@@ -428,6 +428,14 @@ For the retained-session setup, file transport, and fallback decision, see
 [Agent Sandbox Sessions](NAT-AGENTS.md#agent-sandbox-sessions). A durable host
 session is not needed when the tool can keep the runner invocation alive.
 
+Retained stdin and JSONL file sessions emit `{"event":"accepted","id":...}`
+after validating each request, before launching its worker. This acknowledges
+acceptance only; command completion and side effects remain unconfirmed until
+the matching `{"event":"result","id":...,"exit_code":...,"output":...}`.
+Requests run sequentially. Consumers waiting for completion must filter for
+`event: "result"`; malformed or refused requests return a result without an
+acknowledgement. Valid `session-close` requests also receive both events.
+
 For in-depth operational architecture, client ownership contexts, persistent agent sandbox loops (stdin/JSONL file transports), crash/hang detection, and server recovery rules, consult:
 - **[NAT-AGENTS.md](NAT-AGENTS.md)** — Comprehensive runtime rules, sandbox transport protocols, and error-handling reference.
 - **[docs/security.md](docs/security.md)** — IPC authentication and Windows host bridge security architecture.

@@ -141,9 +141,9 @@ def _consume(root, request_path, response_path, checkpoint, dispatch, partial_ti
                 reply, close = ({"event": "result", "id": request_id, "exit_code": 2,
                                  "output": str(error) + "\n"}, False)
             else:
-                reply, close = dispatch(text, str(root))
+                reply, close = dispatch(text, str(root), emit=emit)
         else:
-            reply, close = dispatch(text, str(root))
+            reply, close = dispatch(text, str(root), emit=emit)
         emit(reply)
         del state['pending']
         save(state)

@@ -187,11 +187,17 @@ def request(workspace, context, argv, *, timeout=190, worker_timeout=180):
                             and reply.get("event") == "result"
                         ):
                             return reply
+            if chunk:
+                continue
             try:
                 active_route = load_route(
                     state_dir / "session_route.json", workspace, context
                 )
             except RuntimeError as exc:
+                # Closing the route follows flushing the final result. Drain it
+                # even if the owner exited between the read and route check.
+                if response_path.stat().st_size > offset:
+                    continue
                 raise RuntimeError(
                     f"HANDOFF_UNKNOWN: owner route ended while waiting for request {request_id}"
                 ) from exc

@@ -113,6 +113,17 @@ permits later requests to run; it does not prove that an engine command stopped.
 Stop owned processes explicitly before sending
 `{"id":"close","argv":["session-close"]}` or closing stdin.
 
+Both stdin and file transports flush `{"event":"accepted","id":...}` after
+request validation and before worker launch. The acknowledgement confirms only
+acceptance, not completion, delivery to the engine, or side effects. Queued
+requests are acknowledged when their turn begins. Each request then emits one
+matching `event: "result"` with its `id`, `exit_code`, and captured `output`;
+wait for that result before sending dependent commands. Malformed or refused
+requests emit a terminal result without an acknowledgement and leave the
+session available for later requests. Valid `session-close` requests receive
+an acknowledgement followed by their final result. Consumers that wait for
+completion must ignore `accepted` events and select the matching `result`.
+
 Do not truncate/replace active stream files or reuse request IDs. Partial lines
 wait for completion; after 30 seconds without growth, `PARTIAL_REQUEST` rejects
 the trailing fragment (null ID). Append a newline before submitting more work.

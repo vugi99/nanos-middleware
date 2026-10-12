@@ -23,7 +23,7 @@ class SessionTests(SandboxTestCase):
         output = io.StringIO()
         with redirect_stdout(output):
             runner.run_session(os.getcwd(), stream)
-        return [json.loads(line) for line in output.getvalue().splitlines()]
+        return [reply for line in output.getvalue().splitlines() if (reply := json.loads(line))["event"] != "accepted"]
 
     def test_dispatches_workers_and_continues_after_failure(self):
         with patch("runner.subprocess.run", side_effect=[
@@ -74,7 +74,7 @@ class SessionTests(SandboxTestCase):
         output = io.StringIO()
         with redirect_stdout(output):
             runner.run_session(os.getcwd(), stream)
-        replies = [json.loads(line) for line in output.getvalue().splitlines()]
+        replies = [reply for line in output.getvalue().splitlines() if (reply := json.loads(line))["event"] != "accepted"]
         self.assertEqual([r["exit_code"] for r in replies[1:]], [2, 2, 0])
         self.assertIn("usage:", replies[2]["output"])
 
@@ -105,6 +105,7 @@ class SessionTests(SandboxTestCase):
             controller.stdin.write(json.dumps({'id': 'start', 'argv': [
                 'server', 'start', '--offline', '--timeout', '60']}) + '\n')
             controller.stdin.flush()
+            self.assertEqual(json.loads(controller.stdout.readline()), {'event': 'accepted', 'id': 'start'})
             self.assertEqual(json.loads(controller.stdout.readline())['exit_code'], 0)
             controller.terminate()
             controller.communicate(timeout=5)
