@@ -57,12 +57,6 @@ def check(name, condition, detail=""):
     return condition
 
 
-def cleanup():
-    with redirect_stdout(io.StringIO()):
-        server.stop_server()
-        client.stop_clients()
-
-
 def _normalize_argv(argv=None):
     if argv is None:
         argv = sys.argv[1:]
@@ -93,7 +87,9 @@ def main():
     parser.add_argument("--client-extra-args", default="", help="Optional client extra CLI arguments")
     parser.add_argument("--client-contexts", action="store_true", help="Verify two independent Windows client ownership contexts (offline only)")
     parser.add_argument("--context-timeout", type=int, default=0, help="Expire the first context via its watcher instead of explicit stop (requires --client-contexts)")
+    parser.add_argument("--host-dir", help="Operator Windows bridge directory (required in sandboxed WSL)")
     args = parser.parse_args(_normalize_argv())
+    FAILURES.clear()
     if args.client_contexts and not args.offline:
         parser.error('--client-contexts requires --offline')
     if args.context_timeout < 0 or (args.context_timeout and not args.client_contexts):
@@ -101,6 +97,27 @@ def main():
 
     print("=== Live E2E: Nanos World Middleware ===")
     print(f"Platform: {sys.platform}")
+
+    from pathlib import Path
+
+    from standalone import Runtime, RuntimeContext
+
+    import windows_host
+
+    # Preserve this legacy harness's dynamic client ownership contexts.
+    if args.host_dir:
+        host_dir = Path(args.host_dir).resolve()
+        windows_host.directory = lambda: host_dir
+    owned_runtime = Runtime(RuntimeContext(
+        Path.cwd(), Path.cwd() / '.logs/standalone', windows_host_dir=args.host_dir))
+    try:
+        owned_runtime._windows_snapshot()
+        evidence = owned_runtime.preflight_clients()
+        if not check("client preflight", evidence["allowed"], str(evidence)):
+            return 1
+    except Exception as error:
+        check("client transport preflight", False, str(error))
+        return 1
 
     running_server = server.find_running_server_pids()
     running_clients = client.find_running_client_pids()
@@ -137,7 +154,8 @@ def main():
                 return 1
 
             print("[3/5] Starting light client...")
-            with redirect_stdout(io.StringIO()):
+            client_output = io.StringIO()
+            with redirect_stdout(client_output):
                 ok = client.start_client(
                     connect=args.connect,
                     light=True,
@@ -146,7 +164,7 @@ def main():
                     timeout=args.timeout,
                     extra_args=args.client_extra_args,
                 )
-            if not check("client start", ok):
+            if not check("client start", ok, client_output.getvalue().strip()):
                 return 1
 
             if args.client_extra_args:
