@@ -50,7 +50,7 @@ class DurableSession:
         except (OSError, ValueError, KeyError, TypeError):
             return False
 
-    def dispatch(self, line, workspace):
+    def dispatch(self, line, workspace, emit=None):
         import runner
 
         request = None
@@ -98,7 +98,7 @@ class DurableSession:
                 "exit_code": 2,
                 "output": str(exc) + "\n",
             }, False
-        return runner.dispatch_session_request(line, workspace)
+        return runner.dispatch_session_request(line, workspace, emit=emit)
 
     def serve(self):
         import session_transport
@@ -308,7 +308,11 @@ class DurableSession:
                             pending = b""
                             continue
                         pending = b""
-                        if isinstance(reply, dict) and reply.get("id") == request_id:
+                        if (
+                            isinstance(reply, dict)
+                            and reply.get("event") == "result"
+                            and reply.get("id") == request_id
+                        ):
                             return reply
                     else:
                         time.sleep(0.05)

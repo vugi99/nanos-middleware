@@ -39,7 +39,7 @@ import window_capture
 import windows_host
 
 
-def dispatch_session_request(line, workspace, host_dir=None):
+def dispatch_session_request(line, workspace, host_dir=None, emit=None):
     """Run one bounded worker in the retained session's namespace."""
     request_id = None
     try:
@@ -53,6 +53,8 @@ def dispatch_session_request(line, workspace, host_dir=None):
         if argv == ["session-close"]:
             if request.get("handoff") is not None:
                 _verify_handoff_target(request["handoff"], argv, workspace, host_dir)
+            if emit is not None:
+                emit({"event": "accepted", "id": request_id})
             return {"event": "result", "id": request_id, "exit_code": 0, "output": "Session closed; processes are not stopped.\n"}, True
         if argv[0] == "session" or any(arg == "--workspace" or arg.startswith("--workspace=") for arg in argv):
             raise ValueError("Session requests cannot nest sessions or change workspace")
@@ -65,6 +67,8 @@ def dispatch_session_request(line, workspace, host_dir=None):
         handoff = request.get("handoff")
         if handoff is not None:
             _verify_handoff_target(handoff, argv, workspace, host_dir)
+        if emit is not None:
+            emit({"event": "accepted", "id": request_id})
         completed = subprocess.run(
             [sys.executable, os.path.abspath(__file__), "--workspace", workspace,
              *(["--host-dir", host_dir] if host_dir else []), *argv],
@@ -198,13 +202,15 @@ def run_session(workspace, input_stream=None, host_dir=None):
     """Keep the namespace alive; EOF/close do not implicitly stop processes."""
     workspace = os.path.abspath(workspace)
     stream = input_stream if input_stream is not None else sys.stdin
-    print(json.dumps({"event": "ready", "workspace": workspace}), flush=True)
+    def emit(reply):
+        print(json.dumps(reply, ensure_ascii=False), flush=True)
+
+    emit({"event": "ready", "workspace": workspace})
     for line in stream:
         if not line.strip():
             continue
-        reply, close = (dispatch_session_request(line, workspace, host_dir=host_dir)
-                        if host_dir else dispatch_session_request(line, workspace))
-        print(json.dumps(reply, ensure_ascii=False), flush=True)
+        reply, close = dispatch_session_request(line, workspace, host_dir=host_dir, emit=emit)
+        emit(reply)
         if close:
             break
 

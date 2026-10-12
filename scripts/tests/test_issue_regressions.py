@@ -81,9 +81,9 @@ class SessionTransportTests(SandboxTestCase):
         output = io.StringIO()
         with patch('runner.subprocess.run', side_effect=[first, second]), redirect_stdout(output):
             runner.run_session(os.getcwd(), requests)
-        replies = [json.loads(line) for line in output.getvalue().splitlines()]
-        self.assertIn('WATCHDOG', replies[1]['output'])
-        self.assertEqual(replies[2]['exit_code'], 0)
+        replies = [reply for line in output.getvalue().splitlines() if (reply := json.loads(line))['event'] == 'result']
+        self.assertIn('WATCHDOG', replies[0]['output'])
+        self.assertEqual(replies[1]['exit_code'], 0)
 
     def test_file_partial_and_restart_does_not_replay(self):
         request = Path('requests.jsonl')
@@ -201,9 +201,9 @@ class DurableStreamTests(SandboxTestCase):
         output = io.StringIO()
         with redirect_stdout(output):
             runner.run_session(os.getcwd(), requests)
-        replies = [json.loads(line) for line in output.getvalue().splitlines()]
-        self.assertIn('WATCHDOG', replies[1]['output'])
-        self.assertEqual(replies[2]['exit_code'], 0)
+        replies = [reply for line in output.getvalue().splitlines() if (reply := json.loads(line))['event'] == 'result']
+        self.assertIn('WATCHDOG', replies[0]['output'])
+        self.assertEqual(replies[1]['exit_code'], 0)
 
     def test_remote_client_not_disconnected_by_local_restart(self):
         write_state_file(self._sandbox_dir, {'instance_id': 'new', 'start_time': 200})
