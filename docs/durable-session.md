@@ -92,6 +92,11 @@ For longer tests, set both helper options before `--`, for example
   explicit server timeout/memory enforcement. The user manager must outlive the
   disposable controller; user logout behavior depends on the host configuration.
 
+This broker is not an adoption route for a runtime launched in another retained
+session or PID namespace. Use that runtime's live `session --handoff` route,
+the original retained session handle, or an external broker/session manager
+already running in its owner context.
+
 ## Verification
 
 CI exercises controller exit, subsequent status/console/stop, changed identity,

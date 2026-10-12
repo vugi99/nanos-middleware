@@ -10,7 +10,7 @@ Python middleware for controlling the Nanos World Server and Client, executing c
 Read [the explicit runtime/operator guide](docs/parallel-runtime.md) for API contracts, fresh reload checkpoints, staged worktree builds, ownership/failure rules, cache limitations and a complete standalone workflow. Independent user sessions do not require delegation; NAT worktrees, manager staging/ports and middleware runtime contexts have separate responsibilities.
 
 ## Operational Rules
-- **Choose the runtime session for the tool boundary**: Use ordinary `runner.py` commands only when the server remains accessible after the launch command returns in that tool environment. If calls have separate PID namespaces or a server launched in one call disappears in the next, start a retained `runner.py ... session` before starting the server and keep all runtime commands on that handle. If the tool or sandbox cannot keep that invocation alive between calls, use the opt-in [durable host session](docs/durable-session.md) as a standalone fallback when a host systemd user manager is available. Parallel work always uses `nanos-session-manager`; never point `durable_session.py` at a manager runtime. See [Agent Sandbox Sessions](#agent-sandbox-sessions) for the decision and transports. Windows host access is a separate prerequisite.
+- **Choose the runtime session for the tool boundary**: Use ordinary `runner.py` commands only when the server remains accessible after the launch command returns in that tool environment. For later calls in separate PID namespaces, a retained JSONL session started with `session --handoff` publishes a route that runs commands in the recorded owner's context. If the tool can retain only stdin, keep using that same handle. Without a live owner route, a new session cannot adopt the inaccessible process; return to its owning host or use an external broker/session manager already running in that context. The opt-in [durable host session](docs/durable-session.md) controls runtimes launched through that broker. Parallel work always uses `nanos-session-manager`; never point `durable_session.py` at a manager runtime. See [Agent Sandbox Sessions](#agent-sandbox-sessions) for the decision and transports. Windows host access is a separate prerequisite.
 - **Never Use Random Wait Times**: Do **NOT** guess arbitrary sleep/wait durations after starting the server or clients. Always block on deterministic runtime signals via `runner.py signals wait` (see [Signal-Based Waiting](#signal-based-waiting-replaces-random-waits)). Signals are detected from the server log by the middleware, not by timing guesses.
 - **Client Boot Time**: Clients take 5-15 seconds to boot and connect to the server. Wait for the `client_connected` signal (`signals wait --client-connected`) instead of a fixed sleep before checking server logs or performing tests.
 - **Sandboxed WSL client transport**: Before launching clients in an isolated workspace, inspect the operator workspace's Windows bridge with `runner.py --workspace <operator-workspace> host status`. Pass `--host-dir <operator-workspace>/.logs/windows-host` before `client` or a retained `session`; the server session does not provide Windows interoperability. If the heartbeat is stale, use `host start --repair-stale` from an allowed host context. `WSL_INTEROP_UNAVAILABLE` identifies a blocked direct Windows invocation, not a game startup failure. Managed runtimes select the same transport through `RuntimeContext.windows_host_dir`; keep their lifecycle on the manager route. See [the explicit bridge guide](README.md#usage).
@@ -35,13 +35,13 @@ The explicit runtime guide describes shared multiline encoding, deduplicated IPC
 ## Agent Sandbox Sessions
 
 Use this workflow when separate tool calls report `INACCESSIBLE or stale tracked
-instance`, or a server launched in one call disappears in the next. Start the
-session before starting a new server; it cannot adopt an inaccessible process
-from a different namespace. Keep the launching tool invocation alive and retain
-its handle while the runtime is in use. If the tool cannot retain that
-invocation, skip to [Durable host fallback](#durable-host-fallback) before
-starting a server; ordinary detached processes cannot survive a sandbox that
-destroys their PID namespace.
+instance`, or a server launched in one call disappears in the next. A route
+published by a live file-backed session lets later invocations hand commands to
+that exact owner context. Keep the session invocation alive while the runtime is
+in use. If the tool cannot retain that invocation, use the
+[Durable host fallback](#durable-host-fallback) before starting a server;
+ordinary detached processes cannot survive a sandbox that destroys their PID
+namespace.
 
 1. Open one long-lived tool invocation:
    `python3 /absolute/path/to/nanos-middleware/scripts/runner.py --workspace /absolute/path/to/server session`.
@@ -80,16 +80,31 @@ Use a retained long-running invocation of:
 
 ```bash
 python3 nanos-middleware/scripts/runner.py --workspace /absolute/path/to/server session \
-  --request-file .logs/agent-requests.jsonl --response-file .logs/agent-responses.jsonl
+  --request-file .logs/agent-requests.jsonl --response-file .logs/agent-responses.jsonl --handoff
 ```
 
-Later tool invocations append newline-terminated JSON requests to the request
-file and read the response file for a matching `event: "result"` and unique `id`.
-Inspect its exit code before sending dependent work. Both paths must be inside
-the workspace: sandbox `/tmp` mounts may be private to each invocation. Stdin
-mode is preferable when interactive standard input is available; file mode supplies the same
-request/result protocol without a held stdin descriptor. It still needs a live
-launching invocation and working Windows host access for Windows clients.
+The live owner route is recorded at `.logs/standalone/session_route.json` (or
+under `.logs/contexts/<name>/` for `--client-context`). From later invocations,
+use the runner command to query, execute against or stop the recorded runtime:
+
+```bash
+python3 nanos-middleware/scripts/runner.py --workspace /absolute/path/to/server handoff -- status
+python3 nanos-middleware/scripts/runner.py --workspace /absolute/path/to/server handoff -- exec players
+python3 nanos-middleware/scripts/runner.py --workspace /absolute/path/to/server handoff -- server stop
+python3 nanos-middleware/scripts/runner.py --workspace /absolute/path/to/server handoff -- session-close
+```
+
+Handoff checks the route heartbeat, private session token, runtime run ID and
+recorded owner identity inside the owner context before dispatch. Keep both
+transport files in the shared workspace. The route expires when its retained
+session exits or stops heartbeating; missing, expired or mismatched routes leave
+runtime state intact. Stop the server before closing the session.
+
+Without a live route, return to the recorded owning host/PID namespace. A new
+retained or durable session cannot adopt an inaccessible process. If that owner
+context cannot be reached, only an external broker or session manager already
+running there can provide the handoff. The durable host fallback controls
+standalone runtimes launched through that broker; it is not an adoption service.
 
 Requests run sequentially in worker processes in the retained namespace. Each
 has a 180-second watchdog, adjustable with the request's JSON `timeout` field;
@@ -110,10 +125,10 @@ for examples, locking, checkpoints and reader recovery.
 
 ### Durable host fallback
 
-Use the [durable Linux host session](docs/durable-session.md) only when the
-calling tool cannot keep a `runner.py session` invocation alive across its
-operations and an authorized host context has a systemd user manager. Bootstrap
-the host service once, then send every runner operation through
+Use the [durable Linux host session](docs/durable-session.md) when the calling
+tool cannot keep a `runner.py session` invocation alive across its operations
+and an authorized host context has a systemd user manager. Bootstrap the host
+service before launching the runtime, then send every runner operation through
 `durable_session.py ... request`; do not mix direct runner calls with requests
 for the same runtime. The durable helper creates standalone `.logs/standalone`
 ownership and cannot attach to a `nanos-session-manager` runtime. If neither a

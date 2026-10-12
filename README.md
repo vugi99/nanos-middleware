@@ -376,14 +376,32 @@ use the retained session or owning host for further inspection. A start can stil
 lose a race to another process after the probe.
 
 For an explicit runtime reporting `INACCESSIBLE`, `server stop` refuses unverified
-termination and `server stop --force --stale-session` is inapplicable: the adapter
-does not record a retained controller to kill. Both diagnostics preserve state
-and identify the runtime directory, run ID and recorded owner namespace.
+termination and `server stop --force --stale-session` is inapplicable. Diagnostics
+preserve state and identify the runtime directory, run ID and recorded owner
+namespace. When a retained file session published an owner route, use
+`runner.py handoff` to run commands through that session:
+
+```bash
+python3 nanos-middleware/scripts/runner.py --workspace /absolute/server handoff -- status
+python3 nanos-middleware/scripts/runner.py --workspace /absolute/server handoff -- exec players
+python3 nanos-middleware/scripts/runner.py --workspace /absolute/server handoff -- server stop
+python3 nanos-middleware/scripts/runner.py --workspace /absolute/server handoff -- session-close
+```
+
+The owner session must be in the recorded runtime's PID, network and boot
+context. Handoff checks the exact run ID and recorded owner identity in that
+context before it dispatches a command. Stop the server before closing the route.
+If the route is absent, expired or mismatched, return to the recorded owning
+host/PID namespace. A new retained or durable session cannot adopt that runtime;
+when the owner context cannot be reached, an external broker or session manager
+already running there is required to provide control.
 
 If the original launching runner handle is still retained, send
 `{"argv":["server","status"]}` then `{"argv":["server","stop"]}` through that
-same handle. For a runtime originally launched through a configured durable host
-session, check `durable_session.py --workspace /absolute/server status`, then use
+same handle. For a JSONL file session created with `session --handoff`, use the
+`handoff` commands above from later invocations. For a runtime originally
+launched through a configured durable host session, check
+`durable_session.py --workspace /absolute/server status`, then use
 `durable_session.py --workspace /absolute/server request -- server stop`.
 If neither controller is available, return to the recorded owning host/PID
 namespace and run:
@@ -394,15 +412,15 @@ python3 nanos-middleware/scripts/runner.py --workspace /absolute/server server s
 python3 nanos-middleware/scripts/runner.py --workspace /absolute/server server status
 ```
 
-Include the original `--client-context` when used. Starting a new retained or
-durable session cannot adopt an already inaccessible process. If its owner context
-cannot be reached, leave the ownership records intact until the operator can
-inspect there; port visibility alone does not establish that the engine is dead.
+Include the original `--client-context` when used. If no live owner route exists
+and its context cannot be reached, leave ownership records intact until an
+external broker or session manager in that context can inspect them; port
+visibility alone does not establish that the engine is dead.
 
 | Work mode | Runtime route |
 | --- | --- |
 | The server remains accessible after a one-shot runner command | Use ordinary `runner.py` commands. |
-| Standalone calls use separate namespaces, but the tool can retain a live invocation | Start `runner.py ... session` first and keep using its retained handle; use stdin JSON or the documented JSONL file transport. |
+| Standalone calls use separate namespaces, but the tool can retain a live invocation | Use a stdin session through its retained handle, or start JSONL mode with `--handoff` and run later commands through `runner.py ... handoff -- <command>`. |
 | The tool or sandbox cannot retain that invocation between calls | Use the opt-in [durable host session](docs/durable-session.md) through the host systemd user manager, then send all runtime operations through its request interface. This is standalone-only. |
 | Parallel development or concurrent managed runtimes | Use `nanos-session-manager` and its authenticated MCP endpoint. Never use `durable_session.py` for manager sessions. |
 
