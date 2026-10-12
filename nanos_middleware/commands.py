@@ -21,6 +21,13 @@ DIAGNOSTICS = frozenset(
 
 
 def diagnostic_request(command, *, package=None):
+    """Build a correlated middleware diagnostic request.
+
+    Diagnostic command arguments are bounded to 8192 UTF-8 bytes total, and
+    package selectors must be nonempty text of at most 256 bytes scoped to Lua
+    evaluation commands (lua_run or client_lua_run). InputValidationError is
+    raised locally before dispatch when arguments exceed these bounds.
+    """
     if not isinstance(command, str) or not command.strip():
         raise InputValidationError("Command must be nonempty text")
     parts = command.strip().split(None, 1)

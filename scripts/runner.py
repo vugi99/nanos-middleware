@@ -218,7 +218,7 @@ def main(argv=None):
         command_parser.add_argument('--no-fail-fast', dest='fail_fast', action='store_false',
                                     help='Keep waiting through native Lua compile errors from expected fixtures')
         command_parser.add_argument('--require-outcome', dest='required_outcome',
-                                    help='Require outcome=VALUE on the matched --wait-for line; other or missing outcomes fail')
+                                    help='Require outcome=VALUE on the matched --wait-for line; other or missing outcomes fail (use for structured markers such as PTEST_SESSION_FINISH; do not use for unstructured testfile/testdir summaries)')
 
     # Lua evaluation always uses the correlated diagnostics route, even for one line.
     for parent in (subparsers, server_sub):

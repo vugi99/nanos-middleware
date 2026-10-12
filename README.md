@@ -195,7 +195,7 @@ python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua package ru
 python3 nanos-middleware/scripts/runner.py exec --lua - < /tmp/probe.lua
 ```
 
-A multiline request beginning with `lua_run`, `client_lua_run [id]`, or `package run <package>` is treated as one complete Lua script, encoded into a single console line, and loaded in text mode with the execution environment. Separate console commands must be submitted as distinct requests. Files with `.lua` extension are automatically treated as raw Lua source; other file types are treated as console commands unless `--lua` is specified.
+A multiline request beginning with `lua_run`, `client_lua_run [id]`, or `package run <package>` is treated as one complete Lua script, encoded into a single console line, and loaded in text mode with the execution environment. Separate console commands must be submitted as distinct requests. Files with `.lua` extension are automatically treated as raw Lua source; other file types are treated as console commands unless `--lua` is specified. Inline evaluation arguments are bounded to 8192 UTF-8 bytes (see [Diagnostic request size limits and staging](#diagnostic-request-size-limits-and-staging)); stage larger scripts inside a package source file and load them with `Package.Require`.
 
 See [NAT-AGENTS.md](NAT-AGENTS.md) for the complete command reference and operational rules.
 
@@ -530,20 +530,32 @@ For structured terminal markers, `--require-outcome VALUE` requires exactly one
 `outcome=VALUE` field on the matched log line. A different, missing, unknown or
 duplicate outcome returns exit code 1 and prints the command output and matched
 marker. This option requires `--wait-for`; command echoes cannot satisfy it.
-Use a session-specific marker so an unrelated suite cannot satisfy the wait.
-Generic `--wait-for` retains its pattern-appearance semantics when this option is
-omitted.
+When a matched line lacks an `outcome=` token, the command fails with a hint
+explaining that `--require-outcome` is only for structured markers such as
+`PTEST_SESSION_FINISH`. Focused single-test runs such as `collider testfile`
+or `collider testdir` finish with unstructured summary lines (e.g. `Summary: ...`)
+without an `outcome=` token; wait for their normal summary marker without
+`--require-outcome`. Use a session-specific marker so an unrelated suite cannot
+satisfy the wait. Generic `--wait-for` retains its pattern-appearance semantics
+when this option is omitted.
 
 ```sh
+# Structured test session wait: requires outcome=complete
 python3 nanos-middleware/scripts/runner.py exec "collider ptest collider" \
   --wait-for "PTEST_SESSION_FINISH id=<session-id>" \
   --no-fail-fast --require-outcome complete --timeout 120
+
+# Focused single-test wait: unstructured summary marker without --require-outcome
+python3 nanos-middleware/scripts/runner.py exec "collider testfile Packages/my-package/Tests/Unit/Test_Feature.lua" \
+  --wait-for "Summary:" --timeout 60
 ```
 
 The API equivalents are `Runtime.wait("pattern", pattern=marker,
 fail_fast=False, required_outcome="complete")` and
 `Runtime.execute_report(command, wait_for=marker, fail_fast=False,
 required_outcome="complete")`. Use the command's returned cursor for fresh waits.
+For unstructured summary waits in Python, call `Runtime.wait("pattern", pattern="Summary:", timeout=60)`
+or `Runtime.execute_report(command, wait_for="Summary:")` without `required_outcome`.
 
 ### Evaluating in a package environment
 
@@ -598,5 +610,46 @@ retain their original codes. CLI JSON `status` includes `clients.health_errors`;
 these structured results; process-only status is not proof of native health.
 
 `InputValidationError` (a public `ValueError` subclass) identifies command input
-refused locally before console dispatch by `Runtime.execute_report`. Failures
-parsing completion reports after dispatch remain ordinary `ValueError`s.
+refused locally before console dispatch by `Runtime.execute_report` or
+`diagnostic_request`. Failures parsing completion reports after dispatch remain
+ordinary `ValueError`s, while failures reported by the game runtime yield
+`status="failed"` reports with structured `report.code` values (such as
+`LUA_COMPILE_ERROR`, `LUA_RUNTIME_ERROR`, or `PACKAGE_NOT_LOADED`).
+
+### Diagnostic request size limits and staging
+
+Middleware diagnostic commands (`lua_run`, `client_lua_run`, `eval`) enforce
+strict transport size bounds:
+- **Diagnostic argument limit:** The total UTF-8 byte length across evaluated
+  command arguments cannot exceed **8192 bytes**. Exceeding this limit raises
+  `InputValidationError: Middleware diagnostic arguments exceed 8192 bytes`.
+- **Encoded request limit:** The hex-encoded JSON request cannot exceed
+  **18,000 hex characters (9000 bytes)**. Exceeding this limit raises
+  `InputValidationError: Encoded middleware diagnostic exceeds 9000 bytes`.
+
+These bounds are deliberate transport contracts to prevent IPC buffer exhaustion
+and unbounded console payloads; do not attempt to increase them to fit large
+inline scripts.
+
+When a probe or diagnostic script exceeds the 8192-byte limit (such as large inline
+source or extensive data structures), stage the probe as a file inside the target
+package (e.g. `Packages/<package>/Server/Probe.lua` or
+`Packages/<package>/Shared/Probe.lua`) and execute it via a short diagnostic call:
+
+```bash
+# Staged probe execution via CLI
+python3 nanos-middleware/scripts/runner.py eval --package <package> 'return Package.Require("Server/Probe.lua")'
+```
+
+Or via the Python API:
+
+```python
+# Staged probe execution via Runtime API
+result = runtime.execute_report(
+    'lua_run return Package.Require("Server/Probe.lua")',
+    package="<package>",
+)
+```
+
+This pattern preserves authentication, package scoping, and the bounded transport
+contract while allowing larger probe logic to execute reliably.
