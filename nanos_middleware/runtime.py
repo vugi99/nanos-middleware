@@ -173,7 +173,21 @@ def _powershell(script):
                 )
             except (ET.ParseError, ValueError):
                 stderr = "PowerShell operation failed (unreadable error stream)"
-        raise RuntimeError(" ".join(stderr.split()) or "PowerShell operation failed")
+        diagnostic = " ".join(stderr.split()) or "PowerShell operation failed"
+        if (
+            sys.platform != "win32"
+            and "UtilBindVsockAnyPort" in diagnostic
+            and "socket failed" in diagnostic
+        ):
+            raise RuntimeError(
+                "WSL_INTEROP_UNAVAILABLE: Windows interoperability is blocked in this execution context. "
+                "For client operations, start or recover the Windows bridge outside the sandbox with "
+                "runner.py --workspace <operator-workspace> host start --repair-stale, "
+                "then pass --host-dir <operator-workspace>/.logs/windows-host before the client or session command. "
+                "Managed runtimes use RuntimeContext.windows_host_dir. "
+                f"Original diagnostic: {diagnostic}"
+            )
+        raise RuntimeError(diagnostic)
     return stdout.strip().lstrip("\ufeff")
 
 
