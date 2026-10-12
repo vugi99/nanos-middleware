@@ -1165,14 +1165,23 @@ class Runtime:
                     # Reused or forged leader PID cannot authorize another kill.
                     return True
             if host_status == "alive":
-                pidfd = os.pidfd_open(host["pid"])
                 try:
-                    if self._single_process_status(host) == "alive":
-                        # The verified host signals its own private process group;
-                        # the caller never sends a numeric group signal.
-                        signal.pidfd_send_signal(pidfd, signal.SIGTERM)
-                finally:
-                    os.close(pidfd)
+                    pidfd = os.pidfd_open(host["pid"])
+                    try:
+                        if self._single_process_status(host) == "alive":
+                            # The verified host signals its own private process group;
+                            # the caller never sends a numeric group signal.
+                            signal.pidfd_send_signal(pidfd, signal.SIGTERM)
+                    finally:
+                        os.close(pidfd)
+                except ProcessLookupError as error:
+                    # The helper can exit after inspection or while signalling
+                    # its pinned handle. Only confirmed death permits recovery.
+                    host_status = self._single_process_status(host)
+                    if host_status != "dead":
+                        raise RuntimeError(
+                            "Server host exit cannot be verified; ownership retained"
+                        ) from error
             if host_status == "dead" and status == "alive":
                 return self._stop_orphaned_server(record, host)
             deadline = time.monotonic() + 7
