@@ -114,6 +114,7 @@ def runtime_status_snapshot(runtime, root, context_name):
         "clients": {
             "state": clients_state,
             "processes": client_processes,
+            "health_errors": runtime.client_health(),
             "connected_count": connected,
             "ready_count": ready,
             "ready": connected > 0 and ready >= connected,

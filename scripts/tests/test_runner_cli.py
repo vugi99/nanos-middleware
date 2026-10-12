@@ -260,6 +260,9 @@ class RunnerCliTests(unittest.TestCase):
             def owned_clients(self):
                 return [{"pid": 52, "connect": "127.0.0.1:7124"}]
 
+            def client_health(self):
+                return [{"code": "CLIENT_HEALTH_UNAVAILABLE", "pid": 52, "process_status": "alive"}]
+
             def signals(self, include_client_health=True):
                 return {"clients_connected": 1, "clients_ready": 1}
 
@@ -272,6 +275,8 @@ class RunnerCliTests(unittest.TestCase):
                     snapshot = standalone.runtime_status_snapshot(
                         RuntimeFixture(), root, "worker-a"
                     )
+            self.assertEqual(snapshot["clients"]["health_errors"][0]["code"], "CLIENT_HEALTH_UNAVAILABLE")
+            self.assertEqual(snapshot["clients"]["health_errors"][0]["process_status"], "alive")
             self.assertEqual(
                 snapshot["server"],
                 {

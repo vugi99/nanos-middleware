@@ -4,6 +4,7 @@
 import io
 import json
 import os
+import time
 import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
@@ -368,7 +369,7 @@ class ClientFailureTests(SandboxTestCase):
     def test_dead_pid_without_monitor_is_reported(self):
         with patch('client.load_clients_state', return_value=[{'pid': 42}]), \
                 patch('client.find_running_client_pids', return_value=[]):
-            self.assertEqual(signals.client_failures({})[0]['code'], 'CLIENT_EXITED')
+            self.assertEqual(signals.client_failures({})[-1]['code'], 'CLIENT_EXITED')
 
     def test_native_health_record_is_scoped_to_launch(self):
         entry = {'pid': 42, 'spawn_time': 123.0}
@@ -378,9 +379,9 @@ class ClientFailureTests(SandboxTestCase):
             json.dump({'pid': 42, 'spawn_time': 122.0, 'code': 'CLIENT_CRASHED'}, stream)
         with patch('client.load_clients_state', return_value=[entry]), \
                 patch('client.find_running_client_pids', return_value=[42]):
-            self.assertEqual(signals.client_failures({}), [])
+            self.assertEqual(signals.client_failures({})[0]['code'], 'CLIENT_HEALTH_UNAVAILABLE')
             with open(path, 'w') as stream:
-                json.dump({'pid': 42, 'spawn_time': 123.0, 'code': 'CLIENT_CRASHED'}, stream)
+                json.dump({'pid': 42, 'spawn_time': 123.0, 'checked_at': time.time(), 'code': 'CLIENT_CRASHED'}, stream)
             self.assertEqual(signals.client_failures({})[0]['code'], 'CLIENT_CRASHED')
 
     def test_disconnect_clears_hung_player(self):

@@ -586,3 +586,17 @@ sockets, and preserves client history, logs, diagnostics, packages and source
 worktrees. Launches and cleanup share an exclusive per-context lock; quiesce
 other operations before administrative intervention. A listening channel or
 foreign context record prevents eviction.
+
+Native client health requires a launch-matching snapshot published within three
+seconds. Missing, malformed, wrong-spawn, unreadable, and stale snapshots report
+`CLIENT_HEALTH_UNAVAILABLE`, with `health_status="unavailable"`, a `reason`,
+`snapshot_age_seconds` and `publication_error` when available. This result does
+not mean the client crashed: `process_status` independently reports `alive`,
+`dead`, or `unknown`. Dead processes and unavailable host inspection also keep
+`CLIENT_EXITED` and `CLIENT_HOST_UNAVAILABLE` evidence. Fresh monitor failures
+retain their original codes. CLI JSON `status` includes `clients.health_errors`; CLI signals and managed MCP `get_signals` expose
+these structured results; process-only status is not proof of native health.
+
+`InputValidationError` (a public `ValueError` subclass) identifies command input
+refused locally before console dispatch by `Runtime.execute_report`. Failures
+parsing completion reports after dispatch remain ordinary `ValueError`s.

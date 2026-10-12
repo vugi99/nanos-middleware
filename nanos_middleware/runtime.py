@@ -1450,9 +1450,10 @@ class Runtime:
     ):
         """Await a nonce-bound diagnostic result; native dispatch is separately labelled."""
         from .commands import diagnostic_request, parse_report
+        from .errors import InputValidationError
 
         if required_outcome is not None and not wait_for:
-            raise ValueError("required_outcome requires wait_for")
+            raise InputValidationError("required_outcome requires wait_for")
         request = diagnostic_request(command, package=package)
         if request is None:
             cursor = self.execute(command)
@@ -1477,7 +1478,9 @@ class Runtime:
             .hex()
         )
         if len(encoded) > 18000:
-            raise ValueError("Encoded middleware diagnostic exceeds 9000 bytes")
+            raise InputValidationError(
+                "Encoded middleware diagnostic exceeds 9000 bytes"
+            )
         cursor = self.execute(
             "middleware_command " + encoded, **({"verbose": True} if verbose else {})
         )
@@ -1545,6 +1548,12 @@ class Runtime:
                             "detail": str(error),
                         }
                     )
+            elif record.get("platform") == "windows":
+                from .client_health import read_health
+
+                health = read_health(record, directory=self.context.root / ".logs")
+                if health.get("code"):
+                    failures.append({**health, "process_status": status})
         return failures
 
     def signals(self, cursor=None, *, include_client_health=True):
