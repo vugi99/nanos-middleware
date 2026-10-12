@@ -4,6 +4,8 @@ import json
 import re
 import secrets
 
+from .errors import InputValidationError
+
 DIAGNOSTICS = frozenset(
     {
         "lua_run",
@@ -20,17 +22,19 @@ DIAGNOSTICS = frozenset(
 
 def diagnostic_request(command, *, package=None):
     if not isinstance(command, str) or not command.strip():
-        raise ValueError("Command must be nonempty text")
+        raise InputValidationError("Command must be nonempty text")
     parts = command.strip().split(None, 1)
     name = parts[0]
     if package is not None and (
         not isinstance(package, str)
-        or not package
+        or not package.strip()
         or len(package.encode("utf-8")) > 256
     ):
-        raise ValueError("Package selector must be nonempty text of at most 256 bytes")
+        raise InputValidationError(
+            "Package selector must be nonempty text of at most 256 bytes"
+        )
     if package is not None and name not in ("lua_run", "client_lua_run"):
-        raise ValueError("Package selector requires a Lua evaluation command")
+        raise InputValidationError("Package selector requires a Lua evaluation command")
     if name not in DIAGNOSTICS:
         return None
     source = parts[1] if len(parts) == 2 else ""
@@ -40,7 +44,7 @@ def diagnostic_request(command, *, package=None):
         if target[0] == "all" or target[0].isdigit():
             args = [target[0], target[1] if len(target) == 2 else ""]
     if sum(len(value.encode("utf-8")) for value in args) > 8192:
-        raise ValueError("Middleware diagnostic arguments exceed 8192 bytes")
+        raise InputValidationError("Middleware diagnostic arguments exceed 8192 bytes")
     request = {"id": secrets.token_hex(16), "command": name, "args": args}
     if package is not None:
         request["package"] = package

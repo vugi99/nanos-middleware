@@ -128,7 +128,9 @@ class ClientOwnershipTests(SandboxTestCase):
             self.assertFalse(client.client_status())
             failures = signals.client_failures({})
         self.assertIn('INACCESSIBLE', output.getvalue())
-        self.assertEqual(failures[0]['code'], 'CLIENT_HOST_UNAVAILABLE')
+        self.assertEqual(failures[0]['code'], 'CLIENT_HEALTH_UNAVAILABLE')
+        self.assertEqual(failures[0]['process_status'], 'unknown')
+        self.assertEqual(failures[1]['code'], 'CLIENT_HOST_UNAVAILABLE')
         self.assertEqual(client.load_clients_state(), [ENTRY])
 
     def test_timeout_refuses_reused_pid_and_previous_launch(self):

@@ -320,15 +320,24 @@ def client_failures(signals):
                 failures.append({"code": "CLIENT_PID_UNRESOLVED", "pid": None,
                                  "detail": "Launch attribution failed; inspect the Windows host before retrying."})
             continue
-        health = None
-        try:
-            with open(os.path.join(".logs", f"client_health_{pid}.json"), encoding="utf-8") as stream:
-                health = json.load(stream)
-            if health.get("spawn_time") != entry.get("spawn_time"):
-                health = None
-        except (OSError, ValueError):
-            pass
-        if health and health.get("code"):
+        from native_health import read_health
+
+        health = read_health(entry)
+        if health.get("code") == "CLIENT_HEALTH_UNAVAILABLE":
+            if running is None:
+                running = client.find_running_client_pids()
+            process_status = "unknown" if running is None else "alive" if pid in running else "dead"
+            failures.append({**health, "process_status": process_status})
+            if process_status == "unknown":
+                failures.append({"code": "CLIENT_HOST_UNAVAILABLE", "pid": pid,
+                                 "detail": "Windows host inspection unavailable; process exit is unknown."})
+            elif process_status == "dead":
+                failures.append({"code": "CLIENT_EXITED", "pid": pid,
+                                 "detail": "Tracked process terminated; exit code unavailable (native monitor unavailable)."})
+            elif client.connection_state(entry, signals).startswith("DISCONNECTED (server restarted)"):
+                failures.append({"code": "CLIENT_DISCONNECTED", "pid": pid,
+                                 "detail": "DISCONNECTED (server restarted); " + client.RECONNECT_HINT})
+        elif health.get("code"):
             failures.append(health)
         elif client.connection_state(entry, signals).startswith("DISCONNECTED (server restarted)"):
             if running is None:
@@ -343,16 +352,6 @@ def client_failures(signals):
             else:
                 failures.append({"code": "CLIENT_EXITED", "pid": pid,
                                  "detail": "Tracked process terminated; exit code unavailable."})
-        elif not health or time.time() - health.get("checked_at", 0) > 3:
-            if running is None:
-                running = client.find_running_client_pids()
-            if running is None:
-                failures.append({"code": "CLIENT_HOST_UNAVAILABLE", "pid": pid,
-                                 "detail": "Windows host inspection unavailable; process exit is unknown."})
-                continue
-            if pid not in running:
-                failures.append({"code": "CLIENT_EXITED", "pid": pid,
-                                 "detail": "Tracked process terminated; exit code unavailable (native monitor absent)."})
     return failures
 
 

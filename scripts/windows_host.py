@@ -242,11 +242,8 @@ def dispatch(action, payload, executable):
             raise HostError('Runtime monitor requires a client-installation process')
         if action == 'runtime_monitor':
             return client.start_health_monitor(pid, entry['spawn_time'])
-        try:
-            health = json.loads((Path('.logs') / f'client_health_{pid}.json').read_text())
-            return health if health.get('spawn_time') == entry.get('spawn_time') else {}
-        except (OSError, ValueError):
-            return {}
+        from native_health import read_health
+        return {**read_health(entry), 'process_status': 'alive'}
     if action == 'snapshot':
         processes = client_processes.snapshot()
         if processes is None:
