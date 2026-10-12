@@ -178,3 +178,31 @@ class ExecWaitTests(unittest.TestCase):
                 runner.main()
         self.assertEqual(error.exception.code, 2)
         execute.assert_not_called()
+
+    def test_unstructured_summary_marker_with_required_outcome_fails_with_hint(self):
+        self.output = "Summary: Passed: 5, Failed: 0, Total: 5"
+        with self.assertRaises(RuntimeError) as context:
+            self.runtime.wait(
+                "pattern",
+                pattern="Summary:",
+                timeout=0,
+                required_outcome="complete",
+            )
+        message = str(context.exception)
+        self.assertIn("TERMINAL_OUTCOME: matched marker has no outcome field", message)
+        self.assertIn("required_outcome is for structured markers", message)
+        self.assertIn("PTEST_SESSION_FINISH", message)
+        self.assertIn(
+            "focused testfile/testdir callers should inspect their normal summary",
+            message,
+        )
+
+    def test_unstructured_summary_marker_without_required_outcome_succeeds(self):
+        self.output = "Summary: Passed: 5, Failed: 0, Total: 5"
+        snapshot = self.runtime.wait(
+            "pattern",
+            pattern="Summary:",
+            timeout=0,
+        )
+        self.assertIsNotNone(snapshot)
+        self.assertEqual(snapshot["process_status"], "alive")

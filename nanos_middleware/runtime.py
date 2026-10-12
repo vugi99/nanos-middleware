@@ -1448,7 +1448,16 @@ class Runtime:
         required_outcome=None,
         package=None,
     ):
-        """Await a nonce-bound diagnostic result; native dispatch is separately labelled."""
+        """Await a nonce-bound diagnostic result; native dispatch is separately labelled.
+
+        Diagnostic argument bytes are capped at 8192 UTF-8 bytes and encoded
+        requests are capped at 9000 bytes (18,000 hex characters). Violations raise
+        InputValidationError locally before dispatch, distinguishing local input
+        rejection from failures reported by the game runtime. For larger probes
+        exceeding transport bounds, stage the script in a package source file
+        (e.g. Packages/<pkg>/Server/Probe.lua) and execute it via a short scoped
+        call: Package.Require("Server/Probe.lua").
+        """
         from .commands import diagnostic_request, parse_report
         from .errors import InputValidationError
 
@@ -1762,6 +1771,11 @@ class Runtime:
                     for line in matched_lines[:count]:
                         outcomes = re.findall(r"(?:^|\s)outcome=([^\s]+)", line)
                         if outcomes != [required_outcome]:
+                            if not outcomes:
+                                raise RuntimeError(
+                                    "TERMINAL_OUTCOME: matched marker has no outcome field (required_outcome is for structured markers such as PTEST_SESSION_FINISH; focused testfile/testdir callers should inspect their normal summary without required_outcome); matched: "
+                                    + line
+                                )
                             raise RuntimeError(
                                 "TERMINAL_OUTCOME: expected outcome="
                                 + required_outcome

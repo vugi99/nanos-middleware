@@ -37,3 +37,19 @@ class CommandValidationTests(unittest.TestCase):
             self.assertEqual(request["package"], "base")
             self.assertEqual(len(request["id"]), 32)
             self.assertNotIn("package", diagnostic_request(command))
+
+    def test_diagnostic_size_limits_and_staged_probe_command(self):
+        req = diagnostic_request("lua_run " + "a" * 8192)
+        self.assertIsNotNone(req)
+        self.assertEqual(len(req["args"][0].encode("utf-8")), 8192)
+
+        with self.assertRaisesRegex(
+            InputValidationError, "Middleware diagnostic arguments exceed 8192 bytes"
+        ):
+            diagnostic_request("lua_run " + "a" * 8193)
+
+        staged_cmd = 'lua_run Package.Require("Server/Probe.lua")'
+        staged_req = diagnostic_request(staged_cmd, package="my-package")
+        self.assertIsNotNone(staged_req)
+        self.assertEqual(staged_req["package"], "my-package")
+        self.assertEqual(staged_req["args"], ['Package.Require("Server/Probe.lua")'])

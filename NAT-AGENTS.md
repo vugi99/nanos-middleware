@@ -292,6 +292,22 @@ python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua client_lua
 python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua package run my-package
 ```
 
+> [!IMPORTANT]
+> **Diagnostic size bounds and probe staging**:
+> - Evaluated diagnostic arguments are strictly limited to **8192 UTF-8 bytes** total.
+> - Encoded diagnostic transport requests are strictly limited to **9000 bytes (18,000 hex characters)**.
+> - Exceeding these bounds raises `InputValidationError` locally *before* dispatch to the console. This is a local input rejection, NOT an engine runtime failure.
+> - These limits are deliberate transport bounds; never attempt to expand them for large inline source.
+> - To run probes or test scripts larger than 8192 bytes, stage the script inside the package directory (e.g. `Packages/<pkg>/Server/Probe.lua`) and run a short diagnostic loader:
+>   ```bash
+>   python3 nanos-middleware/scripts/runner.py eval --package <pkg> 'return Package.Require("Server/Probe.lua")'
+>   ```
+>   or via API:
+>   ```python
+>   runtime.execute_report('lua_run return Package.Require("Server/Probe.lua")', package="<pkg>")
+>   ```
+>   This preserves authentication, package scoping, and the bounded transport contract.
+
 ### Running Tests & Commands
 ```bash
 # Execute a command, then block until a server log line matches a pattern
@@ -490,7 +506,16 @@ File-based completion is available with `exec --wait-for-file PATH [--wait-for-f
 
 For suites containing intentional invalid Lua fixtures, pass `--no-fail-fast` to
 `exec` or `server exec`. Server exits, memory failures and timeouts still fail.
-For Collider PTEST, wait for the exact session's `PTEST_SESSION_FINISH id=...`
-marker and add `--require-outcome complete`: failed, timed_out, missing or unknown
-outcomes return a nonzero exit code and retain the marker and command output.
-Generic pattern waits only require a match unless this option is supplied.
+
+**Supported command and wait marker pairings:**
+- **Structured test sessions (`collider ptest`)**:
+  Emits `PTEST_SESSION_FINISH id=<session-id> selector=<pkg> outcome=<status>`.
+  Wait for `PTEST_SESSION_FINISH id=<session-id>` with `--require-outcome complete`.
+  Failed, timed_out, missing, or unknown outcomes fail with a nonzero exit code and retain
+  the marker and output.
+- **Focused single-test runs (`collider testfile`, `collider testdir`, `collider clientfile`)**:
+  Finish with ordinary summary lines (e.g. `Summary:` or `Testing Session Finished`) without
+  an `outcome=` token. Callers must wait for the normal summary marker **without**
+  `--require-outcome`. Passing `--require-outcome` to an unstructured summary marker fails
+  with an explanation that the matched marker has no outcome field. Generic pattern waits
+  only require a substring match when `--require-outcome` is omitted.
