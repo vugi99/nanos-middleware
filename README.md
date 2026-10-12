@@ -170,6 +170,13 @@ original bridge with `host start --repair-stale`, then retry the client operatio
 Without `--host-dir`, new launches keep using a workspace-local bridge when present.
 The option does not relocate the operator's `host start` service.
 
+An isolated workspace without its own bridge uses direct Windows interoperability.
+In a sandbox this can fail before the game starts with `WSL_INTEROP_UNAVAILABLE`
+and `UtilBindVsockAnyPort: socket failed`. Select the operator bridge explicitly
+with `--host-dir`; inspect its heartbeat with `host status` in the operator
+workspace and recover a stale endpoint from an allowed host context. A retained
+server session alone does not provide Windows access to its client workers.
+
 ### Multiline Lua & Script Execution
 
 Execute Lua files or scripts directly via `exec --file` or standard input:

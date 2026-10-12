@@ -682,6 +682,34 @@ for line in sys.stdin:
             with self.assertRaises(RuntimeError):
                 _powershell("$p.Id")
 
+    def test_blocked_wsl_interop_explains_explicit_bridge_recovery(self):
+        result = SimpleNamespace(
+            returncode=1,
+            stdout=b"",
+            stderr=b"<3>WSL (212 - ) ERROR: UtilBindVsockAnyPort:317: socket failed 1",
+        )
+        with (
+            patch("nanos_middleware.runtime.sys.platform", "linux"),
+            patch(
+                "nanos_middleware.runtime.subprocess.run", return_value=result
+            ) as run,
+        ):
+            with self.assertRaises(RuntimeError) as raised:
+                _powershell("Write-Output interop-ok")
+        message = str(raised.exception)
+        self.assertIn("WSL_INTEROP_UNAVAILABLE", message)
+        self.assertIn("--host-dir", message)
+        self.assertIn("host start --repair-stale", message)
+        self.assertIn("outside the sandbox", message)
+        self.assertIn("UtilBindVsockAnyPort", message)
+        self.assertEqual(run.call_count, 1)
+
+    def test_regular_powershell_failure_preserves_its_diagnostic(self):
+        result = SimpleNamespace(returncode=1, stdout=b"", stderr=b"Permission denied")
+        with patch("nanos_middleware.runtime.subprocess.run", return_value=result):
+            with self.assertRaisesRegex(RuntimeError, "^Permission denied$"):
+                _powershell("Get-Process")
+
     def test_client_recovery_requires_unique_exact_marker_endpoint(self):
         a = self.runtimes[0]
         record = {
