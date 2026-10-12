@@ -15,6 +15,7 @@ Sandboxing:
 
 import json
 import os
+import random
 import shutil
 import signal
 import socket
@@ -145,14 +146,16 @@ def without_env(*names):
 def reserved_test_port(*, udp=False):
     """Select a port usable by every protocol the fixture will probe."""
     last_error = None
-    for _ in range(128):
+    # An automatic UDP allocation can repeatedly land in a TCP exclusion
+    # range on Windows. Explicit, distinct candidates avoid repeating it.
+    for candidate in (0, *random.sample(range(1024, 65536), 127)):
         sockets = []
         try:
             # Windows TCP and UDP excluded ranges can differ. Let UDP choose
             # an eligible port first, then check TCP at that same number.
             first = socket.socket(socket.AF_INET, socket.SOCK_DGRAM if udp else socket.SOCK_STREAM)
             sockets.append(first)
-            first.bind(('127.0.0.1', 0))
+            first.bind(('127.0.0.1', candidate))
             port = first.getsockname()[1]
             if udp:
                 tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
