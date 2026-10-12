@@ -8,4 +8,5 @@
 | 33 | Support --tail flag alias for --lines in runner.py logs | Open | [ISSUE-033-logs-tail-flag-alias.md](ISSUE-033-logs-tail-flag-alias.md) | 2026-10-10T17:02:13Z | Enhancement | [#33](https://github.com/vugi99/nanos-middleware/issues/33) |
 | 34 | Support --package execution context in runner.py eval via registry environment lookup | Open | [ISSUE-034-eval-package-execution-context.md](ISSUE-034-eval-package-execution-context.md) | 2026-10-10T17:02:22Z | Feature Request | [#34](https://github.com/vugi99/nanos-middleware/issues/34) |
 | 41 | Increase default server auto-stop timeout in runner.py to 1200s | Open | [ISSUE-041-increase-default-server-timeout.md](ISSUE-041-increase-default-server-timeout.md) | 2026-10-11T21:50:57Z | Enhancement | [#41](https://github.com/vugi99/nanos-middleware/issues/41) |
+| 46 | Acknowledge In-Flight Runner Session Requests | Open | [ISSUE-046-acknowledge-in-flight-runner-session-requests.md](ISSUE-046-acknowledge-in-flight-runner-session-requests.md) | 2026-10-12T17:41:19Z | Enhancement | [#46](https://github.com/vugi99/nanos-middleware/issues/46) |
 
