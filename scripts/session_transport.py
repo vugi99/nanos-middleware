@@ -6,8 +6,11 @@ import os
 import time
 from pathlib import Path
 
+from session_route import OwnerRoute
 
-def run_file_session(workspace, request_file, response_file, dispatch, partial_timeout=30):
+
+def run_file_session(workspace, request_file, response_file, dispatch, partial_timeout=30,
+                     handoff_route=None, context="standalone"):
     root = Path(workspace).resolve()
     request_path, response_path = (Path(p).resolve() for p in (request_file, response_file))
     if any(not p.is_relative_to(root) for p in (request_path, response_path)):
@@ -19,6 +22,7 @@ def run_file_session(workspace, request_file, response_file, dispatch, partial_t
     request_path.parent.mkdir(parents=True, exist_ok=True)
     response_path.parent.mkdir(parents=True, exist_ok=True)
     request_path.touch(exist_ok=True)
+    response_path.touch(exist_ok=True)
     checkpoint = Path(str(response_path) + '.cursor')
     lock = Path(str(response_path) + '.lock')
     if request_path in (checkpoint, lock, Path(str(checkpoint) + '.tmp')):
@@ -36,10 +40,19 @@ def run_file_session(workspace, request_file, response_file, dispatch, partial_t
         else:
             import fcntl
             fcntl.flock(locked, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        _consume(root, request_path, response_path, checkpoint, dispatch, partial_timeout)
+        owner_route = None
+        if handoff_route:
+            owner_route = OwnerRoute(handoff_route, root, context, request_path, response_path)
+        try:
+            _consume(root, request_path, response_path, checkpoint, dispatch, partial_timeout,
+                     owner_route=owner_route)
+        finally:
+            if owner_route:
+                owner_route.close()
 
 
-def _consume(root, request_path, response_path, checkpoint, dispatch, partial_timeout):
+def _consume(root, request_path, response_path, checkpoint, dispatch, partial_timeout,
+             owner_route=None):
     def emit(reply):
         with response_path.open('a', encoding='utf-8') as output:
             output.write(json.dumps(reply, ensure_ascii=False) + '\n')
@@ -111,7 +124,26 @@ def _consume(root, request_path, response_path, checkpoint, dispatch, partial_ti
             request_id = None
         state['pending'] = request_id
         save(state)  # Never replay a command that may already have run.
-        reply, close = dispatch(text, str(root))
+        if owner_route:
+            try:
+                request = json.loads(text)
+                handoff = request.get("handoff") if isinstance(request, dict) else None
+                if (
+                    not isinstance(handoff, dict)
+                    or handoff.get("token") != owner_route.value["token"]
+                    or handoff.get("session_id") != owner_route.session_id
+                ):
+                    raise ValueError("HANDOFF_REFUSED: missing or mismatched owner route credential")
+                handoff["route_owner"] = owner_route.route_owner
+                handoff["route_session_id"] = owner_route.session_id
+                text = json.dumps(request, ensure_ascii=False)
+            except (ValueError, TypeError, AttributeError) as error:
+                reply, close = ({"event": "result", "id": request_id, "exit_code": 2,
+                                 "output": str(error) + "\n"}, False)
+            else:
+                reply, close = dispatch(text, str(root))
+        else:
+            reply, close = dispatch(text, str(root))
         emit(reply)
         del state['pending']
         save(state)

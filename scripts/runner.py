@@ -27,6 +27,7 @@ import os
 import subprocess
 import sys
 from functools import partial
+from pathlib import Path
 
 import client
 import read_logs
@@ -50,6 +51,8 @@ def dispatch_session_request(line, workspace, host_dir=None):
         if not isinstance(argv, list) or not argv or not all(isinstance(arg, str) for arg in argv):
             raise ValueError("argv must be a nonempty array of strings")
         if argv == ["session-close"]:
+            if request.get("handoff") is not None:
+                _verify_handoff_target(request["handoff"], argv, workspace, host_dir)
             return {"event": "result", "id": request_id, "exit_code": 0, "output": "Session closed; processes are not stopped.\n"}, True
         if argv[0] == "session" or any(arg == "--workspace" or arg.startswith("--workspace=") for arg in argv):
             raise ValueError("Session requests cannot nest sessions or change workspace")
@@ -59,6 +62,9 @@ def dispatch_session_request(line, workspace, host_dir=None):
         timeout = request.get("timeout", 180)
         if isinstance(timeout, bool) or not isinstance(timeout, (float, int)) or not 0 < timeout <= 86400 or not math.isfinite(timeout):
             raise ValueError("timeout must be a positive finite number of seconds (maximum 86400)")
+        handoff = request.get("handoff")
+        if handoff is not None:
+            _verify_handoff_target(handoff, argv, workspace, host_dir)
         completed = subprocess.run(
             [sys.executable, os.path.abspath(__file__), "--workspace", workspace,
              *(["--host-dir", host_dir] if host_dir else []), *argv],
@@ -76,6 +82,116 @@ def dispatch_session_request(line, workspace, host_dir=None):
     except OSError as exc:
         code, output = 1, str(exc) + "\n"
     return {"event": "result", "id": request_id, "exit_code": code, "output": output}, False
+
+
+def _verify_handoff_target(handoff, argv, workspace, host_dir):
+    """Verify a route request still targets the runtime recorded by its caller."""
+    if not isinstance(handoff, dict):
+        raise ValueError("Invalid handoff metadata")
+    run_id = handoff.get("run_id")
+    owner = handoff.get("owner")
+    allow_start = handoff.get("allow_start") is True
+    allow_close = handoff.get("allow_close") is True
+    route_owner = handoff.get("route_owner")
+    if not isinstance(handoff.get("route_session_id"), str) or not isinstance(route_owner, dict):
+        raise ValueError("HANDOFF_REFUSED: request is missing its live owner route identity")
+    if allow_start:
+        if argv[:2] != ["server", "start"]:
+            raise ValueError("Handoff without a recorded runtime only permits server start")
+        context = os.environ.get("NANOS_CLIENT_CONTEXT", "standalone")
+        state_dir = Path(workspace) / ".logs" / (
+            Path("standalone") if context == "standalone" else Path("contexts") / context
+        )
+        if (state_dir / "runtime_server.json").exists():
+            raise ValueError("HANDOFF_REFUSED: a runtime record already exists; inspect it through the owner route")
+        return
+    if allow_close:
+        if argv != ["session-close"]:
+            raise ValueError("Handoff without a recorded runtime only permits session-close")
+        context = os.environ.get("NANOS_CLIENT_CONTEXT", "standalone")
+        state_dir = Path(workspace) / ".logs" / (
+            Path("standalone") if context == "standalone" else Path("contexts") / context
+        )
+        if run_id is None and owner is None:
+            if (state_dir / "runtime_server.json").exists():
+                raise ValueError("HANDOFF_REFUSED: runtime state is present; inspect it through the owner route")
+            return
+        if not isinstance(run_id, str) or not isinstance(owner, dict):
+            raise ValueError("HANDOFF_REFUSED: close request lacks the recorded owner identity")
+        context_args = []
+        if context != "standalone":
+            context_args = ["--client-context", context]
+        status_command = [
+            sys.executable, os.path.abspath(__file__), "--workspace", workspace,
+            *(["--host-dir", host_dir] if host_dir else []), *context_args, "status",
+        ]
+        completed = subprocess.run(
+            status_command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace", cwd=workspace, timeout=15,
+        )
+        try:
+            snapshot = json.loads(completed.stdout)
+            server = snapshot["server"]
+            recorded_id = snapshot["session"]["recorded_id"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ValueError("HANDOFF_REFUSED: owner status did not return a server identity") from exc
+        if (
+            completed.returncode
+            or server.get("state") != "STOPPED"
+            or recorded_id != run_id
+            or server.get("owner") != owner
+        ):
+            raise ValueError("HANDOFF_REFUSED: stop the recorded runtime before closing its route")
+        if any(
+            owner.get(key) != route_owner.get(key)
+            for key in ("pid_namespace", "network_namespace", "boot_id")
+            if owner.get(key) is not None
+        ):
+            raise ValueError("HANDOFF_REFUSED: route belongs to a different owner context")
+        return
+    if not isinstance(run_id, str) or not run_id or not isinstance(owner, dict):
+        raise ValueError("Handoff requires the recorded run ID and owner identity")
+
+    context_args = []
+    context = os.environ.get("NANOS_CLIENT_CONTEXT", "standalone")
+    if context != "standalone":
+        context_args = ["--client-context", context]
+    command = [sys.executable, os.path.abspath(__file__), "--workspace", workspace,
+               *(["--host-dir", host_dir] if host_dir else []), *context_args, "status"]
+    completed = subprocess.run(
+        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        encoding="utf-8", errors="replace", cwd=workspace, timeout=15,
+    )
+    if completed.returncode:
+        raise ValueError("HANDOFF_REFUSED: owner status failed: " + completed.stdout.strip())
+    try:
+        snapshot = json.loads(completed.stdout)
+        server = snapshot["server"]
+        session = snapshot["session"]
+        session_id = session["id"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ValueError("HANDOFF_REFUSED: owner status did not return a server identity") from exc
+    stopped_status = (
+        (argv in (["status"], ["server", "status"]) or argv[:2] == ["server", "start"])
+        and server.get("state") == "STOPPED"
+        and session.get("recorded_id") == run_id
+    )
+    if argv[:2] == ["server", "start"] and server.get("state") == "RUNNING":
+        raise ValueError(
+            "HANDOFF_REFUSED: the recorded server is already running; use handoff status or control commands"
+        )
+    if (server.get("state") != "RUNNING" or session_id != run_id) and not stopped_status:
+        raise ValueError(
+            f"HANDOFF_REFUSED: expected recorded server {run_id}; observed state={server.get('state')} id={session_id}"
+        )
+    if server.get("owner") != owner:
+        raise ValueError("HANDOFF_REFUSED: recorded owner identity does not match the runtime")
+    if not isinstance(route_owner, dict) or any(
+        owner.get(key) != route_owner.get(key)
+        for key in ("pid_namespace", "network_namespace", "boot_id")
+        if owner.get(key) is not None
+    ):
+        raise ValueError("HANDOFF_REFUSED: route belongs to a different owner context")
 
 
 def run_session(workspace, input_stream=None, host_dir=None):
@@ -161,6 +277,12 @@ def main(argv=None):
     session_parser.add_argument("--request-file", help="Append-only JSONL requests inside the workspace")
     session_parser.add_argument("--response-file", help="Append-only JSONL replies inside the workspace")
     session_parser.add_argument("--partial-timeout", type=float, default=30, help="Reject a trailing partial line after this many seconds without growth")
+    session_parser.add_argument("--handoff", action="store_true", help="Publish an authenticated owner route for later runner invocations (requires JSONL files)")
+
+    handoff_parser = subparsers.add_parser("handoff", help="Attach to the recorded live owner session for this runtime")
+    handoff_parser.add_argument("--timeout", type=float, default=190, help="Wait deadline in seconds (default: 190)")
+    handoff_parser.add_argument("--worker-timeout", type=float, default=180, help="Owner command watchdog in seconds (default: 180)")
+    handoff_parser.add_argument("argv", nargs=argparse.REMAINDER, help="Runner command after --")
 
     # --- Server Subcommands ---
     server_parser = subparsers.add_parser("server", help="Server management")
@@ -404,18 +526,37 @@ def main(argv=None):
         return
 
     if args.component == "session":
+        if args.handoff and not (args.request_file and args.response_file):
+            session_parser.error("--handoff requires --request-file and --response-file")
         if bool(args.request_file) != bool(args.response_file):
             session_parser.error("--request-file and --response-file must be supplied together")
         if args.request_file:
             import session_transport
             try:
                 session_transport.run_file_session(os.getcwd(), args.request_file, args.response_file,
-                                                   partial(dispatch_session_request, host_dir=args.host_dir) if args.host_dir else dispatch_session_request, args.partial_timeout)
-            except (OSError, ValueError) as exc:
+                                                   partial(dispatch_session_request, host_dir=args.host_dir) if args.host_dir else dispatch_session_request, args.partial_timeout,
+                                                   handoff_route=Path(".logs") / (Path("standalone") if client.client_context() == "standalone" else Path("contexts") / client.client_context()) / "session_route.json" if args.handoff else None,
+                                                   context=client.client_context())
+            except (OSError, RuntimeError, ValueError) as exc:
                 session_parser.error(str(exc))
         else:
             run_session(os.getcwd(), host_dir=args.host_dir)
         return
+
+    if args.component == "handoff":
+        import session_handoff
+
+        command = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
+        try:
+            reply = session_handoff.request(
+                os.getcwd(), client.client_context(), command,
+                timeout=args.timeout, worker_timeout=args.worker_timeout,
+            )
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"HANDOFF_UNAVAILABLE: {exc}", file=sys.stderr)
+            sys.exit(1)
+        print(reply["output"], end="")
+        sys.exit(reply["exit_code"])
 
     if args.component in ("webui", "windows"):
         try:

@@ -14,6 +14,16 @@ untracked game processes. Old global PID/token files are not adopted by the
 standalone adapter. Tokens are retained with stopped run diagnostics; a new run
 uses a fresh token and endpoint, and the old endpoint is closed.
 
+An opt-in retained JSONL session can publish a short-lived owner route for
+later invocations. On POSIX, the route and its request/response files are mode
+0600; on Windows, protect the workspace with account-private ACLs. The route
+contains a random capability token and is refreshed while the retained session is alive. Handoff is a
+same-workspace, same-operating-account control channel: the owner worker checks
+the recorded run ID and exact owner record, and verifies PID/network namespace
+and boot context before dispatch. Do not expose the workspace route files to
+untrusted users. If the route expires or does not match, the caller refuses the
+request and preserves runtime state.
+
 Commands provide arbitrary console/Lua execution on the development server;
 use trusted local callers and development runtime packages. See the
 [explicit runtime guide](parallel-runtime.md) for ownership, restart recovery,
