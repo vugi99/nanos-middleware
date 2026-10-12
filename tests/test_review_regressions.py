@@ -38,6 +38,68 @@ class ReviewRegressionTests(unittest.TestCase):
             if a.process_status(ra) == "alive":
                 os.kill(ra["pid"], signal.SIGKILL)
 
+    def test_helper_exit_during_pidfd_open_recovers_only_after_confirmed_death(self):
+        a = self.runtimes[0]
+        host = {
+            "kind": "server_host",
+            "pid": 123,
+            "identity": "host",
+            "context": str(a.context.state_dir),
+            "root": str(a.context.root),
+        }
+        record = dict(host, kind="server", pid=124, platform="linux", host=host)
+        for observed in ("dead", "alive", "unknown"):
+            with (
+                self.subTest(observed=observed),
+                patch.object(a, "process_status", return_value="alive"),
+                patch.object(
+                    a, "_single_process_status", side_effect=["alive", observed]
+                ),
+                patch(
+                    "nanos_middleware.runtime.os.pidfd_open",
+                    side_effect=ProcessLookupError,
+                ),
+                patch.object(a, "_stop_orphaned_server", return_value=True) as recover,
+                patch("nanos_middleware.runtime.signal.pidfd_send_signal") as send,
+            ):
+                if observed == "dead":
+                    self.assertTrue(a.stop_server(record))
+                    recover.assert_called_once_with(record, host)
+                else:
+                    with self.assertRaisesRegex(
+                        RuntimeError, "exit cannot be verified"
+                    ):
+                        a.stop_server(record)
+                    recover.assert_not_called()
+                send.assert_not_called()
+
+    def test_helper_exit_during_pinned_signal_closes_handle_and_recovers(self):
+        a = self.runtimes[0]
+        host = {
+            "kind": "server_host",
+            "pid": 123,
+            "identity": "host",
+            "context": str(a.context.state_dir),
+            "root": str(a.context.root),
+        }
+        record = dict(host, kind="server", pid=124, platform="linux", host=host)
+        with (
+            patch.object(a, "process_status", return_value="alive"),
+            patch.object(
+                a, "_single_process_status", side_effect=["alive", "alive", "dead"]
+            ),
+            patch("nanos_middleware.runtime.os.pidfd_open", return_value=7),
+            patch("nanos_middleware.runtime.os.close") as close,
+            patch(
+                "nanos_middleware.runtime.signal.pidfd_send_signal",
+                side_effect=ProcessLookupError,
+            ),
+            patch.object(a, "_stop_orphaned_server", return_value=True) as recover,
+        ):
+            self.assertTrue(a.stop_server(record))
+        close.assert_called_once_with(7)
+        recover.assert_called_once_with(record, host)
+
     def test_missing_client_store_persists_uncertain_record(self):
         a = self.runtimes[0]
         record = {"run_id": "missing", "tree_uncertain": True}
