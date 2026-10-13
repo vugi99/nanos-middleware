@@ -110,6 +110,31 @@ class HostTests(SandboxTestCase):
         self.assertEqual(bootstrap.call_args.kwargs['timeout'], 30)
 
     @patch('windows_host.sys.platform', 'linux')
+    def test_failed_launcher_accepts_authenticated_detached_host(self):
+        with patch('windows_host.available', side_effect=[False, True]), \
+                patch('windows_host.request', return_value=[]) as snapshot, \
+                patch('client.resolve_client_path', return_value=__file__), \
+                patch('window_capture._windows_path', side_effect=str), \
+                patch('window_capture._python_command', return_value=['python.exe']), \
+                patch('windows_host.subprocess.run', return_value=Mock(returncode=1, stderr='', stdout='')), \
+                redirect_stdout(io.StringIO()):
+            windows_host.start(repair=True)
+        snapshot.assert_called_once_with('snapshot')
+
+    @patch('windows_host.sys.platform', 'linux')
+    def test_failed_launcher_without_host_reports_exit_code(self):
+        with patch('windows_host.available', return_value=False), \
+                patch('windows_host.request') as snapshot, \
+                patch('client.resolve_client_path', return_value=__file__), \
+                patch('window_capture._windows_path', side_effect=str), \
+                patch('window_capture._python_command', return_value=['python.exe']), \
+                patch('windows_host.subprocess.run', return_value=Mock(returncode=7, stderr='', stdout='')), \
+                patch('windows_host.time.monotonic', side_effect=[0, 16]):
+            with self.assertRaisesRegex(windows_host.HostError, 'exit code 7.*no diagnostic'):
+                windows_host.start()
+        snapshot.assert_not_called()
+
+    @patch('windows_host.sys.platform', 'linux')
     def test_bootstrap_vsock_failure_explains_host_recovery_without_launch_retry(self):
         diagnostic = '<3>WSL ERROR: UtilBindVsockAnyPort:317: socket failed 1'
         with patch('windows_host.available', return_value=False), \

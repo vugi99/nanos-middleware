@@ -141,6 +141,10 @@ include new diagnostics from `.logs/windows-host/host.log`. Repair requires
 Windows interoperability; the healthy bridge then serves ordinary sandbox
 commands through workspace files.
 
+Startup checks for an authenticated bridge response even when the WSL launcher
+returns an error, since its detached host may already be running. If no bridge
+responds within the startup bound, the error includes the launcher exit code.
+
 Native client monitors retry transient Windows/UNC status-file replacement
 errors and keep monitoring after publication failures. They reapply the console
 QuickEdit guard while the client runs, because startup code can reset console

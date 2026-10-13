@@ -449,8 +449,9 @@ def start(python_exe=None, client_exe=None, repair=False):
     log_path = directory() / 'host.log'
     log_offset = log_path.stat().st_size if log_path.exists() else 0
     result = subprocess.run(command, capture_output=True, text=True, timeout=30 if repair else 15)
+    diagnostic = ''
     if result.returncode:
-        diagnostic = ' '.join((result.stderr or result.stdout).split())[:1000]
+        diagnostic = ' '.join((result.stderr or result.stdout or '').split())[:1000]
         if sys.platform != 'win32' and 'UtilBindVsockAnyPort' in diagnostic:
             raise HostError(
                 'WSL_INTEROP_UNAVAILABLE: Windows host bootstrap requires an allowed host context; '
@@ -459,7 +460,8 @@ def start(python_exe=None, client_exe=None, repair=False):
                 '--host-dir <operator-workspace>/.logs/windows-host for client/session commands. '
                 'A Linux server host does not provide Windows interoperability. Original diagnostic: '
                 + diagnostic)
-        raise HostError('Windows host bootstrap failed: ' + diagnostic)
+        # The detached host can survive a failed WSL launcher. Confirm its
+        # authenticated endpoint before treating the launcher exit as failure.
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         if available():
@@ -475,6 +477,9 @@ def start(python_exe=None, client_exe=None, repair=False):
     except OSError:
         diagnostics = ''
     detail = f' Host log: {diagnostics}' if diagnostics else f' Inspect {log_path} for startup failures.'
+    if result.returncode:
+        raise HostError(f'Windows host bootstrap failed (exit code {result.returncode}): '
+                        + (diagnostic or 'launcher returned no diagnostic.') + detail)
     raise HostError('Windows host bootstrap timed out; no healthy heartbeat was published.' + detail
                     + ' From an allowed Windows/WSL host context, retry host start --repair-stale.')
 
