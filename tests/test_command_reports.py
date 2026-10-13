@@ -180,3 +180,14 @@ class ClientDiagnosticTests(unittest.TestCase):
         self.assertEqual(
             [r["command"] for r in requests], ["list_players", "client_lua_run"]
         )
+
+    def test_fresh_heartbeats_do_not_hide_the_last_client_error(self):
+        runtime = object.__new__(Runtime)
+        output = "S_ERR client error\n" + "Heartbeat age=1\n" * 20
+        with (
+            patch.object(runtime, "signals", return_value={"clients_ready": 1}),
+            patch.object(runtime, "logs", return_value=output),
+        ):
+            snapshot = runtime._client_diagnostic_snapshot(None)
+        self.assertEqual(snapshot["recent_diagnostics"], ["S_ERR client error"])
+        self.assertEqual(len(snapshot["recent_heartbeats"]), 16)
