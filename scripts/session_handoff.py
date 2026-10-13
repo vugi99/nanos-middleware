@@ -92,7 +92,8 @@ def request(workspace, context, argv, *, timeout=190, worker_timeout=180):
     record = _runtime_record(state_dir)
     allow_start = record is None and argv[:2] == ["server", "start"]
     allow_close = argv == ["session-close"]
-    if record is None and not (allow_start or allow_close):
+    allow_idle = record is None and argv in (["status"], ["server", "status"])
+    if record is None and not (allow_start or allow_close or allow_idle):
         raise RuntimeError(
             "No recorded runtime and no supported owner handoff is available"
         )
@@ -122,6 +123,7 @@ def request(workspace, context, argv, *, timeout=190, worker_timeout=180):
         "owner": record.get("owner") if record else None,
         "allow_start": allow_start,
         "allow_close": allow_close,
+        "allow_idle": allow_idle,
     }
     payload = (
         json.dumps(

@@ -43,7 +43,7 @@ import os
 from pathlib import Path
 print("SUCCESS  Server started!", flush=True)
 for line in sys.stdin:
-    print("[echo] " + Path("Packages/shared/build").read_text() + ":" + line.strip(), flush=True)
+    print("[result] " + Path("Packages/shared/build").read_text() + ":" + line.strip(), flush=True)
     if "library-path" in line:
         print(os.environ["LD_LIBRARY_PATH"], flush=True)
     if "reload" in line:

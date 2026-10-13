@@ -564,7 +564,9 @@ or `collider testdir` finish with unstructured summary lines (e.g. `Summary: ...
 without an `outcome=` token; wait for their normal summary marker without
 `--require-outcome`. Use a session-specific marker so an unrelated suite cannot
 satisfy the wait. Generic `--wait-for` retains its pattern-appearance semantics
-when this option is omitted.
+when this option is omitted. Console source echo lines (`CONSOLE:`, diagnostic
+`Executing:`, and `[echo]`) are excluded from every pattern wait. The pattern
+is a literal substring, not a regular expression.
 
 ```sh
 # Structured test session wait: requires outcome=complete
@@ -612,6 +614,25 @@ python3 nanos-middleware/scripts/runner.py server cleanup
 python3 nanos-middleware/scripts/runner.py --client-context isolated server cleanup \
   --force --reason "Owning container removed; host processes checked"
 ```
+
+Successful owned server stops retire the active `runtime_server.json` into
+`<state_dir>/stopped/<unique-id>/`. Logs remain in place. A later retained session
+can reuse this context without depending on the stopped owner's PID namespace.
+Failed or uncertain teardown keeps the active record and refuses reuse. Start,
+stop and administrative cleanup share the context lock. Retained handoff supports
+status and a new server start after a verified stop.
+
+Targeted `client_lua_run <id>` requests fetch a fresh correlated player roster
+before dispatch. A complete roster missing the target returns
+`PLAYER_NOT_CONNECTED` with current IDs/names. An incomplete roster does not prove
+absence; the server still validates the target during dispatch. Client diagnostic
+failures and missing-reply timeouts attach readiness/health and up to eight recent
+bounded diagnostic lines. Health does not establish probe completion, and no Lua
+probe is automatically retried. The roster and reply share the caller's timeout.
+
+Scoped Lua evaluation requires the target package to export its environment:
+`Package.Export("_" .. Package.GetName() .. "_ENV", _ENV)`. Middleware verifies
+loaded state and export ownership without unsafe debug registry access.
 
 The reusable API is `Runtime.clean_stale_state(force=False, reason="", records=())`.
 Default cleanup requires verified dead processes. `--force` explicitly acknowledges

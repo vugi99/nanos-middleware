@@ -353,7 +353,7 @@ python3 nanos-middleware/scripts/runner.py server stop
 ```
 
 > [!NOTE]
-> **`--wait-for` only matches lines logged *after* the command is issued.** The wait is anchored to the server log's size at command-issue time, so a pattern that already exists in the log (e.g. a previous run's `Summary:` line) can never end the wait early and make you misjudge whether the command actually completed.
+> **`--wait-for` only matches lines logged *after* the command is issued.** Source echo lines (`CONSOLE:`, diagnostic `Executing:`, and `[echo]`) are excluded. The wait is anchored to the server log's size at command-issue time, so a pattern that already exists in the log (e.g. a previous run's `Summary:` line) can never end the wait early and make you misjudge whether the command actually completed.
 
 > [!WARNING]
 > **Never use `--wait-for "Finished in"`.** Collider does not emit that string. For `collider ptest`, use a fresh `--session-id` and wait for `PTEST_SESSION_FINISH id=<id>`; generic `Summary:` or `Testing Session Finished` markers can match nested fixture output before the root suite ends. A manual `collider clientfile` has no ptest lifecycle marker, so wait for its server-side `Summary:` line, written after client reports are aggregated. Do not wait for `Client test run finished`, which is a client log and can precede aggregation.

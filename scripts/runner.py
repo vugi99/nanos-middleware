@@ -99,6 +99,16 @@ def _verify_handoff_target(handoff, argv, workspace, host_dir):
     route_owner = handoff.get("route_owner")
     if not isinstance(handoff.get("route_session_id"), str) or not isinstance(route_owner, dict):
         raise ValueError("HANDOFF_REFUSED: request is missing its live owner route identity")
+    if handoff.get("allow_idle") is True:
+        if argv not in (["status"], ["server", "status"]) or run_id is not None or owner is not None:
+            raise ValueError("HANDOFF_REFUSED: invalid idle status request")
+        context = os.environ.get("NANOS_CLIENT_CONTEXT", "standalone")
+        state_dir = Path(workspace) / ".logs" / (
+            Path("standalone") if context == "standalone" else Path("contexts") / context
+        )
+        if (state_dir / "runtime_server.json").exists():
+            raise ValueError("HANDOFF_REFUSED: runtime state changed before idle status")
+        return
     if allow_start:
         if argv[:2] != ["server", "start"]:
             raise ValueError("Handoff without a recorded runtime only permits server start")

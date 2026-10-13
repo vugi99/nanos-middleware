@@ -82,6 +82,25 @@ class ExecWaitTests(unittest.TestCase):
                     required_outcome="complete",
                 )
 
+    def test_plain_wait_rejects_command_echo_but_accepts_emitted_output(self):
+        for echo in ("CONSOLE:", "Executing:", "[echo]"):
+            self.output = (
+                echo
+                + ' lua_run Timer.SetTimeout(function() print("LIFE|done") end, 50)'
+            )
+            with self.assertRaises(TimeoutError):
+                self.runtime.wait("pattern", pattern="LIFE|done", timeout=0)
+            self.output += "\nLOG LIFE|done\n"
+            self.runtime.wait("pattern", pattern="LIFE|done", timeout=0)
+
+    def test_completion_report_may_contain_echo_text_in_its_payload(self):
+        self.output = (
+            'SCRIPT COMMAND_END nonce {"output": "[lua_run] Executing: LIFE|done"}'
+        )
+        self.runtime.wait("pattern", pattern="COMMAND_END nonce", timeout=0)
+        with self.assertRaises(TimeoutError):
+            self.runtime.wait("pattern", pattern="LIFE|done", timeout=0)
+
     def test_standalone_preserves_output_and_cli_exit_status(self):
         for component in (["exec"], ["server", "exec"]):
             for outcome, expected in (
