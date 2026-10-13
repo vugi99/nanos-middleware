@@ -1615,12 +1615,18 @@ class Runtime:
         """Health and recent errors are context, never proof of a reply."""
         try:
             snapshot = self.signals()
+            lines = self.logs().splitlines()
             errors = [
                 line[-512:]
-                for line in self.logs().splitlines()
-                if re.search(r"S_ERR|ERROR|ClientError|ClientLuaResult|Heartbeat", line)
+                for line in lines
+                if re.search(r"S_ERR|ERROR|ClientError|ClientLuaResult", line)
             ][-8:]
-            return {"readiness_health": snapshot, "recent_diagnostics": errors}
+            heartbeats = [line[-512:] for line in lines if "Heartbeat" in line][-16:]
+            return {
+                "readiness_health": snapshot,
+                "recent_diagnostics": errors,
+                "recent_heartbeats": heartbeats,
+            }
         except Exception as error:
             return {"unavailable": str(error)[:512]}
 
