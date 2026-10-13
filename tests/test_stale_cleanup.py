@@ -45,6 +45,24 @@ class CleanupTests(unittest.TestCase):
             self.runtime.clean_stale_state(), {"archive": None, "evicted": []}
         )
 
+    def test_verified_stop_retires_active_record_before_namespace_changes(self):
+        with patch.object(self.runtime, "_stop_server", return_value=True):
+            self.runtime.stop_server()
+        self.assertIsNone(self.runtime.owned_server())
+        archived = list(
+            self.runtime.context.state_dir.glob("stopped/*/runtime_server.json")
+        )
+        self.assertEqual(len(archived), 1)
+        self.assertEqual(json.loads(archived[0].read_text()), self.record)
+
+    def test_failed_stop_preserves_active_record(self):
+        with patch.object(
+            self.runtime, "_stop_server", side_effect=RuntimeError("uncertain")
+        ):
+            with self.assertRaises(RuntimeError):
+                self.runtime.stop_server()
+        self.assertTrue(self.runtime.state_path.exists())
+
     def test_inaccessible_requires_acknowledgement_and_reason(self):
         with patch.object(self.runtime, "process_status", return_value="unknown"):
             with self.assertRaises(RuntimeError):

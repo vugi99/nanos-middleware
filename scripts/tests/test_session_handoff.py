@@ -302,7 +302,10 @@ class NamespaceHandoffTests(SandboxTestCase):
 
         stopped = self.handoff("server", "stop")
         self.assertEqual(stopped.returncode, 0, stopped.stdout + stopped.stderr)
-        stopped_record = json.loads(record_path.read_text())
+        self.assertFalse(record_path.exists())
+        archived = list(record_path.parent.glob("stopped/*/runtime_server.json"))
+        self.assertEqual(len(archived), 1)
+        stopped_record = json.loads(archived[0].read_text())
         self.assertEqual(stopped_record["run_id"], first_record["run_id"])
         final_status = self.handoff("status")
         self.assertEqual(

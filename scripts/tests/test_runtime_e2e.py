@@ -80,10 +80,14 @@ class LiveGateTests(SandboxTestCase):
         preflight.preflight_clients.return_value = {"allowed": True}
         runtime = Mock()
         runtime.signals.return_value = {"clients_ready": 1}
-        runtime.execute_report.return_value = {
-            "status": "completed",
-            "output": "marker\nSummary: 2 passes, 0 errors, 0 skips (Server: 1/0/0 - Client 1: 1/0/0)",
-        }
+        def execute_report(command, **kwargs):
+            if command == "client_lua_run 2147483647 return 1":
+                return {"status": "failed", "output": "Connected players: 1: fixture",
+                        "report": {"code": "PLAYER_NOT_CONNECTED"}}
+            return {"status": "completed",
+                    "output": kwargs.get("wait_for", "marker") + "\nSummary: 2 passes, 0 errors, 0 skips (Server: 1/0/0 - Client 1: 1/0/0)"}
+
+        runtime.execute_report.side_effect = execute_report
         runtime.owned_clients.return_value = []
         runtime.owned_server.return_value = {"pid": 123}
         runtime.process_status.return_value = "dead"

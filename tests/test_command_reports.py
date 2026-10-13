@@ -101,3 +101,82 @@ class CommandReportTests(unittest.TestCase):
             )
             with self.assertRaises(TimeoutError):
                 runtime.execute_report("lua_run return 1")
+
+
+class ClientDiagnosticTests(unittest.TestCase):
+    def run_client(self, roster, *, truncated=False, timeout=False):
+        runtime = object.__new__(Runtime)
+        dispatched = []
+        active = {}
+
+        def execute(command):
+            request = json.loads(bytes.fromhex(command.split()[1]))
+            active.clear()
+            active.update(request)
+            dispatched.append(request)
+            return {"offset": len(dispatched)}
+
+        def logs(*args, **kwargs):
+            result = dict(
+                id=active["id"],
+                command=active["command"],
+                ok=True,
+                status="completed",
+                output=roster,
+                truncated=truncated,
+            )
+            return "COMMAND_END " + active["id"] + " " + json.dumps(result)
+
+        def wait(*args, **kwargs):
+            if timeout and active["command"] == "client_lua_run":
+                raise TimeoutError("missing correlated reply")
+            return {}
+
+        with (
+            patch.object(runtime, "execute", side_effect=execute),
+            patch.object(runtime, "logs", side_effect=logs),
+            patch.object(runtime, "wait", side_effect=wait),
+            patch.object(
+                runtime,
+                "signals",
+                return_value={"clients_ready": 1, "client_errors": []},
+            ),
+        ):
+            if timeout:
+                with self.assertRaises(TimeoutError) as error:
+                    runtime.execute_report("client_lua_run 7 return 1")
+                self.assertIn('"clients_ready": 1', str(error.exception))
+                self.assertIn("missing correlated reply", str(error.exception))
+                return None, dispatched
+            return runtime.execute_report("client_lua_run 7 return 1"), dispatched
+
+    def test_missing_target_fails_before_client_dispatch_with_current_names(self):
+        result, requests = self.run_client(
+            "=== Connected Players (1) ===\n  - ID: 8 | Name: current | Ping: 0 ms | Char Loc: None"
+        )
+        self.assertEqual(result["report"]["code"], "PLAYER_NOT_CONNECTED")
+        self.assertIn("8: current", result["output"])
+        self.assertEqual([r["command"] for r in requests], ["list_players"])
+
+    def test_complete_roster_permits_target_and_truncated_roster_is_not_absence(self):
+        for roster, truncated in (
+            (
+                "=== Connected Players (1) ===\n  - ID: 7 | Name: current | Ping: 0 ms | Char Loc: None",
+                False,
+            ),
+            ("=== Connected Players (2) ===", True),
+        ):
+            result, requests = self.run_client(roster, truncated=truncated)
+            self.assertEqual(result["status"], "completed")
+            self.assertEqual(
+                [r["command"] for r in requests], ["list_players", "client_lua_run"]
+            )
+
+    def test_timeout_keeps_failure_and_attaches_health_without_retry(self):
+        _, requests = self.run_client(
+            "=== Connected Players (1) ===\n  - ID: 7 | Name: current | Ping: 0 ms | Char Loc: None",
+            timeout=True,
+        )
+        self.assertEqual(
+            [r["command"] for r in requests], ["list_players", "client_lua_run"]
+        )

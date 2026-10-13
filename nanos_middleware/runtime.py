@@ -1121,7 +1121,25 @@ class Runtime:
             time.sleep(0.05)
         raise RuntimeError("Console delivery unknown")
 
+    @_exclusive_launch_state
     def stop_server(self, record=None, *, kill=False):
+        record = record or self._record()
+        result = self._stop_server(record, kill=kill)
+        # Retire only the exact active record whose teardown just succeeded.
+        # Future namespaces must not have to re-prove an already verified stop.
+        current = self._record()
+        if record and current == record:
+            archive = (
+                self.context.state_dir
+                / "stopped"
+                / (str(time.time_ns()) + "-" + secrets.token_hex(4))
+            )
+            archive.mkdir(parents=True, mode=0o700)
+            _write(self.context.state_dir / "runtime_last_server.json", current)
+            self.state_path.replace(archive / self.state_path.name)
+        return result
+
+    def _stop_server(self, record=None, *, kill=False):
         record = record or self._record()
         if record is None:
             return True
@@ -1311,7 +1329,9 @@ class Runtime:
                 os.close(fd)
 
     def checkpoint(self):
-        record = self._record()
+        record = self._record() or _read(
+            self.context.state_dir / "runtime_last_server.json"
+        )
         if not record or not self._owned(record):
             raise RuntimeError("No owned server run")
         path = Path(record["log"])
@@ -1346,7 +1366,9 @@ class Runtime:
                     or cursor[key] < 0
                 ):
                     raise ValueError(f"Checkpoint {key} must be a non-negative integer")
-        record = self._record()
+        record = self._record() or _read(
+            self.context.state_dir / "runtime_last_server.json"
+        )
         if record is None:
             if cursor is not None:
                 raise RuntimeError("Checkpoint has no owned server run")
@@ -1397,7 +1419,9 @@ class Runtime:
             }
 
     def logs(self, cursor=None, max_bytes=1024 * 1024):
-        record = self._record()
+        record = self._record() or _read(
+            self.context.state_dir / "runtime_last_server.json"
+        )
         if not record:
             return ""
         if not self._owned(record):
@@ -1490,6 +1514,49 @@ class Runtime:
                 "status": "observed" if wait_for else "sent",
                 "command": command,
             }
+        deadline = time.monotonic() + timeout
+        if (
+            request["command"] == "client_lua_run"
+            and request["args"]
+            and request["args"][0].isdigit()
+        ):
+            roster = self.execute_report(
+                "list_players", timeout=max(0, deadline - time.monotonic())
+            )
+            report = roster.get("report", {})
+            text = report.get("output", "")
+            players = re.findall(
+                r"^  - ID: (\d+) \| Name: (.*?) \| Ping:", text, re.MULTILINE
+            )
+            count = re.search(
+                r"^=== Connected Players \((\d+)\) ===", text, re.MULTILINE
+            )
+            if (
+                report.get("ok")
+                and not report.get("truncated")
+                and count
+                and int(count[1]) == len(players)
+            ):
+                if int(request["args"][0]) not in [int(pid) for pid, _ in players]:
+                    error = (
+                        "Player ID "
+                        + request["args"][0]
+                        + " not found. Connected players: "
+                        + ", ".join(pid + ": " + name for pid, name in players)
+                    )
+                    return {
+                        "cursor": roster["cursor"],
+                        "output": error,
+                        "status": "failed",
+                        "report": {
+                            "id": request["id"],
+                            "command": request["command"],
+                            "ok": False,
+                            "status": "failed",
+                            "code": "PLAYER_NOT_CONNECTED",
+                            "error": error,
+                        },
+                    }
         encoded = (
             json.dumps(request, separators=(",", ":"), ensure_ascii=False)
             .encode("utf-8")
@@ -1502,15 +1569,31 @@ class Runtime:
         cursor = self.execute(
             "middleware_command " + encoded, **({"verbose": True} if verbose else {})
         )
-        deadline = time.monotonic() + timeout
-        self.wait(
-            "pattern",
-            pattern="COMMAND_END " + request["id"] + " ",
-            cursor=cursor,
-            timeout=timeout,
-        )
+        try:
+            self.wait(
+                "pattern",
+                pattern="COMMAND_END " + request["id"] + " ",
+                cursor=cursor,
+                timeout=max(0, deadline - time.monotonic()),
+            )
+        except TimeoutError as error:
+            if request["command"] == "client_lua_run":
+                raise TimeoutError(
+                    str(error)
+                    + "; client diagnostics: "
+                    + json.dumps(self._client_diagnostic_snapshot(cursor))
+                ) from error
+            raise
         output = self.logs(cursor)
         report = parse_report(output, request)
+        diagnostics = (
+            self._client_diagnostic_snapshot(cursor)
+            if request["command"] == "client_lua_run" and not report["ok"]
+            else None
+        )
+        if diagnostics is not None:
+            report["diagnostics"] = diagnostics
+            output += "\nClient diagnostic snapshot: " + json.dumps(diagnostics)
         if report["ok"] and wait_for:
             self.wait(
                 "pattern",
@@ -1527,6 +1610,19 @@ class Runtime:
             "status": report["status"],
             "report": report,
         }
+
+    def _client_diagnostic_snapshot(self, cursor):
+        """Health and recent errors are context, never proof of a reply."""
+        try:
+            snapshot = self.signals()
+            errors = [
+                line[-512:]
+                for line in self.logs().splitlines()
+                if re.search(r"S_ERR|ERROR|ClientError|ClientLuaResult|Heartbeat", line)
+            ][-8:]
+            return {"readiness_health": snapshot, "recent_diagnostics": errors}
+        except Exception as error:
+            return {"unavailable": str(error)[:512]}
 
     def client_health(self):
         failures = []
@@ -1750,13 +1846,18 @@ class Runtime:
             matched_lines = []
             if signal == "pattern":
                 for line in self.logs(cursor, max_bytes=None).splitlines():
-                    clean = (
-                        re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", line)
-                        if required_outcome is not None
-                        else line
-                    )
-                    if required_outcome is not None and any(
-                        echo in clean for echo in ("CONSOLE:", "Executing:", "[echo]")
+                    clean = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", line)
+                    if re.search(
+                        r"^(?:\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\s+\w+\s+)?"
+                        r"(?:\[middleware\]\s+)?(?:\[(?:lua_run|client_lua_run)\]\s+)?"
+                        r"(?:CONSOLE:|Executing:|\[echo\])",
+                        clean,
+                    ):
+                        continue
+                    # Completion JSON can embed the echoed source in its output.
+                    # It is protocol data, not deferred user marker output.
+                    if "COMMAND_END " in clean and not pattern.startswith(
+                        "COMMAND_END "
                     ):
                         continue
                     if pattern.lower() in clean.lower():

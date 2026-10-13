@@ -78,6 +78,7 @@ def stage(server_root, output):
     for side in ("Shared", "Server", "Client"):
         (probe / side).mkdir(parents=True, exist_ok=True)
     shutil.copyfile(packages / "middleware/Package.toml", probe / "Package.toml")
+    (probe / "Shared/Index.lua").write_text('Package.Export("_" .. Package.GetName() .. "_ENV", _ENV)\n')
     marker = "live-shared-" + uuid.uuid4().hex
     (probe / "Shared/Probe.lua").write_text('return "' + marker + '"\n')
     for side in ("Server", "Client"):
@@ -164,6 +165,16 @@ def run(args):
                 result["status"] == "completed" and marker in result["output"],
                 result,
             )
+        missing = runtime.execute_report("client_lua_run 2147483647 return 1", timeout=15)
+        check("missing client target returns current roster", missing.get("report", {}).get("code") == "PLAYER_NOT_CONNECTED" and "Connected players:" in missing["output"], missing)
+        deferred_marker = "deferred-live-" + uuid.uuid4().hex
+        cursor = runtime.execute_report(
+            'lua_run Timer.SetTimeout(function() Console.Log("' + deferred_marker + '") end, 300)',
+            wait_for=deferred_marker, timeout=15,
+        )
+        emitted = [line for line in cursor["output"].splitlines()
+                   if deferred_marker in line and "Executing:" not in line and "COMMAND_END " not in line]
+        check("deferred marker waits for emitted output", bool(emitted), cursor)
         result = runtime.execute_report(
             "collider ptest middleware",
             wait_for="Testing Session Finished",
