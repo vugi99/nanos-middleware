@@ -39,7 +39,7 @@ sandbox invocations only need the shared workspace files:
 
 ```bash
 python3 nanos-middleware/scripts/durable_session.py --workspace /absolute/server status
-python3 nanos-middleware/scripts/durable_session.py --workspace /absolute/server request -- server start --offline --timeout 600
+python3 nanos-middleware/scripts/durable_session.py --workspace /absolute/server request -- server start --offline
 python3 nanos-middleware/scripts/durable_session.py --workspace /absolute/server request -- status
 python3 nanos-middleware/scripts/durable_session.py --workspace /absolute/server request --expect-server-port 7777 -- exec players
 python3 nanos-middleware/scripts/durable_session.py --workspace /absolute/server request -- signals wait --server-ready --timeout 30

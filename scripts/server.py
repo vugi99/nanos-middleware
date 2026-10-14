@@ -733,7 +733,7 @@ def wait_ipc_ready(token, timeout=10):
     return False
 
 
-def start_server(timeout=300, offline=False, exe_path=None, port=None, custom_settings=None, extra_args="", max_memory_mb=1024, memory_cgroup_root=None, require_cgroup=False):
+def start_server(timeout=1200, offline=False, exe_path=None, port=None, custom_settings=None, extra_args="", max_memory_mb=1024, memory_cgroup_root=None, require_cgroup=False):
     """Enforces single instance, starts NanosWorldServer with IPC stdin daemon and optional port/settings/extra arguments."""
     from nanos_middleware.memory import validate_limit
 
@@ -986,7 +986,7 @@ def main(argv=None):
     subparsers = parser.add_subparsers(dest="command", help="Server command")
 
     start_parser = subparsers.add_parser("start", help="Start the server")
-    start_parser.add_argument("--timeout", type=int, default=300, help="Auto-stop timeout in seconds (default: 300)")
+    start_parser.add_argument("--timeout", type=int, default=1200, help="Auto-stop timeout in seconds (default: 1200)")
     start_parser.add_argument("--offline", action="store_true", help="Enable offline mode (--offline)")
     start_parser.add_argument("--exe", type=str, default=None, help="Custom path to server executable or script")
     start_parser.add_argument("--port", "-p", type=int, default=None, help="Server UDP port override (e.g. 7020)")

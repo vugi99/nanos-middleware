@@ -65,7 +65,7 @@ namespace.
 Example requests, sent **one at a time after inspecting each reply**:
 
 ```json
-{"id":"start","argv":["server","start","--offline","--timeout","600"]}
+{"id":"start","argv":["server","start","--offline"]}
 {"id":"ready","argv":["signals","wait","--server-ready","--timeout","30"]}
 {"id":"exec","argv":["exec","list_players"]}
 {"id":"stop","argv":["server","stop"]}
@@ -426,11 +426,11 @@ Exit codes: `0` = all requested signals satisfied, `1` = timeout or no server pr
 #### Signal-Based Waiting Workflow (Replaces Random Waits)
 ```bash
 # 1. Start the server and wait until it is fully ready (no fixed sleep!)
-python3 nanos-middleware/scripts/runner.py server start --timeout 300
+python3 nanos-middleware/scripts/runner.py server start
 python3 nanos-middleware/scripts/runner.py signals wait --server-ready --timeout 120
 
 # 2. Spawn client(s) and wait until they are actually connected (no fixed sleep!)
-python3 nanos-middleware/scripts/runner.py client start --count 1 --timeout 600
+python3 nanos-middleware/scripts/runner.py client start --count 1
 python3 nanos-middleware/scripts/runner.py signals wait --client-connected --count 1 --timeout 90
 
 # 3. Wait until the client is READY before dispatching client-side work.
@@ -451,7 +451,7 @@ If `signals wait` exits `1`, it prints the timeout reason and the current signal
 ### Client Management
 ```bash
 # Start lightweight debugging client(s) with optional extra Unreal Engine arguments
-python3 nanos-middleware/scripts/runner.py client start [--timeout SECONDS] [--light | --full] [--count N] [--connect HOST:PORT] [--extra-args "-windowed -ResX=1280 -ResY=720"]
+python3 nanos-middleware/scripts/runner.py client start [--timeout 1200] [--light | --full] [--count N] [--connect HOST:PORT] [--extra-args "-windowed -ResX=1280 -ResY=720"]
 
 # Check client status
 python3 nanos-middleware/scripts/runner.py client status

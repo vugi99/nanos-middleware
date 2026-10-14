@@ -12,7 +12,7 @@ Usage:
   python3 runner.py status
   python3 runner.py server exec <command> [--wait-for PATTERN] [--timeout S]
   python3 runner.py exec <command> [--wait-for PATTERN] [--timeout S]
-  python3 runner.py client start [--count 1] [--light] [--connect HOST:PORT] [--timeout SECONDS] [--exe PATH] [--extra-args ARGS]
+  python3 runner.py client start [--count 1] [--light] [--connect HOST:PORT] [--timeout 1200] [--exe PATH] [--extra-args ARGS]
   python3 runner.py client stop [--pid PID]
   python3 runner.py client status
   python3 runner.py signals status
