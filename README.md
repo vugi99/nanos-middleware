@@ -665,6 +665,14 @@ not mean the client crashed: `process_status` independently reports `alive`,
 retain their original codes. CLI JSON `status` includes `clients.health_errors`; CLI signals and managed MCP `get_signals` expose
 these structured results; process-only status is not proof of native health.
 
+Tracked UE fatal dialogs report `CLIENT_CRASHED` with the owning PID, window
+handle, title and up to 8192 characters of dialog text. Native control reads
+use bounded Windows messages; a crash reporter process is the fallback when no
+dialog is readable. Client readiness waits surface this failure to the caller.
+For full clients, avoid `-nosound`: it reproduced an immediate startup access
+violation on the tested UE 5.7.4 build, while the same launch without it worked.
+See [the full client launch investigation](docs/validation/full-client-launch-20261014.md).
+
 `InputValidationError` (a public `ValueError` subclass) identifies command input
 refused locally before console dispatch by `Runtime.execute_report` or
 `diagnostic_request`. Failures parsing completion reports after dispatch remain

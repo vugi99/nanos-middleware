@@ -1,0 +1,50 @@
+[
+  {
+    "directory": "UECC-Windows-6128233C49E6A455E41B768E6AF4A9B8_0000",
+    "ErrorMessage": "Unhandled Exception: EXCEPTION_ACCESS_VIOLATION reading address 0x0000000000000000",
+    "CommandLine": " NanosWorld -playtest +connect <REDACTED_IP>:32952 -windowed -ResX=1280 -ResY=720 -nosound -nanos-session-663e0ffb4c2a40c42036f826",
+    "SecondsSinceStart": "0",
+    "EngineVersion": "5.7.4-51494982+++UE5+Release-5.7",
+    "PCallStack": "\n\nNanosWorld-Win64-Shipping  0x00007ff68f560000 + 4fb967d         \nNanosWorld-Win64-Shipping  0x00007ff68f560000 + 368a829         \nNanosWorld-Win64-Shipping  0x00007ff68f560000 + 4219cba         \nNanosWorld-Win64-Shipping  0x00007ff68f560000 + 3aaa284         \nNanosWorld-Win64-Shipping  0x00007ff68f560000 + 3ab62ba         \nNanosWorld-Win64-Shipping  0x00007ff68f560000 + 4189e1c         \nNanosWorld-Win64-Shipping  0x00007ff68f560000 + 423ccfb         \nNanosWorld-Win64-Shipping  0x00007ff68f560000 + 422b53d         \nNanosWorld-Win64-Shipping  0x00007ff68f560000 + 3ab6eb4         \nNanosWorld-Win64-Shipping  0x00007ff68f560000 + 4299a5b         \nNanosWorld-Win64-Shipping  0x00007ff68f560000 + 429e3a9         \nNanosWorld-Win64-Shipping  0x00007ff68f560000 + 429e49a         \nNanosWorld-Win64-Shipping  0x00007ff68f560000 + 429f08d         \nNanosWorld-Win64-Shipping  0x00007ff68f560000 + 42a5414         \nNanosWorld-Win64-Shipping  0x00007ff68f560000 + 7c2ce92         \nKERNEL32                   0x00007ff8c8280000 + 2cd87           \n"
+  },
+  {
+    "directory": "UECC-Windows-6399A3834E3674C9DE7A9C86978DBDA5_0000",
+    "ErrorMessage": "Unhandled Exception: EXCEPTION_ACCESS_VIOLATION reading address 0x0000000000000000",
+    "CommandLine": " NanosWorld -playtest +connect <REDACTED_IP>:59360 -windowed -ResX=1280 -ResY=720 -nosound -nanos-session-d3e3556ed9d59601f0ebb40c",
+    "SecondsSinceStart": "0",
+    "EngineVersion": "5.7.4-51494982+++UE5+Release-5.7",
+    "PCallStack": "\n\nNanosWorld-Win64-Shipping  0x00007ff7c7b40000 + 4fb967d         \nNanosWorld-Win64-Shipping  0x00007ff7c7b40000 + 368a829         \nNanosWorld-Win64-Shipping  0x00007ff7c7b40000 + 4219cba         \nNanosWorld-Win64-Shipping  0x00007ff7c7b40000 + 3aaa284         \nNanosWorld-Win64-Shipping  0x00007ff7c7b40000 + 3ab62ba         \nNanosWorld-Win64-Shipping  0x00007ff7c7b40000 + 4189e1c         \nNanosWorld-Win64-Shipping  0x00007ff7c7b40000 + 423ccfb         \nNanosWorld-Win64-Shipping  0x00007ff7c7b40000 + 422b53d         \nNanosWorld-Win64-Shipping  0x00007ff7c7b40000 + 3ab6eb4         \nNanosWorld-Win64-Shipping  0x00007ff7c7b40000 + 4299a5b         \nNanosWorld-Win64-Shipping  0x00007ff7c7b40000 + 429e3a9         \nNanosWorld-Win64-Shipping  0x00007ff7c7b40000 + 429e49a         \nNanosWorld-Win64-Shipping  0x00007ff7c7b40000 + 429f08d         \nNanosWorld-Win64-Shipping  0x00007ff7c7b40000 + 42a5414         \nNanosWorld-Win64-Shipping  0x00007ff7c7b40000 + 7c2ce92         \nKERNEL32                   0x00007ff8c8280000 + 2cd87           \n"
+  },
+  {
+    "directory": "UECC-Windows-32B970FB4F4D982831AAB6AC4B7B02F0_0000",
+    "ErrorMessage": "Unhandled Exception: EXCEPTION_ACCESS_VIOLATION reading address 0x0000000000000000",
+    "CommandLine": " NanosWorld -playtest +connect <REDACTED_IP>:7777 -windowed -ResX=1280 -ResY=720 -nosound -nanos-session-11574ebdd7003332d89ba38b",
+    "SecondsSinceStart": "0",
+    "EngineVersion": "5.7.4-51494982+++UE5+Release-5.7",
+    "PCallStack": "\n\nNanosWorld-Win64-Shipping  0x00007ff608da0000 + 4fb967d         \nNanosWorld-Win64-Shipping  0x00007ff608da0000 + 368a829         \nNanosWorld-Win64-Shipping  0x00007ff608da0000 + 4219cba         \nNanosWorld-Win64-Shipping  0x00007ff608da0000 + 3aaa284         \nNanosWorld-Win64-Shipping  0x00007ff608da0000 + 3ab62ba         \nNanosWorld-Win64-Shipping  0x00007ff608da0000 + 4189e1c         \nNanosWorld-Win64-Shipping  0x00007ff608da0000 + 423ccfb         \nNanosWorld-Win64-Shipping  0x00007ff608da0000 + 422b53d         \nNanosWorld-Win64-Shipping  0x00007ff608da0000 + 3ab6eb4         \nNanosWorld-Win64-Shipping  0x00007ff608da0000 + 4299a5b         \nNanosWorld-Win64-Shipping  0x00007ff608da0000 + 429e3a9         \nNanosWorld-Win64-Shipping  0x00007ff608da0000 + 429e49a         \nNanosWorld-Win64-Shipping  0x00007ff608da0000 + 429f08d         \nNanosWorld-Win64-Shipping  0x00007ff608da0000 + 42a5414         \nNanosWorld-Win64-Shipping  0x00007ff608da0000 + 7c2ce92         \nKERNEL32                   0x00007ff8c8280000 + 2cd87           \n"
+  },
+  {
+    "directory": "UECC-Windows-F7A6A1D245B6D6EF100215997C139D43_0000",
+    "ErrorMessage": "Unhandled Exception: EXCEPTION_ACCESS_VIOLATION reading address 0x0000000000000000",
+    "CommandLine": " NanosWorld -playtest +connect <REDACTED_IP>:7777 -windowed -ResX=1280 -ResY=720 -nosound -nanos-session-860f2e707b40ba0e28d201b6",
+    "SecondsSinceStart": "0",
+    "EngineVersion": "5.7.4-51494982+++UE5+Release-5.7",
+    "PCallStack": "\n\nNanosWorld-Win64-Shipping  0x00007ff73e6d0000 + 4fb967d         \nNanosWorld-Win64-Shipping  0x00007ff73e6d0000 + 368a829         \nNanosWorld-Win64-Shipping  0x00007ff73e6d0000 + 4219cba         \nNanosWorld-Win64-Shipping  0x00007ff73e6d0000 + 3aaa284         \nNanosWorld-Win64-Shipping  0x00007ff73e6d0000 + 3ab62ba         \nNanosWorld-Win64-Shipping  0x00007ff73e6d0000 + 4189e1c         \nNanosWorld-Win64-Shipping  0x00007ff73e6d0000 + 423ccfb         \nNanosWorld-Win64-Shipping  0x00007ff73e6d0000 + 422b53d         \nNanosWorld-Win64-Shipping  0x00007ff73e6d0000 + 3ab6eb4         \nNanosWorld-Win64-Shipping  0x00007ff73e6d0000 + 4299a5b         \nNanosWorld-Win64-Shipping  0x00007ff73e6d0000 + 429e3a9         \nNanosWorld-Win64-Shipping  0x00007ff73e6d0000 + 429e49a         \nNanosWorld-Win64-Shipping  0x00007ff73e6d0000 + 429f08d         \nNanosWorld-Win64-Shipping  0x00007ff73e6d0000 + 42a5414         \nNanosWorld-Win64-Shipping  0x00007ff73e6d0000 + 7c2ce92         \nKERNEL32                   0x00007ff8c8280000 + 2cd87           \n"
+  },
+  {
+    "directory": "UECC-Windows-AC4D8BBC483B7CC9BDD34DB8BF127AA0_0000",
+    "ErrorMessage": "Unhandled Exception: EXCEPTION_ACCESS_VIOLATION reading address 0x0000000000000000",
+    "CommandLine": " NanosWorld -playtest +connect <REDACTED_IP>:7777 -windowed -ResX=1280 -ResY=720 -nosound -nanos-session-4ded32ed2c0a1c08e274f4b1",
+    "SecondsSinceStart": "0",
+    "EngineVersion": "5.7.4-51494982+++UE5+Release-5.7",
+    "PCallStack": "\n\nNanosWorld-Win64-Shipping  0x00007ff748160000 + 4fb967d         \nNanosWorld-Win64-Shipping  0x00007ff748160000 + 368a829         \nNanosWorld-Win64-Shipping  0x00007ff748160000 + 4219cba         \nNanosWorld-Win64-Shipping  0x00007ff748160000 + 3aaa284         \nNanosWorld-Win64-Shipping  0x00007ff748160000 + 3ab62ba         \nNanosWorld-Win64-Shipping  0x00007ff748160000 + 4189e1c         \nNanosWorld-Win64-Shipping  0x00007ff748160000 + 423ccfb         \nNanosWorld-Win64-Shipping  0x00007ff748160000 + 422b53d         \nNanosWorld-Win64-Shipping  0x00007ff748160000 + 3ab6eb4         \nNanosWorld-Win64-Shipping  0x00007ff748160000 + 4299a5b         \nNanosWorld-Win64-Shipping  0x00007ff748160000 + 429e3a9         \nNanosWorld-Win64-Shipping  0x00007ff748160000 + 429e49a         \nNanosWorld-Win64-Shipping  0x00007ff748160000 + 429f08d         \nNanosWorld-Win64-Shipping  0x00007ff748160000 + 42a5414         \nNanosWorld-Win64-Shipping  0x00007ff748160000 + 7c2ce92         \nKERNEL32                   0x00007ff8c8280000 + 2cd87           \n"
+  },
+  {
+    "directory": "UECC-Windows-A026F6BF420BBCD24EDFC0A9A3EE9D2F_0000",
+    "ErrorMessage": "Unhandled Exception: EXCEPTION_ACCESS_VIOLATION reading address 0x0000000000000000",
+    "CommandLine": " NanosWorld -playtest +connect <REDACTED_IP>:7777 -windowed -ResX=1280 -ResY=720 -nosound",
+    "SecondsSinceStart": "0",
+    "EngineVersion": "5.7.4-51494982+++UE5+Release-5.7",
+    "PCallStack": "\n\nNanosWorld-Win64-Shipping  0x00007ff616ee0000 + 4fb289d         \nNanosWorld-Win64-Shipping  0x00007ff616ee0000 + 368abe9         \nNanosWorld-Win64-Shipping  0x00007ff616ee0000 + 421a25a         \nNanosWorld-Win64-Shipping  0x00007ff616ee0000 + 3aaa764         \nNanosWorld-Win64-Shipping  0x00007ff616ee0000 + 3ab679a         \nNanosWorld-Win64-Shipping  0x00007ff616ee0000 + 418a3bc         \nNanosWorld-Win64-Shipping  0x00007ff616ee0000 + 423d24b         \nNanosWorld-Win64-Shipping  0x00007ff616ee0000 + 422badd         \nNanosWorld-Win64-Shipping  0x00007ff616ee0000 + 3ab7394         \nNanosWorld-Win64-Shipping  0x00007ff616ee0000 + 4299fab         \nNanosWorld-Win64-Shipping  0x00007ff616ee0000 + 429e8f9         \nNanosWorld-Win64-Shipping  0x00007ff616ee0000 + 429e9ea         \nNanosWorld-Win64-Shipping  0x00007ff616ee0000 + 429f5dd         \nNanosWorld-Win64-Shipping  0x00007ff616ee0000 + 42a5964         \nNanosWorld-Win64-Shipping  0x00007ff616ee0000 + 7c09652         \nKERNEL32                   0x00007ffcf2b10000 + 2cd87           \n"
+  }
+]
