@@ -404,7 +404,7 @@ def main(argv=None):
     client_start.add_argument("--timeout", type=int, default=600, help="Auto-stop timeout in seconds (default: 600)")
     client_start.add_argument("--exe", type=str, default=None, help="Custom path to NanosWorld.exe")
     client_start.add_argument("--skip-steam-check", action="store_true", help="Bypass Steam preflight for mock/custom environments")
-    client_start.add_argument("--extra-args", type=str, default="", help="Extra CLI arguments to pass to NanosWorld client(s) (e.g. '-windowed -ResX=1280 -ResY=720 -nosound')")
+    client_start.add_argument("--extra-args", type=str, default="", help="Extra CLI arguments to pass to NanosWorld client(s) (e.g. '-windowed -ResX=1280 -ResY=720')")
 
     client_stop = client_sub.add_parser("stop", help="Stop NanosWorld client(s)")
     client_stop.add_argument("--pid", type=int, default=None, help="Specific PID to stop (default: all)")

@@ -1,0 +1,19 @@
+[
+  {
+    "label": "full-nosound",
+    "flags": "-windowed -ResX=1280 -ResY=720 -nosound",
+    "error": "Client health failure: [{\"pid\": 7236, \"spawn_time\": 1791971023.1932356, \"checked_at\": 1791971039.5445483, \"quick_edit_disabled_pids\": [], \"code\": \"CLIENT_CRASHED\", \"detail\": \"Error modal PID 7236 HWND 198830: The UE-NanosWorld Game has crashed and will close (#32770)\\nOK\\nFatal error!\\r\\n\\r\\n\", \"process_status\": \"alive\"}]",
+    "health": [
+      {
+        "pid": 7236,
+        "spawn_time": 1791971023.1932356,
+        "checked_at": 1791971046.5973043,
+        "quick_edit_disabled_pids": [],
+        "code": "CLIENT_CRASHED",
+        "detail": "Error modal PID 7236 HWND 198830: The UE-NanosWorld Game has crashed and will close (#32770)\nOK\nFatal error!\r\n\r\n",
+        "process_status": "alive"
+      }
+    ],
+    "cleanup": true
+  }
+]

@@ -80,24 +80,36 @@ def scoped_windows(roots):
     user.GetWindowThreadProcessId.argtypes = [wt.HWND, ct.POINTER(wt.DWORD)]
     user.GetWindowRect.argtypes = [wt.HWND, ct.POINTER(wt.RECT)]
     user.IsIconic.argtypes = [wt.HWND]
+    user.SendMessageTimeoutW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM,
+                                       wt.UINT, wt.UINT, ct.POINTER(ct.c_size_t)]
+    user.SendMessageTimeoutW.restype = wt.LPARAM
     found = []
 
     def dialog_text(hwnd):
         texts = []
+        visited = 0
 
         @ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
         def read_child(child, _):
-            if len(texts) >= 32:
+            nonlocal visited
+            if visited >= 32:
                 return False
-            text = ct.create_unicode_buffer(1024)
-            user.GetWindowTextW(child, text, len(text))
+            visited += 1
+            text = ct.create_unicode_buffer(8192)
+            result = ct.c_size_t()
+            # GetWindowText cannot read another process's edit controls.
+            # WM_GETTEXT is marshalled by Windows; bound each send so a hung
+            # crash dialog cannot hang the monitor itself.
+            if not user.SendMessageTimeoutW(child, 0x000D, len(text), ct.addressof(text),
+                                            0x0002, 50, ct.byref(result)):
+                user.GetWindowTextW(child, text, len(text))
             if text.value:
                 texts.append(text.value)
             return True
 
         user.EnumChildWindows.argtypes = [wt.HWND, ct.c_void_p, wt.LPARAM]
         user.EnumChildWindows(hwnd, read_child, 0)
-        return "\n".join(texts)
+        return "\n".join(texts)[:8192]
 
     @ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
     def visit(hwnd, _):
@@ -339,13 +351,17 @@ def steam_diagnostic(processes, windows, roots):
 def crash_diagnostic(processes, windows, roots):
     """Classify only windows/processes inside the tracked client's tree."""
     scope = descendant_pids(processes, roots)
+    for window in windows:
+        message = window.get("title", "") + "\n" + window.get("text", "")
+        if window["pid"] in scope and (window["class"] == "#32770" or
+                any(word in message.casefold() for word in ("fatal error", "crash", "unhandled exception"))):
+            # Prefer the dialog over the reporter process: the body contains
+            # the UE assertion, exception and stack that agents need to diagnose.
+            return (f"Error modal PID {window['pid']} HWND {window['hwnd']}: "
+                    f"{window['title']} ({window['class']})\n{window.get('text', '')}")[:8192]
     for process in processes:
         if process["pid"] in scope and process["name"].lower().startswith("crashreportclient"):
             return f"Crash reporter PID {process['pid']} ({process['name']})"
-    for window in windows:
-        if window["pid"] in scope and (window["class"] == "#32770" or
-                any(word in window["title"].lower() for word in ("fatal error", "crash"))):
-            return f"Error modal HWND {window['hwnd']}: {window['title']} ({window['class']})"
     return None
 
 

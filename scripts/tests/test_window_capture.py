@@ -223,6 +223,22 @@ if __name__ == "__main__":
     unittest.main()
 
 class CrashHealthTests(unittest.TestCase):
+    def test_fatal_body_is_reported_before_crash_reporter_and_bounded(self):
+        processes = [
+            {'pid': 1, 'parent': 0, 'name': 'NanosWorld.exe'},
+            {'pid': 2, 'parent': 1, 'name': 'NanosWorld-Win64-Shipping.exe'},
+            {'pid': 4, 'parent': 2, 'name': 'CrashReportClient.exe'},
+            {'pid': 9, 'parent': 0, 'name': 'Other.exe'},
+        ]
+        dialog = {'pid': 2, 'hwnd': 100, 'title': 'UE', 'class': 'Other',
+                  'text': 'Fatal error! Unhandled Exception: EXCEPTION_ACCESS_VIOLATION\n' + 'stack\n' * 3000}
+        detail = host.crash_diagnostic(processes, [dialog], [1])
+        self.assertIn('EXCEPTION_ACCESS_VIOLATION', detail)
+        self.assertIn('PID 2 HWND 100', detail)
+        self.assertLessEqual(len(detail), 8192)
+        self.assertEqual(host.crash_diagnostic(processes, [{**dialog, 'pid': 9}], [1]),
+                         'Crash reporter PID 4 (CrashReportClient.exe)')
+
     def test_monitor_recovers_from_status_publication_failure(self):
         import tempfile
         from unittest.mock import MagicMock

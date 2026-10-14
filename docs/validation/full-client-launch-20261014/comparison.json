@@ -1,0 +1,49 @@
+[
+  {
+    "label": "full-default",
+    "flags": "-windowed -ResX=1280 -ResY=720",
+    "ready": true,
+    "roundtrip": {
+      "cursor": {
+        "run_id": "97dfaf31eb094fa7b82d589b",
+        "inode": 356816,
+        "offset": 2946
+      },
+      "output": "2026-10-14 11:42:15    INFO  CONSOLE: 'middleware_command 7b226964223a223535366261643135656564653532306563626466633635633933383730323235222c22636f6d6d616e64223a22636c69656e745f6c75615f72756e222c2261726773223a5b22616c6c222c2272657475726e205c2246554c4c5f4c41554e43485f4f4b5c22225d7d'.\n2026-10-14 11:42:15  SCRIPT  [middleware] COMMAND_BEGIN 556bad15eede520ecbdfc65c93870225 client_lua_run\n2026-10-14 11:42:15  SCRIPT  [middleware] ClientLuaResult 556bad15eede520ecbdfc65c93870225 player=1 ok=true {\"output\":\"FULL_LAUNCH_OK\"}\n2026-10-14 11:42:15  SCRIPT  [middleware] COMMAND_END 556bad15eede520ecbdfc65c93870225 {\"clients\":[{\"ok\":true,\"output\":\"FULL_LAUNCH_OK\",\"player\":1}],\"command\":\"client_lua_run\",\"id\":\"556bad15eede520ecbdfc65c93870225\",\"ok\":true,\"output\":\"\",\"status\":\"completed\",\"truncated\":false}\n",
+      "status": "completed",
+      "report": {
+        "clients": [
+          {
+            "ok": true,
+            "output": "FULL_LAUNCH_OK",
+            "player": 1
+          }
+        ],
+        "command": "client_lua_run",
+        "id": "556bad15eede520ecbdfc65c93870225",
+        "ok": true,
+        "output": "",
+        "status": "completed",
+        "truncated": false
+      }
+    },
+    "cleanup": true
+  },
+  {
+    "label": "full-nosound",
+    "flags": "-windowed -ResX=1280 -ResY=720 -nosound",
+    "error": "Client health failure: [{\"pid\": 15176, \"spawn_time\": 1791970952.671778, \"checked_at\": 1791970961.7475088, \"quick_edit_disabled_pids\": [], \"code\": \"CLIENT_CRASHED\", \"detail\": \"Error modal PID 15176 HWND 8784184: The UE-NanosWorld Game has crashed and will close (#32770)\\nOK\", \"process_status\": \"alive\"}]",
+    "health": [
+      {
+        "pid": 15176,
+        "spawn_time": 1791970952.671778,
+        "checked_at": 1791970964.49766,
+        "quick_edit_disabled_pids": [],
+        "code": "CLIENT_CRASHED",
+        "detail": "Error modal PID 15176 HWND 8784184: The UE-NanosWorld Game has crashed and will close (#32770)\nOK",
+        "process_status": "alive"
+      }
+    ],
+    "cleanup": true
+  }
+]

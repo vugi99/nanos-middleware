@@ -1,0 +1,604 @@
+test_clear_all_removes_whole_packages_dir (test_client.ClearClientCacheTests.test_clear_all_removes_whole_packages_dir) ... ok
+test_clears_both_roots_for_package (test_client.ClearClientCacheTests.test_clears_both_roots_for_package) ... ok
+test_missing_cache_dir_reports (test_client.ClearClientCacheTests.test_missing_cache_dir_reports) ... ok
+test_requires_target (test_client.ClearClientCacheTests.test_requires_target) ... ok
+test_running (test_client.ClientStatusTests.test_running) ... ok
+test_running_auto_stop_clamped_at_zero (test_client.ClientStatusTests.test_running_auto_stop_clamped_at_zero) ... ok
+test_running_reports_extra_args (test_client.ClientStatusTests.test_running_reports_extra_args) ... ok
+test_stopped (test_client.ClientStatusTests.test_stopped) ... ok
+test_stopped_surfaces_auto_stop (test_client.ClientStatusTests.test_stopped_surfaces_auto_stop) ... ok
+test_corrupt_file_returns_empty_list (test_client.ClientsStateTests.test_corrupt_file_returns_empty_list) ... ok
+test_roundtrip (test_client.ClientsStateTests.test_roundtrip) ... ok
+test_hostname_i_first_non_loopback (test_client.GetWslIpTests.test_hostname_i_first_non_loopback) ... ok
+test_ip_addr_fallback (test_client.GetWslIpTests.test_ip_addr_fallback) ... ok
+test_windows_returns_none (test_client.GetWslIpTests.test_windows_returns_none) ... ok
+test_monitor_failure_is_visible_and_console_warning_has_recovery (test_client.HealthMonitorTests.test_monitor_failure_is_visible_and_console_warning_has_recovery) ... ok
+test_collects_auto_stop_lines (test_client.RecentAutoStopsTests.test_collects_auto_stop_lines) ... ok
+test_empty_when_no_logs_dir (test_client.RecentAutoStopsTests.test_empty_when_no_logs_dir) ... ok
+test_ignores_non_watcher_logs (test_client.RecentAutoStopsTests.test_ignores_non_watcher_logs) ... ok
+test_default_drive_fallback (test_client.ResolveClientPathTests.test_default_drive_fallback) ... ok
+test_default_linux_path_used (test_client.ResolveClientPathTests.test_default_linux_path_used) ... ok
+test_default_windows_path (test_client.ResolveClientPathTests.test_default_windows_path) ... ok
+test_explicit_existing_path (test_client.ResolveClientPathTests.test_explicit_existing_path) ... ok
+test_explicit_missing_path_returned_as_is (test_client.ResolveClientPathTests.test_explicit_missing_path_returned_as_is) ... ok
+test_playtest_install_used_when_regular_install_is_missing (test_client.ResolveClientPathTests.test_playtest_install_used_when_regular_install_is_missing) ... ok
+test_regular_install_is_preferred_over_playtest_install (test_client.ResolveClientPathTests.test_regular_install_is_preferred_over_playtest_install) ... ok
+test_empty_connect_unchanged (test_client.ResolveConnectAddressTests.test_empty_connect_unchanged) ... ok
+test_loopback_rewritten_to_wsl_ip (test_client.ResolveConnectAddressTests.test_loopback_rewritten_to_wsl_ip) ... ok
+test_loopback_without_wsl_ip_unchanged (test_client.ResolveConnectAddressTests.test_loopback_without_wsl_ip_unchanged) ... ok
+test_non_loopback_unchanged (test_client.ResolveConnectAddressTests.test_non_loopback_unchanged) ... ok
+test_win32_returns_unchanged (test_client.ResolveConnectAddressTests.test_win32_returns_unchanged) ... ok
+test_ambiguity_returns_none (test_client.ResolveRealClientPidTests.test_ambiguity_returns_none) ... ok
+test_launcher_only_is_not_a_verified_game (test_client.ResolveRealClientPidTests.test_launcher_only_is_not_a_verified_game) ... ok
+test_returns_marked_pid_among_unrelated_new_processes (test_client.ResolveRealClientPidTests.test_returns_marked_pid_among_unrelated_new_processes) ... ok
+test_shipping_child_selected_instead_of_tagged_launcher (test_client.ResolveRealClientPidTests.test_shipping_child_selected_instead_of_tagged_launcher) ... ok
+test_timeout_returns_none (test_client.ResolveRealClientPidTests.test_timeout_returns_none) ... ok
+test_unavailable_returns_none (test_client.ResolveRealClientPidTests.test_unavailable_returns_none) ... ok
+test_empty_and_none (test_client.SplitWindowsArgsTests.test_empty_and_none) ... ok
+test_list_passthrough (test_client.SplitWindowsArgsTests.test_list_passthrough) ... ok
+test_preserves_windows_backslashes_in_paths (test_client.SplitWindowsArgsTests.test_preserves_windows_backslashes_in_paths) ... ok
+test_quoted_values_with_spaces (test_client.SplitWindowsArgsTests.test_quoted_values_with_spaces) ... ok
+test_standard_flags (test_client.SplitWindowsArgsTests.test_standard_flags) ... ok
+test_bypass_does_not_query_steam (test_client.StartClientTests.test_bypass_does_not_query_steam) ... ok
+test_missing_steam_blocks_launch_without_changing_state (test_client.StartClientTests.test_missing_steam_blocks_launch_without_changing_state) ... ok
+test_start_client_appends_extra_args (test_client.StartClientTests.test_start_client_appends_extra_args) ... ok
+test_start_client_without_extra_args (test_client.StartClientTests.test_start_client_without_extra_args) ... ok
+test_unavailable_steam_check_launches_with_window_monitoring (test_client.StartClientTests.test_unavailable_steam_check_launches_with_window_monitoring) ... ok
+test_absent_windows_steam_and_helpers_do_not_match (test_client.SteamRunningTests.test_absent_windows_steam_and_helpers_do_not_match) ... ok
+test_failed_windows_query_is_unknown (test_client.SteamRunningTests.test_failed_windows_query_is_unknown) ... ok
+test_missing_or_timed_out_process_query_is_unknown (test_client.SteamRunningTests.test_missing_or_timed_out_process_query_is_unknown) ... ok
+test_native_linux_uses_exact_process_name (test_client.SteamRunningTests.test_native_linux_uses_exact_process_name) ... ok
+test_windows_and_wsl_query_windows_steam (test_client.SteamRunningTests.test_windows_and_wsl_query_windows_steam) ... ok
+test_force_failure_preserves_state (test_client.StopClientsTests.test_force_failure_preserves_state) ... ok
+test_graceful_shutdown_targets_only_owned_pid (test_client.StopClientsTests.test_graceful_shutdown_targets_only_owned_pid) ... ok
+test_legacy_record_is_never_killed (test_client.StopClientsTests.test_legacy_record_is_never_killed) ... ok
+test_no_records_never_stops_unrelated_clients (test_client.StopClientsTests.test_no_records_never_stops_unrelated_clients) ... ok
+test_reused_pid_is_not_force_killed (test_client.StopClientsTests.test_reused_pid_is_not_force_killed) ... ok
+test_unavailable_query_preserves_state (test_client.StopClientsTests.test_unavailable_query_preserves_state) ... ok
+test_context_stop_leaves_other_context_and_untracked_clients (test_client_ownership.ClientOwnershipTests.test_context_stop_leaves_other_context_and_untracked_clients) ... ok
+test_host_unavailable_launch_does_not_spawn_or_erase_records (test_client_ownership.ClientOwnershipTests.test_host_unavailable_launch_does_not_spawn_or_erase_records) ... ok
+test_legacy_launcher_record_recovers_tagged_shipping_game (test_client_ownership.ClientOwnershipTests.test_legacy_launcher_record_recovers_tagged_shipping_game) ... ok
+test_runner_context_is_inherited_by_session_workers (test_client_ownership.ClientOwnershipTests.test_runner_context_is_inherited_by_session_workers) ... ok
+test_standalone_compatibility_and_context_validation (test_client_ownership.ClientOwnershipTests.test_standalone_compatibility_and_context_validation) ... ok
+test_status_and_wait_do_not_claim_exit_on_query_failure (test_client_ownership.ClientOwnershipTests.test_status_and_wait_do_not_claim_exit_on_query_failure) ... ok
+test_timeout_refuses_reused_pid_and_previous_launch (test_client_ownership.ClientOwnershipTests.test_timeout_refuses_reused_pid_and_previous_launch) ... ok
+test_timeout_stops_exact_launch (test_client_ownership.ClientOwnershipTests.test_timeout_stops_exact_launch) ... ok
+test_unresolved_launch_keeps_wrapper_diagnostic_only (test_client_ownership.ClientOwnershipTests.test_unresolved_launch_keeps_wrapper_diagnostic_only) ... ok
+test_unresolved_launch_recovers_only_a_unique_marked_identity (test_client_ownership.ClientOwnershipTests.test_unresolved_launch_recovers_only_a_unique_marked_identity) ... ok
+test_failed_socket_query_is_unknown (test_client_ownership.WindowsSnapshotTests.test_failed_socket_query_is_unknown) ... ok
+test_identity_mismatch_and_missing_fields (test_client_ownership.WindowsSnapshotTests.test_identity_mismatch_and_missing_fields) ... ok
+test_success_and_empty_are_distinct_from_unavailable (test_client_ownership.WindowsSnapshotTests.test_success_and_empty_are_distinct_from_unavailable) ... ok
+test_terminated_cim_record_is_removed_but_unknown_identity_is_preserved (test_client_ownership.WindowsSnapshotTests.test_terminated_cim_record_is_removed_but_unknown_identity_is_preserved) ... ok
+test_bootstrap_uses_user_manager_and_never_falls_back (test_durable_session.DurableSessionTests.test_bootstrap_uses_user_manager_and_never_falls_back) ... ok
+test_broker_survives_controller_exit_and_preserves_peer (test_durable_session.DurableSessionTests.test_broker_survives_controller_exit_and_preserves_peer) ... ok
+test_invalid_deadlines_refused (test_durable_session.DurableSessionTests.test_invalid_deadlines_refused) ... ok
+test_request_waits_for_result_after_acceptance (test_durable_session.DurableSessionTests.test_request_waits_for_result_after_acceptance) ... ok
+test_restart_requires_exact_owned_unit_configuration (test_durable_session.DurableSessionTests.test_restart_requires_exact_owned_unit_configuration) ... ok
+test_stale_or_foreign_health_is_not_running (test_durable_session.DurableSessionTests.test_stale_or_foreign_health_is_not_running) ... ok
+test_unavailable_host_and_insecure_directory_refused (test_durable_session.DurableSessionTests.test_unavailable_host_and_insecure_directory_refused) ... ok
+test_uncertain_request_is_not_replayed (test_durable_session.DurableSessionTests.test_uncertain_request_is_not_replayed) ... ok
+test_all_eval_forms_preserve_single_line_quotes (test_eval_cli.EvalTests.test_all_eval_forms_preserve_single_line_quotes) ... ok
+test_cgroup_cli_forwarding (test_eval_cli.EvalTests.test_cgroup_cli_forwarding) ... ok
+test_failed_eval_returns_nonzero_and_memory_override_is_forwarded (test_eval_cli.EvalTests.test_failed_eval_returns_nonzero_and_memory_override_is_forwarded) ... ok
+test_file_and_stdin_do_not_add_a_second_lua_header (test_eval_cli.EvalTests.test_file_and_stdin_do_not_add_a_second_lua_header) ... ok
+test_package_selector_in_every_eval_form (test_eval_cli.EvalTests.test_package_selector_in_every_eval_form) ... ok
+test_historical_notes_bounded_and_verbose_available (test_issue_regressions.ConnectionTests.test_historical_notes_bounded_and_verbose_available) ... ok
+test_restart_and_connecting_and_roster_classification (test_issue_regressions.ConnectionTests.test_restart_and_connecting_and_roster_classification) ... ok
+test_restart_wait_fails_before_timeout (test_issue_regressions.ConnectionTests.test_restart_wait_fails_before_timeout) ... ok
+test_lost_response_reports_fresh_echo_without_replaying (test_issue_regressions.DeliveryTests.test_lost_response_reports_fresh_echo_without_replaying) ... ok
+test_old_echo_cannot_prove_delivery (test_issue_regressions.DeliveryTests.test_old_echo_cannot_prove_delivery) ... ok
+test_partial_line_completion_and_malformed_recovery (test_issue_regressions.DurableStreamTests.test_partial_line_completion_and_malformed_recovery) ... ok
+test_pending_request_after_crash_is_reported_without_replay (test_issue_regressions.DurableStreamTests.test_pending_request_after_crash_is_reported_without_replay) ... ok
+test_real_blocked_worker_watchdog_and_next_status (test_issue_regressions.DurableStreamTests.test_real_blocked_worker_watchdog_and_next_status) ... ok
+test_remote_client_not_disconnected_by_local_restart (test_issue_regressions.DurableStreamTests.test_remote_client_not_disconnected_by_local_restart) ... ok
+test_unterminated_line_timeout_then_recovery (test_issue_regressions.DurableStreamTests.test_unterminated_line_timeout_then_recovery) ... ok
+test_file_transport_start_ready_exec_stop_from_separate_processes (test_issue_regressions.ProtocolLifecycleTests.test_file_transport_start_ready_exec_stop_from_separate_processes) ... ok
+test_lost_response_then_duplicate_id_delivers_console_once (test_issue_regressions.ProtocolLifecycleTests.test_lost_response_then_duplicate_id_delivers_console_once) ... ok
+test_repeated_response_failure_is_bounded_to_two_sends (test_issue_regressions.RetryProtocolTests.test_repeated_response_failure_is_bounded_to_two_sends) ... ok
+test_single_retry_reuses_request_id (test_issue_regressions.RetryProtocolTests.test_single_retry_reuses_request_id) ... ok
+test_file_partial_and_restart_does_not_replay (test_issue_regressions.SessionTransportTests.test_file_partial_and_restart_does_not_replay) ... ok
+test_watchdog_then_status_recovers (test_issue_regressions.SessionTransportTests.test_watchdog_then_status_recovers) ... ok
+test_cli_passes_absolute_host_directory_before_changing_workspace (test_issues_38_39.BridgeSelectionTests.test_cli_passes_absolute_host_directory_before_changing_workspace) ... ok
+test_explicit_missing_bridge_refuses_launch_and_preserves_records (test_issues_38_39.BridgeSelectionTests.test_explicit_missing_bridge_refuses_launch_and_preserves_records) ... ok
+test_launch_inspection_monitor_and_later_stop_share_bridge (test_issues_38_39.BridgeSelectionTests.test_launch_inspection_monitor_and_later_stop_share_bridge) ... ok
+test_recorded_bridge_is_used_by_later_inspection_and_health (test_issues_38_39.BridgeSelectionTests.test_recorded_bridge_is_used_by_later_inspection_and_health) ... ok
+test_retained_session_forwards_host_directory_to_workers (test_issues_38_39.BridgeSelectionTests.test_retained_session_forwards_host_directory_to_workers) ... ok
+test_stale_explicit_bridge_fails_before_launch (test_issues_38_39.BridgeSelectionTests.test_stale_explicit_bridge_fails_before_launch) ... ok
+test_foreign_owner_cli_paths_preserve_state_and_explain_recovery (test_issues_38_39.RecoveryTests.test_foreign_owner_cli_paths_preserve_state_and_explain_recovery) ... ok
+test_fresh_and_fresh_monitor_failures (test_native_health.NativeHealthTests.test_fresh_and_fresh_monitor_failures) ... ok
+test_missing_malformed_wrong_spawn_and_stale (test_native_health.NativeHealthTests.test_missing_malformed_wrong_spawn_and_stale) ... ok
+test_process_inspection_distinguishes_alive_dead_and_unknown (test_native_health.NativeHealthTests.test_process_inspection_distinguishes_alive_dead_and_unknown) ... ok
+test_windows_host_health_keeps_availability_separate_from_identity (test_native_health.NativeHealthTests.test_windows_host_health_keeps_availability_separate_from_identity) ... ok
+test_no_logs_dir (test_read_logs.CleanLogsTests.test_no_logs_dir) ... ok
+test_removes_watcher_and_rotated_logs (test_read_logs.CleanLogsTests.test_removes_watcher_and_rotated_logs) ... ok
+test_active_log_preferred (test_read_logs.ClientLogPathTests.test_active_log_preferred) ... ok
+test_archived_fallback_when_active_empty (test_read_logs.ClientLogPathTests.test_archived_fallback_when_active_empty) ... ok
+test_missing_directory (test_read_logs.ClientLogPathTests.test_missing_directory) ... ok
+test_existing_file_does_not_satisfy_wait (test_read_logs.CompletionFileTests.test_existing_file_does_not_satisfy_wait) ... ok
+test_max_age_rejects_stale_changed_file (test_read_logs.CompletionFileTests.test_max_age_rejects_stale_changed_file) ... ok
+test_new_file_and_updated_file_satisfy_wait (test_read_logs.CompletionFileTests.test_new_file_and_updated_file_satisfy_wait) ... ok
+test_timeout_tail_excludes_pre_command_output (test_read_logs.CompletionFileTests.test_timeout_tail_excludes_pre_command_output) ... ok
+test_continuation_lines_without_timestamp_are_kept (test_read_logs.LineMatchesSinceTests.test_continuation_lines_without_timestamp_are_kept) ... ok
+test_full_timestamp_filter (test_read_logs.LineMatchesSinceTests.test_full_timestamp_filter) ... ok
+test_no_key_matches_everything (test_read_logs.LineMatchesSinceTests.test_no_key_matches_everything) ... ok
+test_time_only_filter (test_read_logs.LineMatchesSinceTests.test_time_only_filter) ... ok
+test_lists_newest_first (test_read_logs.ListClientLogsTests.test_lists_newest_first) ... ok
+test_since_filters_full_timestamp (test_read_logs.ReadLogFileSinceTests.test_since_filters_full_timestamp) ... ok
+test_since_filters_time_only (test_read_logs.ReadLogFileSinceTests.test_since_filters_time_only) ... ok
+test_grep_case_insensitive (test_read_logs.ReadLogFileTests.test_grep_case_insensitive) ... ok
+test_line_limit_tails_only (test_read_logs.ReadLogFileTests.test_line_limit_tails_only) ... ok
+test_missing_file (test_read_logs.ReadLogFileTests.test_missing_file) ... ok
+test_cmd_exe_echo_fallback (test_read_logs.ResolveClientLogDirTests.test_cmd_exe_echo_fallback) ... ok
+test_expanduser_fallback (test_read_logs.ResolveClientLogDirTests.test_expanduser_fallback) ... ok
+test_localappdata_env (test_read_logs.ResolveClientLogDirTests.test_localappdata_env) ... ok
+test_users_scan_fallback (test_read_logs.ResolveClientLogDirTests.test_users_scan_fallback) ... ok
+test_wslvar_fallback (test_read_logs.ResolveClientLogDirTests.test_wslvar_fallback) ... ok
+test_returns_parent_of_log_dir (test_read_logs.ResolveClientSavedDirTests.test_returns_parent_of_log_dir) ... ok
+test_active_stdout_log (test_read_logs.ServerLogPathTests.test_active_stdout_log) ... ok
+test_archived_fallback_newest_non_empty (test_read_logs.ServerLogPathTests.test_archived_fallback_newest_non_empty) ... ok
+test_core_log_fallback_when_stdout_empty (test_read_logs.ServerLogPathTests.test_core_log_fallback_when_stdout_empty) ... ok
+test_nothing_found (test_read_logs.ServerLogPathTests.test_nothing_found) ... ok
+test_root_core_log_fallback (test_read_logs.ServerLogPathTests.test_root_core_log_fallback) ... ok
+test_empty_and_none_return_none (test_read_logs.SinceKeyTests.test_empty_and_none_return_none) ... ok
+test_full_timestamp (test_read_logs.SinceKeyTests.test_full_timestamp) ... ok
+test_time_only (test_read_logs.SinceKeyTests.test_time_only) ... ok
+test_case_insensitive_match (test_read_logs.WaitForPatternTests.test_case_insensitive_match) ... ok
+test_empty_pattern_returns_false (test_read_logs.WaitForPatternTests.test_empty_pattern_returns_false) ... ok
+test_ignores_lines_before_start_offset (test_read_logs.WaitForPatternTests.test_ignores_lines_before_start_offset) ... ok
+test_matches_existing_line_from_offset_zero (test_read_logs.WaitForPatternTests.test_matches_existing_line_from_offset_zero) ... ok
+test_missing_log_returns_false (test_read_logs.WaitForPatternTests.test_missing_log_returns_false) ... ok
+test_timeout_returns_false (test_read_logs.WaitForPatternTests.test_timeout_returns_false) ... ok
+test_file_wait_is_dispatched_and_failure_exits_nonzero (test_runner_cli.NewLifecycleCliTests.test_file_wait_is_dispatched_and_failure_exits_nonzero) ... ok
+test_immediate_kill_stop_selector (test_runner_cli.NewLifecycleCliTests.test_immediate_kill_stop_selector) ... ok
+test_incompatible_wait_modes_are_usage_error (test_runner_cli.NewLifecycleCliTests.test_incompatible_wait_modes_are_usage_error) ... usage: runner.py exec [-h] [--verbose] [--file FILE] [--lua]
+                      [--wait-for WAIT_FOR] [--wait-for-file WAIT_FOR_FILE]
+                      [--wait-for-file-max-age WAIT_FOR_FILE_MAX_AGE]
+                      [--timeout TIMEOUT] [--no-fail-fast]
+                      [--require-outcome REQUIRED_OUTCOME]
+                      [cmd ...]
+runner.py exec: error: Choose --wait-for or --wait-for-file
+ok
+test_safe_force_stop_selector (test_runner_cli.NewLifecycleCliTests.test_safe_force_stop_selector) ... ok
+test_stale_session_recovery_selector (test_runner_cli.NewLifecycleCliTests.test_stale_session_recovery_selector) ... ok
+test_main_help (test_runner_cli.RunnerCliSmokeTests.test_main_help) ... ok
+test_server_help (test_runner_cli.RunnerCliSmokeTests.test_server_help) ... ok
+test_signals_wait_help (test_runner_cli.RunnerCliSmokeTests.test_signals_wait_help) ... ok
+test_client_cache_clear_all (test_runner_cli.RunnerCliTests.test_client_cache_clear_all) ... ok
+test_client_cache_clear_package (test_runner_cli.RunnerCliTests.test_client_cache_clear_package) ... ok
+test_client_start (test_runner_cli.RunnerCliTests.test_client_start) ... ok
+test_client_start_bypass (test_runner_cli.RunnerCliTests.test_client_start_bypass) ... ok
+test_client_start_extra_args (test_runner_cli.RunnerCliTests.test_client_start_extra_args) ... ok
+test_client_start_failure_exits_nonzero (test_runner_cli.RunnerCliTests.test_client_start_failure_exits_nonzero) ... ok
+test_client_status (test_runner_cli.RunnerCliTests.test_client_status) ... ok
+test_client_stop (test_runner_cli.RunnerCliTests.test_client_stop) ... ok
+test_exec_file_flag (test_runner_cli.RunnerCliTests.test_exec_file_flag) ... ok
+test_exec_multiline_arg (test_runner_cli.RunnerCliTests.test_exec_multiline_arg) ... ok
+test_exec_shortcut (test_runner_cli.RunnerCliTests.test_exec_shortcut) ... ok
+test_exec_shortcut_wait_for (test_runner_cli.RunnerCliTests.test_exec_shortcut_wait_for) ... ok
+test_exec_stdin_dash (test_runner_cli.RunnerCliTests.test_exec_stdin_dash) ... ok
+test_explicit_lua_stdin_preserves_command_like_source (test_runner_cli.RunnerCliTests.test_explicit_lua_stdin_preserves_command_like_source) ... ok
+test_file_client_routing (test_runner_cli.RunnerCliTests.test_file_client_routing) ... ok
+test_host_repair_requires_start (test_runner_cli.RunnerCliTests.test_host_repair_requires_start) ... usage: runner.py host [-h] [--python-exe PYTHON_EXE] [--exe EXE]
+                      [--repair-stale]
+                      {start,status,stop}
+runner.py host: error: --repair-stale requires host start
+ok
+test_host_start_stale_repair_flag (test_runner_cli.RunnerCliTests.test_host_start_stale_repair_flag) ... ok
+test_inline_lua_preserves_command_like_source (test_runner_cli.RunnerCliTests.test_inline_lua_preserves_command_like_source) ... ok
+test_invalid_input_reports_cli_error (test_runner_cli.RunnerCliTests.test_invalid_input_reports_cli_error) ... ok
+test_logs_clean (test_runner_cli.RunnerCliTests.test_logs_clean) ... ok
+test_logs_grep (test_runner_cli.RunnerCliTests.test_logs_grep) ... ok
+test_logs_lines_and_tail_are_aliases (test_runner_cli.RunnerCliTests.test_logs_lines_and_tail_are_aliases) ... ok
+test_logs_list (test_runner_cli.RunnerCliTests.test_logs_list) ... ok
+test_logs_since (test_runner_cli.RunnerCliTests.test_logs_since) ... ok
+test_server_cleanup_dispatch (test_runner_cli.RunnerCliTests.test_server_cleanup_dispatch) ... ok
+test_server_default_timeout_and_help (test_runner_cli.RunnerCliTests.test_server_default_timeout_and_help) ... ok
+test_server_exec (test_runner_cli.RunnerCliTests.test_server_exec) ... ok
+test_server_exec_wait_for (test_runner_cli.RunnerCliTests.test_server_exec_wait_for) ... ok
+test_server_start (test_runner_cli.RunnerCliTests.test_server_start) ... ok
+test_server_start_combined_options (test_runner_cli.RunnerCliTests.test_server_start_combined_options) ... ok
+test_server_start_exe (test_runner_cli.RunnerCliTests.test_server_start_exe) ... ok
+test_server_start_extra_args (test_runner_cli.RunnerCliTests.test_server_start_extra_args) ... ok
+test_server_start_failure_exits_nonzero (test_runner_cli.RunnerCliTests.test_server_start_failure_exits_nonzero) ... ok
+test_server_start_with_custom_settings (test_runner_cli.RunnerCliTests.test_server_start_with_custom_settings) ... ok
+test_server_start_with_custom_settings_underscore_alias (test_runner_cli.RunnerCliTests.test_server_start_with_custom_settings_underscore_alias) ... ok
+test_server_start_with_port (test_runner_cli.RunnerCliTests.test_server_start_with_port) ... ok
+test_server_status (test_runner_cli.RunnerCliTests.test_server_status) ... ok
+test_server_stop (test_runner_cli.RunnerCliTests.test_server_stop) ... ok
+test_signals_status (test_runner_cli.RunnerCliTests.test_signals_status) ... ok
+test_signals_wait_aliases (test_runner_cli.RunnerCliTests.test_signals_wait_aliases) ... ok
+test_signals_wait_exit_code_and_flags (test_runner_cli.RunnerCliTests.test_signals_wait_exit_code_and_flags) ... ok
+test_signals_wait_failure_exit_code (test_runner_cli.RunnerCliTests.test_signals_wait_failure_exit_code) ... ok
+test_standalone_client_start_bypass (test_runner_cli.RunnerCliTests.test_standalone_client_start_bypass) ... ok
+test_standalone_client_start_failure_exits_nonzero (test_runner_cli.RunnerCliTests.test_standalone_client_start_failure_exits_nonzero) ... ok
+test_status_snapshot_includes_server_clients_session_and_host (test_runner_cli.RunnerCliTests.test_status_snapshot_includes_server_clients_session_and_host) ... ok
+test_unified_status_outputs_runtime_snapshot (test_runner_cli.RunnerCliTests.test_unified_status_outputs_runtime_snapshot) ... ok
+test_file_wait_cli_observes_real_command_output (test_runtime.RuntimeTests.test_file_wait_cli_observes_real_command_output) ... ok
+test_force_port_recovery_excludes_unrelated_listener (test_runtime.RuntimeTests.test_force_port_recovery_excludes_unrelated_listener) ... ok
+test_force_recovery_targets_only_verified_port_owner (test_runtime.RuntimeTests.test_force_recovery_targets_only_verified_port_owner) ... ok
+test_force_stop_refuses_unrelated_pid (test_runtime.RuntimeTests.test_force_stop_refuses_unrelated_pid) ... ok
+test_hidden_pid_can_execute_over_authenticated_ipc (test_runtime.RuntimeTests.test_hidden_pid_can_execute_over_authenticated_ipc) ... ok
+test_native_console_helpers_are_hidden (test_runtime.RuntimeTests.test_native_console_helpers_are_hidden) ... ok
+test_occupied_port_has_owner_without_optional_tools (test_runtime.RuntimeTests.test_occupied_port_has_owner_without_optional_tools) ... ok
+test_old_timeout_watcher_cannot_stop_new_generation (test_runtime.RuntimeTests.test_old_timeout_watcher_cannot_stop_new_generation) ... ok
+test_reused_tracked_pid_is_not_signalled (test_runtime.RuntimeTests.test_reused_tracked_pid_is_not_signalled) ... ok
+test_separate_shells_share_state_from_nested_and_explicit_workspace (test_runtime.RuntimeTests.test_separate_shells_share_state_from_nested_and_explicit_workspace) ... ok
+test_server_e2e_chat_preserves_delivery_failure (test_runtime.RuntimeTests.test_server_e2e_chat_preserves_delivery_failure) ... ok
+test_server_e2e_chat_uses_a_response_barrier (test_runtime.RuntimeTests.test_server_e2e_chat_uses_a_response_barrier) ... ok
+test_server_e2e_waits_for_response_after_command_echo (test_runtime.RuntimeTests.test_server_e2e_waits_for_response_after_command_echo) ... ok
+test_shell_command_arguments_are_not_a_server (test_runtime.RuntimeTests.test_shell_command_arguments_are_not_a_server) ... ok
+test_status_preserves_state_when_pid_hidden (test_runtime.RuntimeTests.test_status_preserves_state_when_pid_hidden) ... ok
+test_timeout_watcher_survives_starting_shell (test_runtime.RuntimeTests.test_timeout_watcher_survives_starting_shell) ... ok
+test_workspace_resolves_from_nested_directory (test_runtime.RuntimeTests.test_workspace_resolves_from_nested_directory) ... ok
+test_client_failure_cannot_be_masked_by_successful_server_or_cleanup (test_runtime_e2e.LiveGateTests.test_client_failure_cannot_be_masked_by_successful_server_or_cleanup) ... ok
+test_legacy_harness_reports_bridge_failure_before_starting_server (test_runtime_e2e.LiveGateTests.test_legacy_harness_reports_bridge_failure_before_starting_server) ... ok
+test_missing_bridge_fails_before_staging_or_server_launch (test_runtime_e2e.LiveGateTests.test_missing_bridge_fails_before_staging_or_server_launch) ... ok
+test_success_requires_fresh_reload_checkpoint_and_both_cleanups (test_runtime_e2e.LiveGateTests.test_success_requires_fresh_reload_checkpoint_and_both_cleanups) ... ok
+test_suite_requires_actual_server_and_client_passes_without_errors_or_skips (test_runtime_e2e.LiveGateTests.test_suite_requires_actual_server_and_client_passes_without_errors_or_skips) ... ok
+test_uncertain_client_cleanup_fails_gate_and_still_stops_owned_server (test_runtime_e2e.LiveGateTests.test_uncertain_client_cleanup_fails_gate_and_still_stops_owned_server) ... ok
+test_wsl_requires_explicit_bridge_even_if_direct_interop_works (test_runtime_e2e.LiveGateTests.test_wsl_requires_explicit_bridge_even_if_direct_interop_works) ... ok
+test_extra_args_and_custom_settings_and_port (test_sandbox_e2e.SandboxE2ETests.test_extra_args_and_custom_settings_and_port) ... ok
+test_full_lifecycle (test_sandbox_e2e.SandboxE2ETests.test_full_lifecycle) ... ok
+test_ipc_auth_rejects_wrong_token (test_sandbox_e2e.SandboxE2ETests.test_ipc_auth_rejects_wrong_token) ... ok
+test_offline_mode_signal_state (test_sandbox_e2e.SandboxE2ETests.test_offline_mode_signal_state) ... ok
+test_single_instance_enforcement (test_sandbox_e2e.SandboxE2ETests.test_single_instance_enforcement) ... ok
+test_wait_for_anchors_to_post_command_lines (test_sandbox_e2e.SandboxE2ETests.test_wait_for_anchors_to_post_command_lines) ... ok
+test_execute_command_formats_multiline_lua (test_server.ExecuteCommandTests.test_execute_command_formats_multiline_lua) ... ok
+test_fails_when_server_not_running (test_server.ExecuteCommandTests.test_fails_when_server_not_running) ... ok
+test_fails_without_token (test_server.ExecuteCommandTests.test_fails_without_token) ... ok
+test_wait_for_anchors_to_post_command_offset (test_server.ExecuteCommandTests.test_wait_for_anchors_to_post_command_offset) ... ok
+test_wait_for_without_pattern_skips_anchor (test_server.ExecuteCommandTests.test_wait_for_without_pattern_skips_anchor) ... ok
+test_detects_stub_server_process (test_server.FindRunningPidsTests.test_detects_stub_server_process) ... ok
+test_finds_binary_in_cwd (test_server.FindServerBinaryTests.test_finds_binary_in_cwd) ... ok
+test_finds_binary_in_parent_dir (test_server.FindServerBinaryTests.test_finds_binary_in_parent_dir) ... ok
+test_returns_none_when_missing (test_server.FindServerBinaryTests.test_returns_none_when_missing) ... ok
+test_connection_refused_retried_before_sending_once (test_server.IPCStartupRaceTests.test_connection_refused_retried_before_sending_once) ... ok
+test_matches_bare_token (test_server.IsServerCmdlineTests.test_matches_bare_token) ... ok
+test_matches_linux_binary (test_server.IsServerCmdlineTests.test_matches_linux_binary) ... ok
+test_matches_linux_script (test_server.IsServerCmdlineTests.test_matches_linux_script) ... ok
+test_rejects_python_processes (test_server.IsServerCmdlineTests.test_rejects_python_processes) ... ok
+test_rejects_tracy_binary (test_server.IsServerCmdlineTests.test_rejects_tracy_binary) ... ok
+test_rejects_unrelated_process (test_server.IsServerCmdlineTests.test_rejects_unrelated_process) ... ok
+test_rejects_windows_exe_cmdline (test_server.IsServerCmdlineTests.test_rejects_windows_exe_cmdline) ... ok
+test_false_on_plain_linux (test_server.IsWslTests.test_false_on_plain_linux) ... ok
+test_false_on_windows (test_server.IsWslTests.test_false_on_windows) ... ok
+test_true_when_proc_version_mentions_microsoft (test_server.IsWslTests.test_true_when_proc_version_mentions_microsoft) ... ok
+test_true_when_wsl_distro_env_set (test_server.IsWslTests.test_true_when_wsl_distro_env_set) ... ok
+test_command_name_requires_boundary (test_server.MultilineCommandTests.test_command_name_requires_boundary) ... ok
+test_custom_console_batch_unchanged (test_server.MultilineCommandTests.test_custom_console_batch_unchanged) ... ok
+test_routing_headers (test_server.MultilineCommandTests.test_routing_headers) ... ok
+test_single_line_unchanged (test_server.MultilineCommandTests.test_single_line_unchanged) ... ok
+test_source_round_trip (test_server.MultilineCommandTests.test_source_round_trip) ... ok
+test_auto_stop_remaining_clamped_at_zero (test_server.ServerStatusTests.test_auto_stop_remaining_clamped_at_zero) ... ok
+test_no_auto_stop_when_timeout_zero (test_server.ServerStatusTests.test_no_auto_stop_when_timeout_zero) ... ok
+test_running_reports_port_custom_settings_extra_args (test_server.ServerStatusTests.test_running_reports_port_custom_settings_extra_args) ... ok
+test_running_reports_uptime_timeout_offline (test_server.ServerStatusTests.test_running_reports_uptime_timeout_offline) ... ok
+test_status_preserves_unreadable_state_files (test_server.ServerStatusTests.test_status_preserves_unreadable_state_files) ... ok
+test_discovers_and_kills_real_idle_session (test_server.StaleSessionTests.test_discovers_and_kills_real_idle_session) ... ok
+test_invisible_namespace_preserves_state (test_server.StaleSessionTests.test_invisible_namespace_preserves_state) ... ok
+test_occupied_ports_preserve_state (test_server.StaleSessionTests.test_occupied_ports_preserve_state) ... ok
+test_requires_explicit_force (test_server.StaleSessionTests.test_requires_explicit_force) ... ok
+test_immediate_exit_reports_log_and_removes_session (test_server.StartServerTests.test_immediate_exit_reports_log_and_removes_session) ... ok
+test_missing_executable_returns_false (test_server.StartServerTests.test_missing_executable_returns_false) ... ok
+test_real_process_immediate_exit_returns_false (test_server.StartServerTests.test_real_process_immediate_exit_returns_false) ... ok
+test_spawn_permission_failure_returns_false (test_server.StartServerTests.test_spawn_permission_failure_returns_false) ... ok
+test_start_server_appends_port_and_custom_settings_and_extra_args (test_server.StartServerTests.test_start_server_appends_port_and_custom_settings_and_extra_args) ... ok
+test_start_server_empty_extra_args_not_appended (test_server.StartServerTests.test_start_server_empty_extra_args_not_appended) ... ok
+test_force_terminates_remaining (test_server.StopServerTests.test_force_terminates_remaining) ... ok
+test_kill_preserves_state_when_process_remains (test_server.StopServerTests.test_kill_preserves_state_when_process_remains) ... ok
+test_kill_rejects_unverified_pid (test_server.StopServerTests.test_kill_rejects_unverified_pid) ... ok
+test_kill_skips_graceful_shutdown (test_server.StopServerTests.test_kill_skips_graceful_shutdown) ... ok
+test_no_tracked_state_and_no_processes (test_server.StopServerTests.test_no_tracked_state_and_no_processes) ... ok
+test_tracked_pid_terminated_gracefully (test_server.StopServerTests.test_tracked_pid_terminated_gracefully) ... ok
+test_windows_graceful_failure_escalates_only_owned_pid (test_server.StopServerTests.test_windows_graceful_failure_escalates_only_owned_pid) ... ok
+test_windows_inspection_or_launch_error_preserves_state (test_server.StopServerTests.test_windows_inspection_or_launch_error_preserves_state) ... ok
+test_fallback_to_mnt_candidate (test_server.ToWslPathTests.test_fallback_to_mnt_candidate) ... ok
+test_fallback_to_proc_mounts (test_server.ToWslPathTests.test_fallback_to_proc_mounts) ... ok
+test_none_passthrough (test_server.ToWslPathTests.test_none_passthrough) ... ok
+test_unix_path_untouched (test_server.ToWslPathTests.test_unix_path_untouched) ... ok
+test_windows_path_untouched_on_win32 (test_server.ToWslPathTests.test_windows_path_untouched_on_win32) ... ok
+test_wslpath_used_when_available (test_server.ToWslPathTests.test_wslpath_used_when_available) ... ok
+test_blank_token_file_returns_none (test_server.TokenTests.test_blank_token_file_returns_none) ... ok
+test_roundtrip (test_server.TokenTests.test_roundtrip) ... ok
+test_effective_port_overrides_and_query_port (test_server_diagnostics.ServerDiagnosticsTests.test_effective_port_overrides_and_query_port) ... ok
+test_foreign_namespace_is_inaccessible_and_stop_preserves_record (test_server_diagnostics.ServerDiagnosticsTests.test_foreign_namespace_is_inaccessible_and_stop_preserves_record) ... ok
+test_free_ports_and_no_record_are_stopped (test_server_diagnostics.ServerDiagnosticsTests.test_free_ports_and_no_record_are_stopped) ... ok
+test_occupied_ports_are_untracked_in_json_and_prevent_spawn (test_server_diagnostics.ServerDiagnosticsTests.test_occupied_ports_are_untracked_in_json_and_prevent_spawn) ... ok
+test_occupied_ports_with_dead_record_are_inaccessible (test_server_diagnostics.ServerDiagnosticsTests.test_occupied_ports_with_dead_record_are_inaccessible) ... ok
+test_captures_usage_errors_and_bad_json_then_continues (test_session.SessionTests.test_captures_usage_errors_and_bad_json_then_continues) ... ok
+test_dispatches_workers_and_continues_after_failure (test_session.SessionTests.test_dispatches_workers_and_continues_after_failure) ... ok
+test_eof_does_not_stop_existing_processes (test_session.SessionTests.test_eof_does_not_stop_existing_processes) ... ok
+test_invalid_requests_do_not_dispatch (test_session.SessionTests.test_invalid_requests_do_not_dispatch) ... ok
+test_multiline_stdin_is_scoped_to_request (test_session.SessionTests.test_multiline_stdin_is_scoped_to_request) ... ok
+test_real_stub_lifecycle_in_one_session (test_session.SessionTests.test_real_stub_lifecycle_in_one_session) ... ok
+test_surviving_server_is_accessible_after_control_session_exit (test_session.SessionTests.test_surviving_server_is_accessible_after_control_session_exit)
+Issue #23's ordinary host case; no sandbox supervisor is simulated. ... ok
+test_blocked_worker_is_acknowledged_in_both_transports (test_session_acknowledgement.SessionAcknowledgementTests.test_blocked_worker_is_acknowledged_in_both_transports) ... ok
+test_refused_handoff_and_invalid_envelopes_are_not_acknowledged (test_session_acknowledgement.SessionAcknowledgementTests.test_refused_handoff_and_invalid_envelopes_are_not_acknowledged) ... ok
+test_timeout_retains_partial_output_and_one_final_result (test_session_acknowledgement.SessionAcknowledgementTests.test_timeout_retains_partial_output_and_one_final_result) ... ok
+test_missing_expired_and_mismatched_route_refuse_without_changing_record (test_session_handoff.HandoffValidationTests.test_missing_expired_and_mismatched_route_refuse_without_changing_record) ... ok
+test_owner_route_refuses_a_different_run_before_dispatch (test_session_handoff.HandoffValidationTests.test_owner_route_refuses_a_different_run_before_dispatch) ... ok
+test_separate_pid_namespace_queries_executes_and_stops_same_server (test_session_handoff.NamespaceHandoffTests.test_separate_pid_namespace_queries_executes_and_stops_same_server) ... ok
+test_all_satisfied (test_signals.CheckConditionsTests.test_all_satisfied) ... ok
+test_client_count_not_met (test_signals.CheckConditionsTests.test_client_count_not_met) ... ok
+test_client_disconnected_pending_when_connected (test_signals.CheckConditionsTests.test_client_disconnected_pending_when_connected) ... ok
+test_client_disconnected_pending_without_any_connection (test_signals.CheckConditionsTests.test_client_disconnected_pending_without_any_connection) ... ok
+test_client_ready_count_not_met (test_signals.CheckConditionsTests.test_client_ready_count_not_met) ... ok
+test_dead_pid_without_monitor_is_reported (test_signals.ClientFailureTests.test_dead_pid_without_monitor_is_reported) ... ok
+test_disconnect_clears_hung_player (test_signals.ClientFailureTests.test_disconnect_clears_hung_player) ... ok
+test_disconnect_wait_allows_expected_client_exit (test_signals.ClientFailureTests.test_disconnect_wait_allows_expected_client_exit) ... ok
+test_failures_precede_stale_ready_success (test_signals.ClientFailureTests.test_failures_precede_stale_ready_success) ... ok
+test_heartbeat_timeout_and_recovery (test_signals.ClientFailureTests.test_heartbeat_timeout_and_recovery) ... ok
+test_native_health_record_is_scoped_to_launch (test_signals.ClientFailureTests.test_native_health_record_is_scoped_to_launch) ... ok
+test_reload_clears_old_heartbeat_failure (test_signals.ClientFailureTests.test_reload_clears_old_heartbeat_failure) ... ok
+test_server_not_running_writes_state (test_signals.CollectSignalsTests.test_server_not_running_writes_state) ... ok
+test_server_running_with_log (test_signals.CollectSignalsTests.test_server_running_with_log) ... ok
+test_error_state (test_signals.FormatStateTests.test_error_state) ... ok
+test_key_lines (test_signals.FormatStateTests.test_key_lines) ... ok
+test_false (test_signals.IsOfflineModeTests.test_false) ... ok
+test_missing_state_file (test_signals.IsOfflineModeTests.test_missing_state_file) ... ok
+test_true (test_signals.IsOfflineModeTests.test_true) ... ok
+test_client_ready_idempotent_per_player (test_signals.ParseSignalsTests.test_client_ready_idempotent_per_player) ... ok
+test_client_ready_roster (test_signals.ParseSignalsTests.test_client_ready_roster) ... ok
+test_full_session_parse (test_signals.ParseSignalsTests.test_full_session_parse) ... ok
+test_offline_mode_makes_ready_without_steam (test_signals.ParseSignalsTests.test_offline_mode_makes_ready_without_steam) ... ok
+test_reconnect_roster_math (test_signals.ParseSignalsTests.test_reconnect_roster_math) ... ok
+test_same_name_clients_both_count_ready (test_signals.ParseSignalsTests.test_same_name_clients_both_count_ready) ... ok
+test_same_name_clients_ready_survives_partial_disconnect (test_signals.ParseSignalsTests.test_same_name_clients_ready_survives_partial_disconnect) ... ok
+test_same_name_clients_ready_zeroed_on_full_disconnect (test_signals.ParseSignalsTests.test_same_name_clients_ready_zeroed_on_full_disconnect) ... ok
+test_same_name_connected_clients_count_and_list (test_signals.ParseSignalsTests.test_same_name_connected_clients_count_and_list) ... ok
+test_same_name_ready_idempotent_across_reload (test_signals.ParseSignalsTests.test_same_name_ready_idempotent_across_reload) ... ok
+test_unreadable_log_returns_error (test_signals.ParseSignalsTests.test_unreadable_log_returns_error) ... ok
+test_agent_tools_does_not_provide_readiness (test_signals.ReadinessMigrationTests.test_agent_tools_does_not_provide_readiness) ... ok
+test_reload_reset_requires_new_handshake (test_signals.ReadinessMigrationTests.test_reload_reset_requires_new_handshake) ... ok
+test_core_log_fallback (test_signals.SessionLogPathTests.test_core_log_fallback) ... ok
+test_missing_log (test_signals.SessionLogPathTests.test_missing_log) ... ok
+test_stdout_log_preferred (test_signals.SessionLogPathTests.test_stdout_log_preferred) ... ok
+test_error_when_server_not_running (test_signals.WaitForTests.test_error_when_server_not_running) ... ok
+test_satisfied_immediately (test_signals.WaitForTests.test_satisfied_immediately) ... ok
+test_timeout_returns_one (test_signals.WaitForTests.test_timeout_returns_one) ... ok
+test_usage_error_without_flags (test_signals.WaitForTests.test_usage_error_without_flags) ... ok
+test_fresh_but_unresponsive_host_is_not_replaced (test_stale_recovery.BridgeRecoveryMatrix.test_fresh_but_unresponsive_host_is_not_replaced) ... ok
+test_repair_process_state_matrix (test_stale_recovery.BridgeRecoveryMatrix.test_repair_process_state_matrix) ... ok
+test_stale_endpoint_bootstrap_requires_authenticated_response (test_stale_recovery.BridgeRecoveryMatrix.test_stale_endpoint_bootstrap_requires_authenticated_response) ... ok
+test_unusable_endpoint_matrix_preserves_ownership_and_never_dispatches (test_stale_recovery.BridgeRecoveryMatrix.test_unusable_endpoint_matrix_preserves_ownership_and_never_dispatches) ... ok
+test_held_mutex_and_healthy_repair_preserve_the_existing_host (test_stale_recovery.NativeBridgeRecovery.test_held_mutex_and_healthy_repair_preserve_the_existing_host) ... skipped 'Disposable native Windows bridge lifecycle'
+test_live_stale_host_is_repaired_and_replacement_authenticates (test_stale_recovery.NativeBridgeRecovery.test_live_stale_host_is_repaired_and_replacement_authenticates) ... skipped 'Disposable native Windows bridge lifecycle'
+test_restart_ignores_stale_requests_and_keeps_client_ownership (test_stale_recovery.NativeBridgeRecovery.test_restart_ignores_stale_requests_and_keeps_client_ownership) ... skipped 'Disposable native Windows bridge lifecycle'
+test_stale_routes_refuse_handoff_without_erasing_runtime_or_transport (test_stale_recovery.RetainedRouteRecoveryMatrix.test_stale_routes_refuse_handoff_without_erasing_runtime_or_transport) ... ok
+test_invalid_channel_and_corrupt_record_are_preserved (test_stale_recovery.RuntimeRecoveryMatrix.test_invalid_channel_and_corrupt_record_are_preserved) ... ok
+test_mixed_stale_records_archive_together_or_preserve_everything (test_stale_recovery.RuntimeRecoveryMatrix.test_mixed_stale_records_archive_together_or_preserve_everything) ... ok
+test_allocation_failure_has_bounded_retries (test_support.PortReservationTests.test_allocation_failure_has_bounded_retries) ... ok
+test_real_game_port_reserves_tcp_and_udp_until_context_exit (test_support.PortReservationTests.test_real_game_port_reserves_tcp_and_udp_until_context_exit) ... ok
+test_retries_do_not_repeat_automatic_udp_selection_in_tcp_exclusion (test_support.PortReservationTests.test_retries_do_not_repeat_automatic_udp_selection_in_tcp_exclusion) ... ok
+test_retries_excluded_protocol_pair_and_closes_every_socket (test_support.PortReservationTests.test_retries_excluded_protocol_pair_and_closes_every_socket) ... ok
+test_cli_webui_dispatch_and_error_exit (test_webui.WebUITests.test_cli_webui_dispatch_and_error_exit) ... ok
+test_command_uses_only_hex_payload (test_webui.WebUITests.test_command_uses_only_hex_payload) ... ok
+test_list_schema (test_webui.WebUITests.test_list_schema) ... ok
+test_malformed_correlated_reply_fails (test_webui.WebUITests.test_malformed_correlated_reply_fails) ... ok
+test_metadata_schema (test_webui.WebUITests.test_metadata_schema) ... ok
+test_reply_is_exactly_correlated (test_webui.WebUITests.test_reply_is_exactly_correlated) ... ok
+test_reply_rejects_non_json_nan (test_webui.WebUITests.test_reply_rejects_non_json_nan) ... ok
+test_reply_requires_result_or_error (test_webui.WebUITests.test_reply_requires_result_or_error) ... ok
+test_request_limits (test_webui.WebUITests.test_request_limits) ... ok
+test_timeout_validation (test_webui.WebUITests.test_timeout_validation) ... ok
+test_transport_returns_only_new_reply (test_webui.WebUITests.test_transport_returns_only_new_reply) ... ok
+test_frame_option_reaches_the_host (test_window_capture.CaptureWindowSelectionTests.test_frame_option_reaches_the_host) ... ok
+test_light_clients_are_refused_before_capture (test_window_capture.CaptureWindowSelectionTests.test_light_clients_are_refused_before_capture) ... ok
+test_output_must_be_png_and_parent_is_created (test_window_capture.CaptureWindowSelectionTests.test_output_must_be_png_and_parent_is_created) ... ok
+test_fatal_body_is_reported_before_crash_reporter_and_bounded (test_window_capture.CrashHealthTests.test_fatal_body_is_reported_before_crash_reporter_and_bounded) ... ok
+test_modal_and_crash_reporter_are_scoped (test_window_capture.CrashHealthTests.test_modal_and_crash_reporter_are_scoped) ... ok
+test_monitor_recovers_from_status_publication_failure (test_window_capture.CrashHealthTests.test_monitor_recovers_from_status_publication_failure) ... ok
+test_monitor_retains_access_violation_exit_code (test_window_capture.CrashHealthTests.test_monitor_retains_access_violation_exit_code) ... ok
+test_monitor_retains_steam_dialog_as_readiness_failure (test_window_capture.CrashHealthTests.test_monitor_retains_steam_dialog_as_readiness_failure) ... ok
+test_quick_edit_guard_preserves_other_console_flags (test_window_capture.CrashHealthTests.test_quick_edit_guard_preserves_other_console_flags) ... ok
+test_steam_launch_dialog_checks_body_and_client_scope (test_window_capture.CrashHealthTests.test_steam_launch_dialog_checks_body_and_client_scope) ... ok
+test_client_area_splice_clamps_and_rejects_bad_buffers (test_window_capture.WindowCaptureTests.test_client_area_splice_clamps_and_rejects_bad_buffers) ... ok
+test_client_area_splice_replaces_only_the_client_region (test_window_capture.WindowCaptureTests.test_client_area_splice_replaces_only_the_client_region) ... ok
+test_descendants_are_scoped_and_root_must_be_launcher (test_window_capture.WindowCaptureTests.test_descendants_are_scoped_and_root_must_be_launcher) ... ok
+test_game_window_class_names_cover_real_client (test_window_capture.WindowCaptureTests.test_game_window_class_names_cover_real_client) ... ok
+test_host_rejects_non_boolean_frame (test_window_capture.WindowCaptureTests.test_host_rejects_non_boolean_frame) ... ok
+test_host_request_validation_before_os_calls (test_window_capture.WindowCaptureTests.test_host_request_validation_before_os_calls) ... ok
+test_host_success_and_error_and_timeout (test_window_capture.WindowCaptureTests.test_host_success_and_error_and_timeout) ... ok
+test_native_capture_refuses_reused_runtime_pid (test_window_capture.WindowCaptureTests.test_native_capture_refuses_reused_runtime_pid) ... ok
+test_png_rgb_channels_and_chunks (test_window_capture.WindowCaptureTests.test_png_rgb_channels_and_chunks) ... ok
+test_requires_tracked_client_pid (test_window_capture.WindowCaptureTests.test_requires_tracked_client_pid) ... ok
+test_runtime_records_use_shipping_identity_for_capture (test_window_capture.WindowCaptureTests.test_runtime_records_use_shipping_identity_for_capture) ... ok
+test_selection_refuses_other_windows_and_ambiguity (test_window_capture.WindowCaptureTests.test_selection_refuses_other_windows_and_ambiguity) ... ok
+test_bootstrap_timeout_includes_new_host_log_diagnostics (test_windows_host.HostTests.test_bootstrap_timeout_includes_new_host_log_diagnostics) ... ok
+test_bootstrap_vsock_failure_explains_host_recovery_without_launch_retry (test_windows_host.HostTests.test_bootstrap_vsock_failure_explains_host_recovery_without_launch_retry) ... ok
+test_failed_launcher_accepts_authenticated_detached_host (test_windows_host.HostTests.test_failed_launcher_accepts_authenticated_detached_host) ... ok
+test_failed_launcher_without_host_reports_exit_code (test_windows_host.HostTests.test_failed_launcher_without_host_reports_exit_code) ... ok
+test_file_roundtrip_and_cleanup (test_windows_host.HostTests.test_file_roundtrip_and_cleanup) ... ok
+test_host_rejects_arbitrary_commands_and_other_executables (test_windows_host.HostTests.test_host_rejects_arbitrary_commands_and_other_executables) ... ok
+test_initial_heartbeat_failure_releases_mutex (test_windows_host.HostTests.test_initial_heartbeat_failure_releases_mutex) ... ok
+test_later_heartbeat_failure_stops_host_and_releases_mutex (test_windows_host.HostTests.test_later_heartbeat_failure_stops_host_and_releases_mutex) ... ok
+test_live_host_recovers_snapshot_when_interop_is_broken (test_windows_host.HostTests.test_live_host_recovers_snapshot_when_interop_is_broken) ... ok
+test_native_command_parser_preserves_quoted_paths (test_windows_host.HostTests.test_native_command_parser_preserves_quoted_paths) ... skipped 'Windows command-line parser'
+test_native_repair_terminates_exact_host_and_preserves_other_workspace (test_windows_host.HostTests.test_native_repair_terminates_exact_host_and_preserves_other_workspace) ... skipped 'Native pinned Windows process recovery'
+test_native_watcher_stops_game_without_mutating_shared_tracking (test_windows_host.HostTests.test_native_watcher_stops_game_without_mutating_shared_tracking) ... ok
+test_repair_does_not_stop_foreign_workspace_script_or_game (test_windows_host.HostTests.test_repair_does_not_stop_foreign_workspace_script_or_game) ... ok
+test_repair_leaves_healthy_host_untouched (test_windows_host.HostTests.test_repair_leaves_healthy_host_untouched) ... ok
+test_repair_rechecks_health_before_stopping (test_windows_host.HostTests.test_repair_rechecks_health_before_stopping) ... ok
+test_repair_refuses_ambiguous_hosts (test_windows_host.HostTests.test_repair_refuses_ambiguous_hosts) ... ok
+test_repair_refuses_changed_client_installation (test_windows_host.HostTests.test_repair_refuses_changed_client_installation) ... ok
+test_repair_refuses_incomplete_identity_and_wrong_interpreter (test_windows_host.HostTests.test_repair_refuses_incomplete_identity_and_wrong_interpreter) ... ok
+test_repair_refuses_new_hosts_and_unknown_creation_time (test_windows_host.HostTests.test_repair_refuses_new_hosts_and_unknown_creation_time) ... ok
+test_repair_refuses_unconfirmed_stop_or_reused_pid (test_windows_host.HostTests.test_repair_refuses_unconfirmed_stop_or_reused_pid) ... ok
+test_repair_stops_only_exact_stale_host_with_pinned_identity (test_windows_host.HostTests.test_repair_stops_only_exact_stale_host_with_pinned_identity) ... ok
+test_runtime_action_allows_confirmed_dead_external_child (test_windows_host.HostTests.test_runtime_action_allows_confirmed_dead_external_child) ... ok
+test_runtime_action_checks_actual_executable_not_supplied_path (test_windows_host.HostTests.test_runtime_action_checks_actual_executable_not_supplied_path) ... ok
+test_runtime_action_refuses_live_external_child (test_windows_host.HostTests.test_runtime_action_refuses_live_external_child) ... ok
+test_runtime_action_refuses_reused_identity (test_windows_host.HostTests.test_runtime_action_refuses_reused_identity) ... ok
+test_runtime_installation_is_read_only_and_uses_configured_path (test_windows_host.HostTests.test_runtime_installation_is_read_only_and_uses_configured_path) ... ok
+test_shared_file_replace_retries_permission_error (test_windows_host.HostTests.test_shared_file_replace_retries_permission_error) ... ok
+test_stale_host_is_not_available (test_windows_host.HostTests.test_stale_host_is_not_available) ... ok
+test_start_forwards_repair_flag_to_windows_bootstrap (test_windows_host.HostTests.test_start_forwards_repair_flag_to_windows_bootstrap) ... ok
+test_stop_rejects_reused_pid_on_host (test_windows_host.HostTests.test_stop_rejects_reused_pid_on_host) ... ok
+test_timeout_does_not_replay_request (test_windows_host.HostTests.test_timeout_does_not_replay_request) ... ok
+test_uncertain_launch_preserves_marker_for_reconciliation (test_windows_host.HostTests.test_uncertain_launch_preserves_marker_for_reconciliation) ... ok
+test_api_override_fails_before_game_launch_and_persists_error (test_cgroup_settings.CgroupLaunchTests.test_api_override_fails_before_game_launch_and_persists_error) ... ok
+test_context_settings_fallback_and_reject_unlimited_strict (test_cgroup_settings.CgroupLaunchTests.test_context_settings_fallback_and_reject_unlimited_strict) ... ok
+test_delegated_fixture_sets_limits_and_exposes_peak (test_cgroup_settings.CgroupSetupTests.test_delegated_fixture_sets_limits_and_exposes_peak) ... ok
+test_diagnostic_package_payload_and_validation (test_cgroup_settings.CgroupSetupTests.test_diagnostic_package_payload_and_validation) ... ok
+test_migration_failure_cleans_up_and_refuses_containment (test_cgroup_settings.CgroupSetupTests.test_migration_failure_cleans_up_and_refuses_containment) ... ok
+test_missing_and_unwritable_roots_are_explicit (test_cgroup_settings.CgroupSetupTests.test_missing_and_unwritable_roots_are_explicit) ... ok
+test_native_monitor_uses_explicit_root_and_keeps_liveness_separate (test_client_health.ClientHealthTests.test_native_monitor_uses_explicit_root_and_keeps_liveness_separate) ... ok
+test_complete_roster_permits_target_and_truncated_roster_is_not_absence (test_command_reports.ClientDiagnosticTests.test_complete_roster_permits_target_and_truncated_roster_is_not_absence) ... ok
+test_fresh_heartbeats_do_not_hide_the_last_client_error (test_command_reports.ClientDiagnosticTests.test_fresh_heartbeats_do_not_hide_the_last_client_error) ... ok
+test_missing_target_fails_before_client_dispatch_with_current_names (test_command_reports.ClientDiagnosticTests.test_missing_target_fails_before_client_dispatch_with_current_names) ... ok
+test_timeout_keeps_failure_and_attaches_health_without_retry (test_command_reports.ClientDiagnosticTests.test_timeout_keeps_failure_and_attaches_health_without_retry) ... ok
+test_completion_requires_matching_nonce_and_consistent_status (test_command_reports.CommandReportTests.test_completion_requires_matching_nonce_and_consistent_status) ... ok
+test_lua_source_and_target_are_preserved (test_command_reports.CommandReportTests.test_lua_source_and_target_are_preserved) ... ok
+test_native_dispatch_and_wait_timeout_are_honest (test_command_reports.CommandReportTests.test_native_dispatch_and_wait_timeout_are_honest) ... ok
+test_runtime_awaits_exact_completion_and_preserves_failure (test_command_reports.CommandReportTests.test_runtime_awaits_exact_completion_and_preserves_failure) ... ok
+test_bad_post_dispatch_report_is_not_a_local_input_error (test_command_validation.CommandValidationTests.test_bad_post_dispatch_report_is_not_a_local_input_error) ... ok
+test_diagnostic_size_limits_and_staged_probe_command (test_command_validation.CommandValidationTests.test_diagnostic_size_limits_and_staged_probe_command) ... ok
+test_invalid_requests_are_typed_before_dispatch (test_command_validation.CommandValidationTests.test_invalid_requests_are_typed_before_dispatch) ... ok
+test_selector_and_defaults_preserve_diagnostic_correlation (test_command_validation.CommandValidationTests.test_selector_and_defaults_preserve_diagnostic_correlation) ... ok
+test_cli_rejects_outcome_without_pattern_before_dispatch (test_exec_waits.ExecWaitTests.test_cli_rejects_outcome_without_pattern_before_dispatch) ... ok
+test_compile_errors_are_optional_and_outcomes_are_required_only_on_request (test_exec_waits.ExecWaitTests.test_compile_errors_are_optional_and_outcomes_are_required_only_on_request) ... ok
+test_completion_report_may_contain_echo_text_in_its_payload (test_exec_waits.ExecWaitTests.test_completion_report_may_contain_echo_text_in_its_payload) ... ok
+test_missing_marker_times_out_and_echo_does_not_satisfy_outcome (test_exec_waits.ExecWaitTests.test_missing_marker_times_out_and_echo_does_not_satisfy_outcome) ... ok
+test_native_execute_report_forwards_wait_options_and_keeps_output (test_exec_waits.ExecWaitTests.test_native_execute_report_forwards_wait_options_and_keeps_output) ... ok
+test_opt_out_preserves_server_health_failures (test_exec_waits.ExecWaitTests.test_opt_out_preserves_server_health_failures) ... ok
+test_plain_wait_rejects_command_echo_but_accepts_emitted_output (test_exec_waits.ExecWaitTests.test_plain_wait_rejects_command_echo_but_accepts_emitted_output) ... ok
+test_standalone_preserves_output_and_cli_exit_status (test_exec_waits.ExecWaitTests.test_standalone_preserves_output_and_cli_exit_status) ... ok
+test_unstructured_summary_marker_with_required_outcome_fails_with_hint (test_exec_waits.ExecWaitTests.test_unstructured_summary_marker_with_required_outcome_fails_with_hint) ... ok
+test_unstructured_summary_marker_without_required_outcome_succeeds (test_exec_waits.ExecWaitTests.test_unstructured_summary_marker_without_required_outcome_succeeds) ... ok
+test_clients_from_prior_run_fail_readiness_without_inferred_player_mapping (test_master_integration.MasterIntegrationTests.test_clients_from_prior_run_fail_readiness_without_inferred_player_mapping) ... ok
+test_duplicate_request_reuses_cursor_without_console_redelivery (test_master_integration.MasterIntegrationTests.test_duplicate_request_reuses_cursor_without_console_redelivery) ... ok
+test_explicit_bridge_round_trip_never_invokes_local_powershell (test_master_integration.MasterIntegrationTests.test_explicit_bridge_round_trip_never_invokes_local_powershell) ... ok
+test_immediate_stop_does_not_touch_peer_runtime (test_master_integration.MasterIntegrationTests.test_immediate_stop_does_not_touch_peer_runtime) ... ok
+test_old_helper_lost_response_never_replays_command (test_master_integration.MasterIntegrationTests.test_old_helper_lost_response_never_replays_command) ... ok
+test_retry_uses_same_authenticated_request_id (test_master_integration.MasterIntegrationTests.test_retry_uses_same_authenticated_request_id) ... ok
+test_unavailable_explicit_bridge_does_not_fall_back_to_interop (test_master_integration.MasterIntegrationTests.test_unavailable_explicit_bridge_does_not_fall_back_to_interop) ... ok
+test_command_wait_does_not_query_windows_client_health (test_requested_middleware_issues.ContainmentTests.test_command_wait_does_not_query_windows_client_health) ... ok
+test_default_limit_and_runaway_leave_peer_and_recovery_intact (test_requested_middleware_issues.ContainmentTests.test_default_limit_and_runaway_leave_peer_and_recovery_intact) ... ok
+test_invalid_and_explicit_unlimited_limits (test_requested_middleware_issues.ContainmentTests.test_invalid_and_explicit_unlimited_limits) ... ok
+test_pipe_write_watchdog_returns_and_recovers_after_drain (test_requested_middleware_issues.ContainmentTests.test_pipe_write_watchdog_returns_and_recovers_after_drain) ... ok
+test_compile_errors_exclude_command_echoes_and_expected_runtime_errors (test_requested_middleware_issues.DiagnosticTests.test_compile_errors_exclude_command_echoes_and_expected_runtime_errors) ... ok
+test_external_child_eventual_exit_reuse_and_pending_never_force_kill (test_requested_middleware_issues.DiagnosticTests.test_external_child_eventual_exit_reuse_and_pending_never_force_kill) ... ok
+test_ipc_retry_has_same_id_and_reports_only_fresh_delivery (test_requested_middleware_issues.DiagnosticTests.test_ipc_retry_has_same_id_and_reports_only_fresh_delivery) ... ok
+test_batch_launch_preserves_error_when_cleanup_also_fails (test_review_regressions.ReviewRegressionTests.test_batch_launch_preserves_error_when_cleanup_also_fails) ... ok
+test_build_failure_pattern_fails_before_success_timeout (test_review_regressions.ReviewRegressionTests.test_build_failure_pattern_fails_before_success_timeout) ... ok
+test_cache_detector_preserves_unknown_host_inspection (test_review_regressions.ReviewRegressionTests.test_cache_detector_preserves_unknown_host_inspection) ... ok
+test_cli_help_does_not_create_state (test_review_regressions.ReviewRegressionTests.test_cli_help_does_not_create_state) ... ok
+test_cursor_logs_preserve_earliest_post_command_output (test_review_regressions.ReviewRegressionTests.test_cursor_logs_preserve_earliest_post_command_output) ... ok
+test_dead_engine_and_helper_with_live_group_retains_ownership (test_review_regressions.ReviewRegressionTests.test_dead_engine_and_helper_with_live_group_retains_ownership) ... ok
+test_dead_helper_can_stop_verified_engine_without_touching_other_context (test_review_regressions.ReviewRegressionTests.test_dead_helper_can_stop_verified_engine_without_touching_other_context) ... ok
+test_helper_exit_during_pidfd_open_recovers_only_after_confirmed_death (test_review_regressions.ReviewRegressionTests.test_helper_exit_during_pidfd_open_recovers_only_after_confirmed_death) ... ok
+test_helper_exit_during_pinned_signal_closes_handle_and_recovers (test_review_regressions.ReviewRegressionTests.test_helper_exit_during_pinned_signal_closes_handle_and_recovers) ... ok
+test_missing_client_store_persists_uncertain_record (test_review_regressions.ReviewRegressionTests.test_missing_client_store_persists_uncertain_record) ... ok
+test_native_compile_failure_and_passing_syntax_text (test_review_regressions.ReviewRegressionTests.test_native_compile_failure_and_passing_syntax_text) ... ok
+test_operator_abandon_preserves_evidence_and_blocks_delayed_watchers (test_review_regressions.ReviewRegressionTests.test_operator_abandon_preserves_evidence_and_blocks_delayed_watchers) ... ok
+test_standalone_webui_uses_owned_log_and_signal_schema (test_review_regressions.ReviewRegressionTests.test_standalone_webui_uses_owned_log_and_signal_schema) ... ok
+test_stop_clients_continues_after_uncertain_record (test_review_regressions.ReviewRegressionTests.test_stop_clients_continues_after_uncertain_record) ... ok
+test_unproven_orphan_group_member_is_never_signaled (test_review_regressions.ReviewRegressionTests.test_unproven_orphan_group_member_is_never_signaled) ... ok
+test_blocked_wsl_interop_explains_explicit_bridge_recovery (test_runtime_contexts.RuntimeTests.test_blocked_wsl_interop_explains_explicit_bridge_recovery) ... ok
+test_bridge_actions_omit_dead_and_reused_process_identities (test_runtime_contexts.RuntimeTests.test_bridge_actions_omit_dead_and_reused_process_identities) ... ok
+test_client_recovery_requires_unique_exact_marker_endpoint (test_runtime_contexts.RuntimeTests.test_client_recovery_requires_unique_exact_marker_endpoint) ... ok
+test_dead_client_tree_is_archived_without_sending_process_actions (test_runtime_contexts.RuntimeTests.test_dead_client_tree_is_archived_without_sending_process_actions) ... ok
+test_fresh_version_rejection_fails_readiness_without_poisoning_next_launch (test_runtime_contexts.RuntimeTests.test_fresh_version_rejection_fails_readiness_without_poisoning_next_launch) ... ok
+test_heartbeat_errors_are_context_scoped_and_reset_on_reload (test_runtime_contexts.RuntimeTests.test_heartbeat_errors_are_context_scoped_and_reset_on_reload) ... ok
+test_linux_private_host_group_stops_term_ignoring_descendant (test_runtime_contexts.RuntimeTests.test_linux_private_host_group_stops_term_ignoring_descendant) ... ok
+test_multiline_lua_preserves_source_and_refuses_console_batches (test_runtime_contexts.RuntimeTests.test_multiline_lua_preserves_source_and_refuses_console_batches) ... ok
+test_paginated_logs_tail_continuation_and_validation (test_runtime_contexts.RuntimeTests.test_paginated_logs_tail_continuation_and_validation) ... ok
+test_pattern_count_and_long_state_paths (test_runtime_contexts.RuntimeTests.test_pattern_count_and_long_state_paths) ... ok
+test_powershell_localized_diagnostics_do_not_break_attribution (test_runtime_contexts.RuntimeTests.test_powershell_localized_diagnostics_do_not_break_attribution) ... ok
+test_regular_powershell_failure_preserves_its_diagnostic (test_runtime_contexts.RuntimeTests.test_regular_powershell_failure_preserves_its_diagnostic) ... ok
+test_restart_recovery_and_checkpoint_freshness (test_runtime_contexts.RuntimeTests.test_restart_recovery_and_checkpoint_freshness) ... ok
+test_rotation_or_truncation_rejects_cursor (test_runtime_contexts.RuntimeTests.test_rotation_or_truncation_rejects_cursor) ... ok
+test_same_name_disconnect_keeps_one_ready_client (test_runtime_contexts.RuntimeTests.test_same_name_disconnect_keeps_one_ready_client) ... ok
+test_server_record_keeps_effective_udp_port (test_runtime_contexts.RuntimeTests.test_server_record_keeps_effective_udp_port) ... ok
+test_stale_pid_identity_never_kills_and_unknown_fails (test_runtime_contexts.RuntimeTests.test_stale_pid_identity_never_kills_and_unknown_fails) ... ok
+test_stale_refresh_cannot_reinsert_an_archived_client (test_runtime_contexts.RuntimeTests.test_stale_refresh_cannot_reinsert_an_archived_client) ... ok
+test_standalone_cli_does_not_stop_manager_context (test_runtime_contexts.RuntimeTests.test_standalone_cli_does_not_stop_manager_context) ... ok
+test_two_roots_channels_and_staged_same_package_builds (test_runtime_contexts.RuntimeTests.test_two_roots_channels_and_staged_same_package_builds) ... ok
+test_wait_stops_on_process_exit_and_timeout_is_owned (test_runtime_contexts.RuntimeTests.test_wait_stops_on_process_exit_and_timeout_is_owned) ... ok
+test_windows_attribution_failure_is_retained (test_runtime_contexts.RuntimeTests.test_windows_attribution_failure_is_retained) ... ok
+test_windows_batch_refresh_parent_exit_keeps_known_descendant (test_runtime_contexts.RuntimeTests.test_windows_batch_refresh_parent_exit_keeps_known_descendant) ... ok
+test_windows_exact_identity_stop_does_not_touch_other_context (test_runtime_contexts.RuntimeTests.test_windows_exact_identity_stop_does_not_touch_other_context) ... ok
+test_windows_launch_error_retains_unknown_capacity (test_runtime_contexts.RuntimeTests.test_windows_launch_error_retains_unknown_capacity) ... ok
+test_windows_launcher_exit_preserves_descendants_and_exact_leaf_stop (test_runtime_contexts.RuntimeTests.test_windows_launcher_exit_preserves_descendants_and_exact_leaf_stop) ... ok
+test_windows_shipping_recovery_after_launcher_exit (test_runtime_contexts.RuntimeTests.test_windows_shipping_recovery_after_launcher_exit) ... ok
+test_wrong_token_and_foreign_record (test_runtime_contexts.RuntimeTests.test_wrong_token_and_foreign_record) ... ok
+test_cleanup_lock_refuses_concurrent_launch_or_eviction (test_stale_cleanup.CleanupTests.test_cleanup_lock_refuses_concurrent_launch_or_eviction) ... ok
+test_current_context_uncertainty_cannot_be_forced (test_stale_cleanup.CleanupTests.test_current_context_uncertainty_cannot_be_forced) ... ok
+test_dead_state_archived_and_logs_source_preserved (test_stale_cleanup.CleanupTests.test_dead_state_archived_and_logs_source_preserved) ... ok
+test_failed_stop_preserves_active_record (test_stale_cleanup.CleanupTests.test_failed_stop_preserves_active_record) ... ok
+test_foreign_record_refused (test_stale_cleanup.CleanupTests.test_foreign_record_refused) ... ok
+test_inaccessible_requires_acknowledgement_and_reason (test_stale_cleanup.CleanupTests.test_inaccessible_requires_acknowledgement_and_reason) ... ok
+test_live_owner_refused_even_with_force (test_stale_cleanup.CleanupTests.test_live_owner_refused_even_with_force) ... ok
+test_orphaned_socket_removed_but_live_socket_refused (test_stale_cleanup.CleanupTests.test_orphaned_socket_removed_but_live_socket_refused) ... ok
+test_verified_stop_retires_active_record_before_namespace_changes (test_stale_cleanup.CleanupTests.test_verified_stop_retires_active_record_before_namespace_changes) ... ok
+test_build_metadata_and_replacement (test_versions.VersionTests.test_build_metadata_and_replacement) ... ok
+test_changed_running_server_is_unknown_and_rejected_before_launch (test_versions.VersionTests.test_changed_running_server_is_unknown_and_rejected_before_launch) ... ok
+test_missing_client_is_explicit_and_not_launchable_under_unknown_policy (test_versions.VersionTests.test_missing_client_is_explicit_and_not_launchable_under_unknown_policy) ... ok
+test_shipping_build_and_policies (test_versions.VersionTests.test_shipping_build_and_policies) ... ok
+
+----------------------------------------------------------------------
+Ran 526 tests in 36.117s
+
+OK (skipped=5)
+Spawning client #1: /tmp/NanosWorld.exe -NanosMiddlewareLaunch=test -playtest +connect 127.0.0.1:7777 -nullrhi -log -windowed -ResX=1280 -nosound
+[client] Disabling console QuickEdit via native monitor; avoid clicking/selecting text until protected. If frozen, press Enter/Escape or restart the client.
+Successfully spawned 1 client(s) with PIDs: [11111]
+Note: Clients take 5-15 seconds to connect to the server.
+Spawning client #1: /tmp/NanosWorld.exe -NanosMiddlewareLaunch=test -playtest +connect 127.0.0.1:7777 -nullrhi -log
+[client] Disabling console QuickEdit via native monitor; avoid clicking/selecting text until protected. If frozen, press Enter/Escape or restart the client.
+Successfully spawned 1 client(s) with PIDs: [22222]
+Note: Clients take 5-15 seconds to connect to the server.
+Attempting graceful shutdown for client PID: 5...
+Forcing taskkill for remaining client PID: 5...
+CLIENT_STOP_UNCONFIRMED: PID 5; state preserved.
+Attempting graceful shutdown for client PID: 5...
+Client PID 5 exited.
+CLIENT_HOST_UNAVAILABLE: PID 5 cannot be verified; state preserved. Use the owning Windows host context. Legacy PID-only records require manual host verification.
+No running target NanosWorld client processes tracked in this context.
+No running target NanosWorld client processes tracked in this context.
+Attempting graceful shutdown for client PID: 5...
+Client PID 5 exited.
+CLIENT_HOST_UNAVAILABLE: PID 5 cannot be verified; state preserved. Use the owning Windows host context. Legacy PID-only records require manual host verification.
+Attempting graceful shutdown for client PID: 8...
+Client PID 8 exited.
+[Auto-Stop] Client PID 7 exceeded timeout of 60s.
+Attempting graceful shutdown for client PID: 7...
+Client PID 7 exited.
+Instance: STOPPED: No visible server or occupied configured ports. Workspace=/home/alexa/nanos/paserver, state=/home/alexa/nanos/paserver/.logs.
+
+[SERVER LOG] Status: active output, Path: /tmp/server.log
+Instance: STOPPED: No visible server or occupied configured ports. Workspace=/home/alexa/nanos/paserver, state=/home/alexa/nanos/paserver/.logs.
+
+[SERVER LOG] Status: active output, Path: /tmp/server.log
+Stopping NanosWorldServer (PIDs: [42])...
+Server stopped successfully.
+Error: PID 4 is not a visible, verified NanosWorldServer; refusing to signal it.
+Error: Tracked PID was reused; refusing to signal it. Inspect server status and use an explicit verified PID.
+Status: INACCESSIBLE or stale tracked instance=fixture owner={}, state=/tmp/mw-test-rqz6u8ff/.logs; process is not visible here. State preserved. Use the owning host/PID namespace to check it.
+Killed stale middleware session PID 193; removed stale server tracking.
+Error: Owning namespace is not visible; run --stale-session from the host. State preserved.
+Error: Server ports are occupied; stop the server before recovering its session.
+Error: --stale-session requires --force and cannot be combined with --pid.
+Error: --stale-session requires --force and cannot be combined with --pid.
+No running server instance found.
+Starting server: /tmp/mw-test-t_mvw30w/NanosWorldServer.sh --port 7020 --custom_settings dev_mode=true --enable_unsafe_libs --map my map (Timeout: 0s)...
+Server launched with PID 12345; engine readiness has not been checked.
+Wait for readiness: python3 nanos-middleware/scripts/runner.py signals wait --server-ready
+Stopping NanosWorldServer (PIDs: [424242])...
+Forcing termination for remaining server PIDs: [424242]...
+Error: Server PIDs still running after forced termination: [424242]; state preserved.
+Error: PID 42 is not a visible, verified NanosWorldServer; refusing to signal it.
+Stopping NanosWorldServer (PIDs: [424242])...
+Forcing termination for remaining server PIDs: [424242]...
+Server stopped successfully.
+Stopping NanosWorldServer (PIDs: [424242])...
+Graceful shutdown unavailable for PID 424242; checking for forced cleanup.
+Forcing termination for remaining server PIDs: [424242]...
+Server stopped successfully.
+Stopping NanosWorldServer (PIDs: [424242])...
+Error stopping PID 424242: unavailable
+No running server instance found.
+No running server instance found.
+Error: Cannot clear shared caches while clients are active or host inspection is unavailable.
+Error: Cannot clear shared caches while clients are active or host inspection is unavailable.
