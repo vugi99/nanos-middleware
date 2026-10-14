@@ -184,13 +184,21 @@ class RunnerCliTests(unittest.TestCase):
     def test_client_start(self):
         with patch("runner.client.start_client") as m:
             run_cli(["client", "start", "--count", "2", "--full"])
-        m.assert_called_once_with(connect="127.0.0.1:7777", light=False, count=2, client_path=None, timeout=600, extra_args="", skip_steam_check=False)
+        m.assert_called_once_with(connect=None, light=False, count=2, client_path=None, timeout=None, extra_args="", skip_steam_check=False)
 
     def test_client_start_extra_args(self):
         with patch("runner.client.start_client") as m:
             run_cli(["client", "start", "--extra-args", "-windowed -ResX=1280 -nosound"])
         m.assert_called_once_with(
-            connect="127.0.0.1:7777", light=True, count=1, client_path=None, timeout=600, extra_args="-windowed -ResX=1280 -nosound", skip_steam_check=False
+            connect=None, light=True, count=1, client_path=None, timeout=None, extra_args="-windowed -ResX=1280 -nosound", skip_steam_check=False
+        )
+
+    def test_client_start_explicit_connect_and_timeout_are_preserved(self):
+        with patch("runner.client.start_client") as m:
+            run_cli(["client", "start", "--connect", "192.0.2.1:7824", "--timeout", "42"])
+        m.assert_called_once_with(
+            connect="192.0.2.1:7824", light=True, count=1, client_path=None,
+            timeout=42, extra_args="", skip_steam_check=False,
         )
 
     def test_client_start_bypass(self):
@@ -207,6 +215,19 @@ class RunnerCliTests(unittest.TestCase):
         with patch("runner.client.start_client", return_value=False), self.assertRaises(SystemExit) as raised:
             runner.client.main(["start"])
         self.assertEqual(raised.exception.code, 1)
+
+    def test_standalone_client_start_uses_dynamic_defaults(self):
+        with patch("runner.client.start_client", return_value=True) as launch:
+            runner.client.main(["start"])
+        launch.assert_called_once_with(
+            connect=None,
+            light=True,
+            count=1,
+            client_path=None,
+            timeout=None,
+            extra_args="",
+            skip_steam_check=False,
+        )
 
     def test_standalone_client_start_bypass(self):
         with patch("runner.client.start_client", return_value=True) as launch:

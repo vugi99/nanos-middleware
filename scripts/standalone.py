@@ -15,6 +15,25 @@ from nanos_middleware.server_diagnostics import (
     server_diagnostics,
 )
 
+DEFAULT_CLIENT_CONNECT = "127.0.0.1:7777"
+
+
+def resolve_client_connect(connect, runtime):
+    """Use the live standalone-owned server when no endpoint was supplied."""
+    if connect is not None:
+        return connect
+
+    record = runtime.owned_server()
+    if record and runtime.process_status(record) == "alive":
+        try:
+            port = int(record.get("port"))
+        except (TypeError, ValueError):
+            port = 0
+        if 1 <= port <= 65535:
+            return f"127.0.0.1:{port}"
+
+    return DEFAULT_CLIENT_CONNECT
+
 
 def runtime_status_snapshot(runtime, root, context_name):
     """Return one machine-readable view of the active standalone runtime."""
@@ -473,15 +492,17 @@ def install(host_dir=None):
             return 1
 
     def start_clients(
-        connect="127.0.0.1:7777",
+        connect=None,
         light=True,
         count=1,
         client_path=None,
-        timeout=600,
+        timeout=None,
         extra_args="",
         skip_steam_check=False,
     ):
         try:
+            connect = resolve_client_connect(connect, runtime)
+            timeout = client.resolve_client_timeout(timeout, light)
             port = int(connect.rpartition(":")[2])
             exe = Path(client.to_wsl_path(client_path)) if client_path else None
             client_runtime = Runtime(

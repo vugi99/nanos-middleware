@@ -47,6 +47,9 @@ PLAYTEST_CLIENT_PATH_WIN = r"C:\Program Files (x86)\Steam\steamapps\common\nanos
 DEFAULT_CLIENT_PATH_WSL = r"/mnt/c/Program Files (x86)/Steam/steamapps/common/nanos-world/NanosWorld.exe"
 PLAYTEST_CLIENT_PATH_WSL = r"/mnt/c/Program Files (x86)/Steam/steamapps/common/nanos-world-playtest/NanosWorld.exe"
 CLIENTS_STATE_FILE = os.path.join(".logs", "clients.json")
+DEFAULT_CONNECT = "127.0.0.1:7777"
+DEFAULT_LIGHT_CLIENT_TIMEOUT = 1200
+DEFAULT_FULL_CLIENT_TIMEOUT = 600
 
 WM_CLOSE = 0x0010
 WM_SYSCOMMAND = 0x0112
@@ -445,9 +448,19 @@ def steam_running(exe_path):
     return result.returncode == 0
 
 
+def resolve_client_timeout(timeout, light):
+    """Apply mode-specific auto-stop defaults while preserving explicit values."""
+    if timeout is not None:
+        return timeout
+    return DEFAULT_LIGHT_CLIENT_TIMEOUT if light else DEFAULT_FULL_CLIENT_TIMEOUT
+
+
 @serialized
-def start_client(connect="127.0.0.1:7777", light=True, count=1, client_path=None, timeout=600, extra_args="", skip_steam_check=False):
+def start_client(connect=None, light=True, count=1, client_path=None, timeout=None, extra_args="", skip_steam_check=False):
     """Spawns N client instances with specified options and optional extra Unreal Engine arguments."""
+    if connect is None:
+        connect = DEFAULT_CONNECT
+    timeout = resolve_client_timeout(timeout, light)
     exe_path = resolve_client_path(client_path)
     if not os.path.exists(exe_path):
         print(f"Error: Client executable not found at '{os.path.abspath(exe_path)}'")
@@ -757,11 +770,11 @@ def main(argv=None):
     subparsers = parser.add_subparsers(dest="command", help="Client command")
 
     start_parser = subparsers.add_parser("start", help="Start client instance(s)")
-    start_parser.add_argument("--connect", type=str, default="127.0.0.1:7777", help="Server address to join (default: 127.0.0.1:7777)")
+    start_parser.add_argument("--connect", type=str, default=None, help="Server address to join (default: 127.0.0.1:7777; runner uses its active owned server)")
     start_parser.add_argument("--light", action="store_true", default=True, help="Enable lightweight mode (-nullrhi -log)")
     start_parser.add_argument("--full", action="store_false", dest="light", help="Disable lightweight mode (full graphics)")
     start_parser.add_argument("--count", type=int, default=1, help="Number of clients to spawn (default: 1)")
-    start_parser.add_argument("--timeout", type=int, default=600, help="Auto-stop timeout in seconds (default: 600)")
+    start_parser.add_argument("--timeout", type=int, default=None, help="Auto-stop timeout in seconds (default: 1200 light, 600 full)")
     start_parser.add_argument("--exe", type=str, default=None, help="Custom path to NanosWorld.exe")
     start_parser.add_argument("--extra-args", type=str, default="", help="Extra CLI arguments to pass to NanosWorld client(s)")
     start_parser.add_argument("--skip-steam-check", action="store_true", help="Bypass Steam preflight for mock/custom environments")

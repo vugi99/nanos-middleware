@@ -12,7 +12,7 @@ Usage:
   python3 runner.py status
   python3 runner.py server exec <command> [--wait-for PATTERN] [--timeout S]
   python3 runner.py exec <command> [--wait-for PATTERN] [--timeout S]
-  python3 runner.py client start [--count 1] [--light] [--offline] [--connect 127.0.0.1:7777] [--exe PATH] [--extra-args ARGS]
+  python3 runner.py client start [--count 1] [--light] [--connect HOST:PORT] [--timeout SECONDS] [--exe PATH] [--extra-args ARGS]
   python3 runner.py client stop [--pid PID]
   python3 runner.py client status
   python3 runner.py signals status
@@ -397,11 +397,11 @@ def main(argv=None):
     client_eval.set_defaults(lua=True)
 
     client_start = client_sub.add_parser("start", help="Start NanosWorld client(s)")
-    client_start.add_argument("--connect", type=str, default="127.0.0.1:7777", help="Server address to join (default: 127.0.0.1:7777)")
+    client_start.add_argument("--connect", type=str, default=None, help="Server address (default: active owned server, otherwise 127.0.0.1:7777)")
     client_start.add_argument("--light", "--lightweight", action="store_true", default=True, help="Enable lightweight mode (-nullrhi -log)")
     client_start.add_argument("--full", action="store_false", dest="light", help="Disable lightweight mode (full graphics)")
     client_start.add_argument("--count", type=int, default=1, help="Number of clients to spawn (default: 1)")
-    client_start.add_argument("--timeout", type=int, default=600, help="Auto-stop timeout in seconds (default: 600)")
+    client_start.add_argument("--timeout", type=int, default=None, help="Auto-stop timeout in seconds (default: 1200 light, 600 full)")
     client_start.add_argument("--exe", type=str, default=None, help="Custom path to NanosWorld.exe")
     client_start.add_argument("--skip-steam-check", action="store_true", help="Bypass Steam preflight for mock/custom environments")
     client_start.add_argument("--extra-args", type=str, default="", help="Extra CLI arguments to pass to NanosWorld client(s) (e.g. '-windowed -ResX=1280 -ResY=720')")
