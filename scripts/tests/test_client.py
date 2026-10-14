@@ -115,6 +115,16 @@ class ResolveConnectAddressTests(unittest.TestCase):
             self.assertEqual(client.resolve_connect_address(""), "")
 
 
+class ResolveClientTimeoutTests(unittest.TestCase):
+    def test_mode_specific_defaults(self):
+        self.assertEqual(client.resolve_client_timeout(None, light=True), 1200)
+        self.assertEqual(client.resolve_client_timeout(None, light=False), 600)
+
+    def test_explicit_timeout_is_preserved_for_each_mode(self):
+        self.assertEqual(client.resolve_client_timeout(42, light=True), 42)
+        self.assertEqual(client.resolve_client_timeout(42, light=False), 42)
+
+
 class GetWslIpTests(unittest.TestCase):
     def test_hostname_i_first_non_loopback(self):
         res = SimpleNamespace(returncode=0, stdout="127.0.0.1 172.20.1.2 172.20.1.3\n")

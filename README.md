@@ -75,7 +75,7 @@ python3 nanos-middleware/scripts/runner.py exec "<command>" --wait-for "Testing 
 python3 nanos-middleware/scripts/runner.py server stop
 
 # Client lifecycle
-python3 nanos-middleware/scripts/runner.py client start [--timeout 600] [--light | --full] [--count N] [--connect 127.0.0.1:7777] [--extra-args "ARGS"]
+python3 nanos-middleware/scripts/runner.py client start [--timeout SECONDS] [--light | --full] [--count N] [--connect HOST:PORT] [--extra-args "ARGS"]
 python3 nanos-middleware/scripts/runner.py client status
 python3 nanos-middleware/scripts/runner.py client stop
 python3 nanos-middleware/scripts/runner.py client cache-clear --package <package_name>   # force re-download of one package
@@ -93,6 +93,8 @@ python3 nanos-middleware/scripts/runner.py logs --target server [--lines 50 | --
 python3 nanos-middleware/scripts/runner.py logs --list
 python3 nanos-middleware/scripts/runner.py logs --clean
 ```
+
+With no `--connect`, client start targets the live server owned by this standalone runtime; if none is available, it keeps the `127.0.0.1:7777` fallback. The default auto-stop timeout is 1200 seconds for light clients and 600 seconds for full clients.
 
 ### Waiting for Collider PTEST suites
 
