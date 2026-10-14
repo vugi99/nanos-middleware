@@ -277,6 +277,10 @@ python3 nanos-middleware/scripts/tests/run_all.py -v
 
 Unit tests cover log parsing, path translation (`to_wsl_path`, `/mnt/c` fallbacks, WSL2 IP rewriting), process detection, IPC token handling, log discovery fallbacks, and CLI dispatch — all in isolation. The sandbox tier additionally boots a fake `NanosWorldServer.sh` stub inside a temporary directory and drives the real middleware through the full start → signals → authenticated `exec` → stop lifecycle. Both tiers run entirely in temporary directories; **the workspace `.logs/` is never touched**.
 
+The [stale-state recovery matrix](docs/testing-recovery.md) checks bridge repair,
+corrupt endpoints, request replay prevention, retained routes and runtime record
+eviction. Native Windows tests also repair and restart disposable real bridges.
+
 ### Server End-to-End Test (real server binary, no client, manual run)
 
 Requires only the **Nanos World Server binary** (`.sh` on Linux/WSL or `.exe` on Windows) — no client installation needed. It temporarily replaces the workspace `Config.toml` with a **zero-package** configuration (restored afterwards), so it only exercises the built-in console commands and never depends on custom packages (no `agent-tools`, no `lua_run`). It boots the real server, waits for the `server_ready` signal, verifies `signals.json` state and `server status`, then runs authenticated IPC command round trips with built-in commands (`players` → "There is no Player connected.", `chat <marker>` → marker echoed in the server log, `log_level 2` → change confirmed) and verifies only the default map package was loaded. It finishes by stopping the server and verifying all state files are cleaned up.

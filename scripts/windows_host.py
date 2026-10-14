@@ -63,7 +63,7 @@ def _read_endpoint(max_age=5):
     """Read bridge health on either OS, including operator-side recovery."""
     try:
         value = json.loads((directory() / 'host.json').read_text(encoding='utf-8'))
-        if value.get('token') and (max_age is None or 0 <= time.time() - value['heartbeat'] < max_age):
+        if isinstance(value, dict) and value.get('token') and (max_age is None or 0 <= time.time() - value['heartbeat'] < max_age):
             return value
     except (OSError, ValueError, KeyError, TypeError):
         pass
@@ -398,7 +398,7 @@ def serve(workspace, executable):
                         continue
                     try:
                         message = json.loads(claimed.read_text(encoding='utf-8'))
-                        if (message.get('token') != token or message.get('id') != path.stem
+                        if (not isinstance(message, dict) or message.get('token') != token or message.get('id') != path.stem
                                 or message.get('expires', 0) <= time.time()):
                             continue
                         try:
