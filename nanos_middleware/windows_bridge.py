@@ -15,7 +15,11 @@ class WindowsBridge:
     def request(self, action, payload=None, timeout=20):
         try:
             host = json.loads((self.directory / "host.json").read_text())
-            if not host.get("token") or not 0 <= time.time() - host["heartbeat"] < 5:
+            if (
+                not isinstance(host, dict)
+                or not host.get("token")
+                or not 0 <= time.time() - host["heartbeat"] < 5
+            ):
                 raise ValueError("Host heartbeat is stale")
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise RuntimeError(
