@@ -27,6 +27,24 @@ class RuntimeTests(SandboxTestCase):
         self.assertTrue(ok)
         self.assertIn('There is no Player connected', output)
 
+    def test_server_e2e_chat_uses_a_response_barrier(self):
+        import server_e2e
+
+        with patch('server.execute_command', return_value=True) as execute:
+            ok, _ = server_e2e.exec_chat('unique-marker')
+        self.assertTrue(ok)
+        self.assertEqual(execute.call_args_list[0].args, ('chat unique-marker',))
+        self.assertIsNone(execute.call_args_list[0].kwargs['wait_for'])
+        self.assertEqual(execute.call_args_list[1].args, ('players',))
+        self.assertEqual(execute.call_args_list[1].kwargs['wait_for'], 'There is no Player connected')
+
+    def test_server_e2e_chat_preserves_delivery_failure(self):
+        import server_e2e
+
+        with patch('server.execute_command', side_effect=[False, True]):
+            ok, _ = server_e2e.exec_chat('unique-marker')
+        self.assertFalse(ok)
+
     def test_native_console_helpers_are_hidden(self):
         with patch('runtime.os.name', 'nt'):
             self.assertEqual(runtime.hidden_process_options(), {'creationflags': 0x08000000})
@@ -173,7 +191,7 @@ class RuntimeTests(SandboxTestCase):
             self.assertEqual(Path('completion.json').read_text(), 'done\n')
             result = subprocess.run([sys.executable, str(Path(SCRIPTS_DIR, 'runner.py')),
                 '--workspace', str(Path.cwd()), 'exec', 'no-report', '--wait-for-file', 'completion.json',
-                '--timeout', '0'], capture_output=True, text=True, timeout=10)
+                '--timeout', '1'], capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertIn('Log output after command issue:', result.stdout)
             self.assertIn('[stub-echo] no-report', result.stdout)

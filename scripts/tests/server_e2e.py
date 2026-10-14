@@ -76,6 +76,15 @@ def exec_command(command_str, *, wait_for):
     return ok, buf.getvalue()
 
 
+def exec_chat(marker):
+    # Chat has no response other than console echoes, which pattern waits
+    # intentionally exclude. A following players response confirms the console
+    # has processed the preceding chat without weakening completion matching.
+    sent, output = exec_command(f"chat {marker}", wait_for=None)
+    completed, barrier = exec_command("players", wait_for="There is no Player connected")
+    return sent and completed, output + barrier
+
+
 def _normalize_argv(argv=None):
     if argv is None:
         argv = sys.argv[1:]
@@ -202,7 +211,7 @@ def main():
             check("players reports no connected players", "There is no Player connected" in output, output.strip()[:200])
 
             marker = f"server-e2e-marker-{int(time.time())}"
-            ok, output = exec_command(f"chat {marker}", wait_for=f"CONSOLE: {marker}")
+            ok, output = exec_chat(marker)
             check("server exec (chat)", ok, output.strip()[:200])
             marker_found = marker in output
             if not marker_found:
@@ -228,7 +237,10 @@ def main():
                 ok = server.stop_server()
             check("server stop", ok)
             check("no server processes remain", not server.find_running_server_pids())
-            check("retained runtime record reports stopped", runtime.process_status(runtime.owned_server()) == "dead")
+            last_server = json.loads((runtime.context.state_dir / "runtime_last_server.json").read_text())
+            check("active runtime record retired", runtime.owned_server() is None)
+            check("retained runtime record reports stopped", last_server["run_id"] == srv_state["run_id"]
+                  and runtime.process_status(last_server) == "dead")
             check("owned command channel removed", not os.path.exists(srv_state["channel"]) if srv_state["transport"] == "unix" else True)
 
         print("\n=== Server E2E finished ===")
