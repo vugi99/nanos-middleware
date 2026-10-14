@@ -14,9 +14,9 @@ runtime = Runtime(RuntimeContext(
     root=Path('/srv/nanos/session-a'),
     state_dir=Path('/srv/nanos/state/session-a'),
 ))
-server = runtime.start_server(offline=True, timeout=300)
+server = runtime.start_server(offline=True)
 runtime.wait('server_ready', timeout=120)
-clients = runtime.start_clients(count=1, game_port=7020, light=True, timeout=600)
+clients = runtime.start_clients(count=1, game_port=7020, light=True)
 runtime.wait('client_ready', count=1, timeout=90)
 cursor = runtime.execute('package reload all')
 runtime.wait('client_ready', count=1, cursor=cursor, timeout=90)
@@ -150,7 +150,7 @@ standalone work; parallel runtimes must use `nanos-session-manager`. See
 selection and transports.
 
 ```bash
-python3 nanos-middleware/scripts/runner.py server start --offline --timeout 300
+python3 nanos-middleware/scripts/runner.py server start --offline
 python3 nanos-middleware/scripts/runner.py signals wait --server-ready --timeout 120
 python3 nanos-middleware/scripts/runner.py client start --count 1 --connect 127.0.0.1:7777
 python3 nanos-middleware/scripts/runner.py signals wait --client-ready --timeout 90
