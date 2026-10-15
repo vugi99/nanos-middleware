@@ -9,4 +9,5 @@
 | 34 | Support --package execution context in runner.py eval via registry environment lookup | Open | [ISSUE-034-eval-package-execution-context.md](ISSUE-034-eval-package-execution-context.md) | 2026-10-10T17:02:22Z | Feature Request | [#34](https://github.com/vugi99/nanos-middleware/issues/34) |
 | 41 | Increase default server auto-stop timeout in runner.py to 1200s | Open | [ISSUE-041-increase-default-server-timeout.md](ISSUE-041-increase-default-server-timeout.md) | 2026-10-11T21:50:57Z | Enhancement | [#41](https://github.com/vugi99/nanos-middleware/issues/41) |
 | 46 | Acknowledge In-Flight Runner Session Requests | Open | [ISSUE-046-acknowledge-in-flight-runner-session-requests.md](ISSUE-046-acknowledge-in-flight-runner-session-requests.md) | 2026-10-12T17:41:19Z | Enhancement | [#46](https://github.com/vugi99/nanos-middleware/issues/46) |
+| 49 | Add Session-Scoped PTest Log Extraction | Open | [ISSUE-049-session-scoped-ptest-log-extraction.md](ISSUE-049-session-scoped-ptest-log-extraction.md) | 2026-10-15T15:47:52Z | Enhancement | [#49](https://github.com/vugi99/nanos-middleware/issues/49) |
 
