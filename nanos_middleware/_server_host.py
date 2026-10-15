@@ -72,6 +72,7 @@ def bounded_console_write(process, command, timeout=2):
 def main(path):
     launch = json.loads(Path(path).read_text())
     process = None
+    record = None
     memory_group = None
     owned_windows_nodes = {}
     guard_stop = threading.Event()
@@ -79,6 +80,17 @@ def main(path):
 
     def persist_record():
         with state_lock:
+            _write(launch["state"], dict(record))
+
+    def persist_exit_status():
+        if process is None or not isinstance(record, dict):
+            return
+        exit_code = process.poll()
+        if exit_code is None:
+            return
+        with state_lock:
+            record["process_exit_code"] = exit_code
+            record["process_exited_at"] = time.time()
             _write(launch["state"], dict(record))
 
     def terminate(signum, frame):
@@ -314,6 +326,7 @@ def main(path):
                         persist_record()
                         last_memory_write = time.monotonic()
                     if process.poll() is not None:
+                        persist_exit_status()
                         break
                     if deadline and time.monotonic() >= deadline:
                         log.write(b"[Auto-Stop] Context server timeout expired\n")
@@ -426,6 +439,7 @@ def main(path):
                             # The caller may retry the same request ID after a lost reply.
                             pass
                 process.wait()
+                persist_exit_status()
     except Exception as exc:
         record = _read(launch["state"], {})
         record["error"] = str(exc)

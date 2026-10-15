@@ -567,6 +567,62 @@ for line in sys.stdin:
         self.assertFalse(state["server_ready"])
         self.assertFalse(state["server_started"])
 
+    def test_readiness_failure_reports_process_exit_and_recent_server_log(self):
+        runtime = self.runtimes[0]
+        executable = runtime.context.root / "NanosWorldServer"
+        executable.write_text(
+            "#!"
+            + sys.executable
+            + "\nimport sys, time\nfrom pathlib import Path\n"
+            + "for index in range(20): print(f'startup line {index}', flush=True)\n"
+            + "print('startup failure: native dependency unavailable', flush=True)\n"
+            + "while not Path('finish-startup').exists(): time.sleep(0.01)\n"
+            + "raise SystemExit(23)\n"
+        )
+        record = runtime.start_server()
+        (runtime.context.root / "finish-startup").write_text("exit\n")
+
+        deadline = time.monotonic() + 3
+        while runtime._record().get("process_exit_code") is None:
+            if time.monotonic() >= deadline:
+                self.fail("Server helper did not persist the child exit code")
+            time.sleep(0.01)
+
+        with self.assertRaises(RuntimeError) as raised:
+            runtime.wait("server_ready", timeout=1)
+        message = str(raised.exception)
+        self.assertIn("Target server is dead while waiting for server_ready", message)
+        self.assertIn("Process exit code: 23", message)
+        self.assertIn("startup failure: native dependency unavailable", message)
+        self.assertIn("startup line 19", message)
+        self.assertNotIn("startup line 0", message)
+        self.assertEqual(runtime._record()["run_id"], record["run_id"])
+
+    def test_immediate_server_exit_reports_process_exit_and_recent_server_log(self):
+        runtime = self.runtimes[0]
+        executable = runtime.context.root / "NanosWorldServer"
+        executable.write_text(
+            "#!"
+            + sys.executable
+            + "\nprint('immediate startup failure: missing native library', flush=True)\n"
+            + "raise SystemExit(41)\n"
+        )
+        record = runtime.start_server()
+
+        deadline = time.monotonic() + 3
+        while runtime._record().get("process_exit_code") is None:
+            if time.monotonic() >= deadline:
+                self.fail("Server helper did not persist the child exit code")
+            time.sleep(0.01)
+
+        with self.assertRaises(RuntimeError) as raised:
+            runtime.wait("server_ready", timeout=1)
+        message = str(raised.exception)
+        self.assertIn("Target server is dead while waiting for server_ready", message)
+        self.assertIn("Process exit code: 41", message)
+        self.assertIn("immediate startup failure: missing native library", message)
+        self.assertEqual(runtime._record()["run_id"], record["run_id"])
+
     def test_linux_private_host_group_stops_term_ignoring_descendant(self):
         from nanos_middleware.runtime import _linux_identity
 
