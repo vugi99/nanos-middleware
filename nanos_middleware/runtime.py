@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import ntpath
 import os
 import re
@@ -1802,11 +1803,16 @@ class Runtime:
             "client_connected",
             "client_ready",
             "client_disconnected",
+            "client_disconnect_event",
             "pattern",
         }:
             raise ValueError(f"Unknown signal: {signal}")
         if signal == "pattern" and not pattern:
             raise ValueError("pattern wait requires a nonempty pattern")
+        if signal == "client_disconnect_event" and cursor is None:
+            raise ValueError(
+                "client_disconnect_event wait requires a checkpoint captured before stopping clients"
+            )
         if required_outcome is not None and (
             signal != "pattern" or not re.fullmatch(r"[A-Za-z0-9_-]+", required_outcome)
         ):
@@ -1875,12 +1881,19 @@ class Runtime:
                     {
                         "client_connected": "clients_connected",
                         "client_ready": "clients_ready",
+                        "client_disconnect_event": "disconnections_total",
                     }.get(signal, signal)
                 )
             )
             if (
                 value >= count
-                if signal in ("client_connected", "client_ready", "pattern")
+                if signal
+                in (
+                    "client_connected",
+                    "client_ready",
+                    "client_disconnect_event",
+                    "pattern",
+                )
                 else value
             ):
                 if required_outcome is not None:
@@ -2047,6 +2060,24 @@ class Runtime:
                     "STEAM_NOT_RUNNING: Start Steam on the Windows host before launching clients"
                 )
         address = connect or f"127.0.0.1:{int(game_port)}"
+        server_record = self._record()
+        server_run_id = None
+        if server_record:
+            try:
+                server_port = int(server_record.get("port"))
+            except (TypeError, ValueError):
+                server_port = 0
+            if connect is None and int(game_port) == server_port:
+                server_run_id = server_record.get("run_id")
+            elif connect is not None:
+                host, separator, endpoint_port = connect.rpartition(":")
+                if (
+                    separator
+                    and host.strip("[]").lower() in {"localhost", "127.0.0.1", "::1"}
+                    and endpoint_port.isdecimal()
+                    and int(endpoint_port) == server_port
+                ):
+                    server_run_id = server_record.get("run_id")
         if sys.platform != "win32" and (
             os.environ.get("WSL_DISTRO_NAME")
             or "microsoft" in Path("/proc/version").read_text().lower()
@@ -2099,7 +2130,7 @@ class Runtime:
                     "windows_host_dir": str(self.context.windows_host_dir)
                     if self.context.windows_host_dir
                     else None,
-                    "server_run_id": (self._record() or {}).get("run_id"),
+                    "server_run_id": server_run_id,
                     "installation_preflight": preflight,
                 }
                 records.append(uncertain)
@@ -2240,8 +2271,73 @@ class Runtime:
                 )
             time.sleep(min(0.1, max(0, deadline - time.monotonic())))
 
-    def stop_clients(self, records=None):
+    def stop_clients(self, records=None, *, wait_disconnected=False, wait_timeout=30):
         selected = list(_read(self.clients_path, []) if records is None else records)
+        if wait_disconnected:
+            if (
+                isinstance(wait_timeout, bool)
+                or not isinstance(wait_timeout, (float, int))
+                or not math.isfinite(wait_timeout)
+                or wait_timeout < 0
+                or wait_timeout > 86400
+            ):
+                raise ValueError(
+                    "wait_timeout must be a finite number from 0 to 86400 seconds"
+                )
+            if not selected:
+                return True
+
+            groups = {}
+            for record in selected:
+                route = self._client_runtime(record)
+                if (
+                    record.get("context") != str(route.context.state_dir)
+                    or record.get("root") != str(route.context.root)
+                    or record.get("kind") != "client"
+                ):
+                    raise RuntimeError("Client record lacks verified context ownership")
+                server = route._record()
+                if not server or route.process_status(server) != "alive":
+                    raise RuntimeError(
+                        "CLIENT_DISCONNECT_WAIT_UNAVAILABLE: the owned server for this client is not running"
+                    )
+                if record.get("server_run_id") != server.get("run_id"):
+                    raise RuntimeError(
+                        "CLIENT_DISCONNECT_WAIT_UNAVAILABLE: client PID "
+                        + str(record.get("pid", "unknown"))
+                        + " is not associated with the current owned server run; "
+                        "relaunch it through this runtime or stop without --wait-disconnected"
+                    )
+
+                group_key = (
+                    str(route.context.root),
+                    str(route.context.state_dir),
+                    server["run_id"],
+                )
+                group = groups.setdefault(
+                    group_key,
+                    {"waiter": route, "routes": {}, "count": 0},
+                )
+                group["routes"].setdefault(route, []).append(record)
+                group["count"] += 1
+
+            for group in groups.values():
+                group["cursor"] = group["waiter"].checkpoint()
+
+            deadline = time.monotonic() + wait_timeout
+            for group in groups.values():
+                for route, route_records in group["routes"].items():
+                    route.stop_clients(route_records)
+            for group in groups.values():
+                remaining = max(0, deadline - time.monotonic())
+                group["waiter"].wait(
+                    "client_disconnect_event",
+                    count=group["count"],
+                    cursor=group["cursor"],
+                    timeout=remaining,
+                )
+            return True
+
         stopped, failures = [], []
         for record in selected:
             try:

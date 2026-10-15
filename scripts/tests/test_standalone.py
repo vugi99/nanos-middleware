@@ -100,7 +100,7 @@ class StandaloneClientStartTests(SandboxTestCase):
             7824,
             True,
             1200,
-            "127.0.0.1:7824",
+            None,
             [],
             skip_steam_check=False,
         )

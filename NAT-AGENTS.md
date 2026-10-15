@@ -408,6 +408,9 @@ python3 nanos-middleware/scripts/runner.py signals wait --client-ready --count 1
 
 # Wait until all connected clients have left the server
 python3 nanos-middleware/scripts/runner.py signals wait --client-disconnected --timeout 30
+
+# Stop owned clients and wait for their server-scoped disconnect events
+python3 nanos-middleware/scripts/runner.py client stop --wait-disconnected --wait-timeout 30
 ```
 
 Signal reference:
@@ -420,6 +423,8 @@ Signal reference:
 | `client_connected` | Client(s) joined the server | Log shows `Player '...' has connected!` (`--count N` requires N currently-connected clients) |
 | `client_ready` | Client(s) ready to run client code | Log shows `[middleware] Player ready: ...` (`--count N` requires N currently-ready clients) |
 | `client_disconnected` | All clients left the server | Log shows `Player '...' has disconnected` and no players remain connected |
+
+`client stop --wait-disconnected` is for stopping selected owned client process(es): it captures the current owned server run's log checkpoint, stops the processes, and waits for one new disconnect event per stopped client. It scopes waits by the recorded server run and counts events rather than matching SteamID/Nanos UID, so duplicate offline identities can be counted separately. An unrelated disconnect on that same server after the checkpoint also contributes to the count. The option refuses before stopping when the client record is remote, stale, or not associated with the current owned server run. A timeout means the processes were stopped but the expected server log events were not observed.
 
 Exit codes: `0` = all requested signals satisfied, `1` = timeout or no server process running, `2` = usage error. Standalone signal state is written to `.logs/signals.json`; runtime ownership/log state lives in `.logs/standalone/`. The signal snapshot is updated on every `status`/`wait` check (and after `server stop`/`client stop`).
 
