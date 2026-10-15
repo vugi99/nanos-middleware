@@ -186,6 +186,56 @@ with `--host-dir`; inspect its heartbeat with `host status` in the operator
 workspace and recover a stale endpoint from an allowed host context. A retained
 server session alone does not provide Windows access to its client workers.
 
+### Capture one log session
+
+The extractor works with any framework that emits session boundaries. The default
+format is `SESSION_START id=<id>` / `SESSION_FINISH id=<id>`. Collider is an optional
+marker adapter and is not required by the middleware:
+
+```bash
+python3 nanos-middleware/scripts/runner.py logs --target server --session-id run-42
+python3 nanos-middleware/scripts/runner.py logs --target server --session-format collider --session-id vclass-035-final-d --output capture.log
+python3 nanos-middleware/scripts/runner.py logs --session-id run-42 --session-markers /path/to/markers.json
+```
+
+A custom JSON marker definition contains two Python regular expressions, each
+with a named `id` capture. For example, a framework emitting `BEGIN[run-42]` and
+`END[run-42]` can use:
+
+```json
+{
+  "start": "BEGIN\\[(?P<id>[^\\]]+)\\]",
+  "finish": "END\\[(?P<id>[^\\]]+)\\]"
+}
+```
+
+The reusable Python API is `nanos_middleware.log_sessions.extract_session(lines,
+session_id, SessionMarkers(start, finish))`. Marker adapters only parse text;
+they do not load or invoke test frameworks. Matching IDs are exact and case
+sensitive. Regexes run against individual lines; use trusted, bounded patterns.
+
+Extraction inspects the entire selected source for duplicate starts, then returns
+the selected start through its finish, inclusive. Other marked session blocks,
+including their nested content, are omitted; unmarked lines inside the selected
+block are preserved. A matching boundary means the block ended, not that its tests
+passed. JSON metadata on stderr reports `complete`, `not_found`, `ambiguous`,
+`incomplete` (with `partial: true`), or `unavailable`. Only `complete` exits 0;
+other capture states exit 1, invalid options exit 2. Missing/ambiguous sessions
+return no log lines. An unfinished session returns the available partial block.
+`--output` writes the lines plus `<output>.metadata.json`, retaining the requested
+ID and capture state even for failed/partial extraction. It requires one target.
+
+`--target server|client|all` keeps the existing source lookup; `all` extracts each
+source independently and fails if either capture fails. Extraction uses the whole
+source and permits `--lines 0`; nonzero `--lines`/`--tail`, `--grep`, `--since`,
+`--list` and `--clean` are rejected so they cannot silently truncate a session.
+Without `--session-id`, existing filtering and the default 50-line tail are unchanged.
+
+Client sources remain single-client and potentially buffered, empty or archived.
+Even with both boundaries present, metadata reports client source completeness as
+`unknown`: the extractor cannot prove all client output was flushed. Prefer
+server capture or a graceful client stop before reading client logs.
+
 ### Multiline Lua & Script Execution
 
 Execute Lua files or scripts directly via `exec --file` or standard input:
@@ -404,7 +454,31 @@ python3 nanos-middleware/scripts/runner.py --workspace /absolute/server handoff 
 
 The owner session must be in the recorded runtime's PID, network and boot
 context. Handoff checks the exact run ID and recorded owner identity in that
-context before it dispatches a command. Stop the server before closing the route.
+context before it dispatches a command. The verification subprocess has a
+15-second deadline and uses `status --no-client-inspection`, which reads client
+records without Windows process or health inspection. `handoff -- status` also
+uses this mode: `clients.inspection` is `skipped`, individual client states are
+`UNVERIFIED`, and aggregate client state is `UNKNOWN` when records exist. Normal
+`runner.py status` retains detailed process/health inspection; its
+`clients.inspection` is `performed`, and unavailable process inspection remains
+`UNKNOWN`. A lightweight snapshot never authorizes stopping a PID.
+
+Keep the owner session open after `server stop` when clients remain. The following
+commands continue to work without a server record:
+
+```bash
+python3 nanos-middleware/scripts/runner.py --workspace /absolute/server handoff -- client status
+python3 nanos-middleware/scripts/runner.py --workspace /absolute/server handoff -- client stop
+```
+
+New client records retain their launch owner identity. Handoff binds client run
+IDs and owners to the selected workspace/context and live authenticated route,
+then rechecks those bindings in the owner before dispatch. Client status and stop
+still verify Windows process identities; unrelated/reused PIDs are never adopted.
+After cleanup, client status reports idle and client stop is a no-op through the
+live route. Old client records without an owner cannot establish this independent
+route; inspect them from the original owner context. Stop clients and the server
+before closing the route.
 If the route is absent, expired or mismatched, return to the recorded owning
 host/PID namespace. A new retained or durable session cannot adopt that runtime;
 when the owner context cannot be reached, an external broker or session manager

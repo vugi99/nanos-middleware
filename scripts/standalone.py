@@ -35,7 +35,7 @@ def resolve_client_connect(connect, runtime):
     return DEFAULT_CLIENT_CONNECT
 
 
-def runtime_status_snapshot(runtime, root, context_name):
+def runtime_status_snapshot(runtime, root, context_name, *, inspect_clients=True):
     """Return one machine-readable view of the active standalone runtime."""
     server_record = runtime.owned_server()
     server_process = runtime.process_status(server_record) if server_record else "dead"
@@ -66,7 +66,9 @@ def runtime_status_snapshot(runtime, root, context_name):
                 "diagnostic": server_record.get("memory_diagnostic"),
             }
 
-    client_records = runtime.owned_clients()
+    client_records = (
+        runtime.owned_clients() if inspect_clients else runtime.recorded_clients()
+    )
     client_processes = [
         {
             "pid": record.get("pid"),
@@ -74,7 +76,9 @@ def runtime_status_snapshot(runtime, root, context_name):
                 "alive": "RUNNING",
                 "dead": "STOPPED",
                 "unknown": "UNKNOWN",
-            }.get(runtime.process_status(record), "UNKNOWN"),
+            }.get(runtime.process_status(record), "UNKNOWN")
+            if inspect_clients
+            else "UNVERIFIED",
             "connect": record.get("connect"),
         }
         for record in client_records
@@ -84,7 +88,7 @@ def runtime_status_snapshot(runtime, root, context_name):
         "RUNNING"
         if "RUNNING" in client_states
         else "UNKNOWN"
-        if "UNKNOWN" in client_states
+        if any(state in ("UNKNOWN", "UNVERIFIED") for state in client_states)
         else "STOPPED"
     )
     signal_state = runtime.signals(include_client_health=False)
@@ -133,7 +137,8 @@ def runtime_status_snapshot(runtime, root, context_name):
         "clients": {
             "state": clients_state,
             "processes": client_processes,
-            "health_errors": runtime.client_health(),
+            "health_errors": runtime.client_health() if inspect_clients else [],
+            "inspection": "performed" if inspect_clients else "skipped",
             "connected_count": connected,
             "ready_count": ready,
             "ready": connected > 0 and ready >= connected,
@@ -448,8 +453,8 @@ def install(host_dir=None):
             )
         return state == "alive"
 
-    runtime.status_snapshot = lambda: runtime_status_snapshot(
-        runtime, root, context_name
+    runtime.status_snapshot = lambda **options: runtime_status_snapshot(
+        runtime, root, context_name, **options
     )
 
     def collect():

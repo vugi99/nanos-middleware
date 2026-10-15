@@ -1,0 +1,84 @@
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+repo = Path('/home/alexa/nanos/paserver/nanos-middleware')
+sys.path[:0] = [str(repo / 'scripts/tests'), str(repo / 'scripts'), str(repo)]
+import runtime_e2e
+import session_handoff
+from nanos_middleware import Runtime, RuntimeContext
+
+operator = Path('/home/alexa/nanos/paserver')
+output = operator / '.logs/handoff-issues-50-51-20261015-repeat'
+output.mkdir(exist_ok=False)
+root, port, _ = runtime_e2e.stage(operator, output)
+request_path = root / 'requests.jsonl'
+response_path = root / 'responses.jsonl'
+bridge = operator / '.logs/windows-host'
+owner_log = (output / 'owner.log').open('w')
+command = [sys.executable, str(repo / 'scripts/runner.py'), '--workspace', str(root), '--host-dir', str(bridge), 'session', '--handoff', '--request-file', str(request_path), '--response-file', str(response_path)]
+owner = subprocess.Popen(command, stdout=owner_log, stderr=subprocess.STDOUT)
+report = {'status': 'running', 'checks': []}
+runtime = Runtime(RuntimeContext(root, root / '.logs/standalone', windows_host_dir=bridge))
+def run(*argv):
+    began = time.monotonic()
+    reply = session_handoff.request(root, 'standalone', list(argv), timeout=210, worker_timeout=200)
+    report['checks'].append({'argv': argv, 'seconds': time.monotonic() - began, 'reply': reply})
+    (output / 'report.json').write_text(json.dumps(report, indent=2))
+    print(argv, reply['exit_code'], flush=True)
+    if reply['exit_code']:
+        raise AssertionError(reply)
+    return reply
+try:
+    deadline = time.monotonic() + 15
+    while not (root / '.logs/standalone/session_route.json').exists():
+        if owner.poll() is not None or time.monotonic() > deadline:
+            raise RuntimeError('owner startup failed')
+        time.sleep(.05)
+    run('server', 'start', '--offline', '--port', str(port), '--timeout', '600')
+    run('signals', 'wait', '--server-ready', '--timeout', '120')
+    run('client', 'start', '--light', '--timeout', '600')
+    run('signals', 'wait', '--client-ready', '--timeout', '120')
+    before = runtime.recorded_clients()
+    status = json.loads(run('status')['output'])
+    assert status['clients']['inspection'] == 'skipped'
+    assert status['clients']['processes'][0]['state'] == 'UNVERIFIED'
+    run('server', 'stop')
+    assert runtime.owned_server() is None
+    reply = run('client', 'status')
+    assert 'Status: alive' in reply['output'], reply
+    assert [r['run_id'] for r in runtime.recorded_clients()] == [r['run_id'] for r in before]
+    run('client', 'stop', '--pid', str(before[0]['pid']))
+    assert not runtime.recorded_clients()
+    reply = run('client', 'status')
+    assert 'No owned standalone clients' in reply['output'], reply
+    run('session-close')
+    owner.wait(timeout=15)
+    report['status'] = 'passed'
+except Exception as exc:
+    report['status'] = 'failed'
+    report['error'] = str(exc)
+finally:
+    report['cleanup'] = []
+    for name, operation in [('clients', runtime.stop_clients), ('server', runtime.stop_server)]:
+        try:
+            operation()
+            report['cleanup'].append({'name': name, 'ok': True})
+        except Exception as exc:
+            report['cleanup'].append({'name': name, 'ok': False, 'error': str(exc)})
+            report['status'] = 'failed'
+    if owner.poll() is None:
+        try:
+            session_handoff.request(root, 'standalone', ['session-close'], timeout=20)
+            owner.wait(timeout=15)
+        except Exception:
+            owner.terminate()
+            owner.wait(timeout=15)
+    owner_log.close()
+    (output / 'report.json').write_text(json.dumps(report, indent=2))
+    print(report['status'], output / 'report.json', flush=True)
+sys.exit(0 if report['status'] == 'passed' else 1)

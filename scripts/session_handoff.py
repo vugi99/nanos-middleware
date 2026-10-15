@@ -71,6 +71,40 @@ def _runtime_record(state_dir):
     return record
 
 
+def client_bindings(state_dir, workspace, route_owner):
+    """Bind saved client runs to this context without inspecting process trees."""
+    path = Path(state_dir) / "runtime_clients.json"
+    try:
+        records = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        records = []
+    except (OSError, ValueError) as exc:
+        raise ValueError("HANDOFF_REFUSED: client records are unreadable; state was preserved") from exc
+    if not isinstance(records, list):
+        raise ValueError("HANDOFF_REFUSED: invalid client records")
+    bindings = []
+    for record in records:
+        if (
+            not isinstance(record, dict)
+            or record.get("kind") != "client"
+            or record.get("root") != str(Path(workspace).resolve())
+            or record.get("context") != str(Path(state_dir).resolve())
+            or not isinstance(record.get("run_id"), str)
+            or not record.get("run_id")
+            or not isinstance(record.get("owner"), dict)
+            or not (record.get("identity") or record.get("processes"))
+        ):
+            raise ValueError("HANDOFF_REFUSED: client record lacks verifiable context ownership")
+        owner = record["owner"]
+        if any(
+            owner.get(key) != route_owner.get(key)
+            for key in ("pid_namespace", "network_namespace", "boot_id")
+        ):
+            raise ValueError("HANDOFF_REFUSED: client route belongs to a different owner context")
+        bindings.append({"run_id": record["run_id"], "owner": owner})
+    return bindings
+
+
 def request(workspace, context, argv, *, timeout=190, worker_timeout=180):
     if (
         not isinstance(argv, list)
@@ -90,14 +124,16 @@ def request(workspace, context, argv, *, timeout=190, worker_timeout=180):
     state_dir = context_directory(workspace, context).resolve()
     route = load_route(state_dir / "session_route.json", workspace, context)
     record = _runtime_record(state_dir)
+    allow_clients = record is None and argv[:2] in (["client", "status"], ["client", "stop"])
+    clients = client_bindings(state_dir, workspace, route["owner"]) if allow_clients else None
     allow_start = record is None and argv[:2] == ["server", "start"]
     allow_close = argv == ["session-close"]
     allow_idle = record is None and argv in (["status"], ["server", "status"])
-    if record is None and not (allow_start or allow_close or allow_idle):
+    if record is None and not (allow_start or allow_close or allow_idle or allow_clients):
         raise RuntimeError(
             "No recorded runtime and no supported owner handoff is available"
         )
-    if record is not None:
+    if record is not None and not allow_clients:
         if record.get("owner", {}).get("pid_namespace") != route["owner"].get(
             "pid_namespace"
         ):
@@ -124,6 +160,7 @@ def request(workspace, context, argv, *, timeout=190, worker_timeout=180):
         "allow_start": allow_start,
         "allow_close": allow_close,
         "allow_idle": allow_idle,
+        "clients": clients,
     }
     payload = (
         json.dumps(

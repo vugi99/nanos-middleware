@@ -1,0 +1,224 @@
+{
+  "status": "passed",
+  "checks": [
+    {
+      "name": "Windows process inspection responds",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "client installation compatible",
+      "ok": true,
+      "detail": {
+        "server": {
+          "path": "/home/alexa/nanos/paserver/NanosWorldServer",
+          "status": "unknown",
+          "version": null,
+          "source": "engine_build_literal",
+          "checked_at": 1792082965.6154482,
+          "identity": {
+            "inode": 12593,
+            "size": 32195504,
+            "mtime_ns": 1792007970102486590,
+            "ctime_ns": 1792007971465587096
+          },
+          "detail": "Unrecognized or ambiguous engine build metadata"
+        },
+        "client": {
+          "path": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\nanos-world\\NanosWorld\\Binaries\\Win64\\NanosWorld-Win64-Shipping.exe",
+          "status": "known",
+          "version": "1.160.0",
+          "source": "engine_build_literal",
+          "checked_at": 1792082965.8100467,
+          "identity": {
+            "inode": 12947848928982095,
+            "size": 182304768,
+            "mtime_ns": 1792007892031149800,
+            "ctime_ns": 1792007898035581600
+          },
+          "launcher": {
+            "path": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\nanos-world\\NanosWorld.exe",
+            "status": "unknown",
+            "version": null,
+            "source": "engine_build_literal",
+            "checked_at": 1792082966.7146895,
+            "identity": {
+              "inode": 1970324837049646,
+              "size": 286208,
+              "mtime_ns": 1775130560776077800,
+              "ctime_ns": 1791974598342602300
+            },
+            "detail": "Unrecognized or ambiguous engine build metadata"
+          }
+        },
+        "status": "unknown",
+        "policy": "allow_unknown",
+        "comparison": "conservative_exact_engine_build",
+        "allowed": true
+      }
+    },
+    {
+      "name": "real server ready",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "authenticated server IPC",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "real client connected and ready",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "lua_run shared source round trip",
+      "ok": true,
+      "detail": {
+        "cursor": {
+          "run_id": "aa4e6674a59adc4599f9f8e0",
+          "inode": 366789,
+          "offset": 3367
+        },
+        "output": "2026-10-15 18:50:03    INFO  CONSOLE: 'middleware_command 7b226964223a226339303663653832666162323436383638646533616133653663326561663861222c22636f6d6d616e64223a226c75615f72756e222c2261726773223a5b2272657475726e205061636b6167652e52657175697265285c225368617265642f50726f62652e6c75615c2229225d2c227061636b616765223a226c6976652d70726f6265227d'.\n2026-10-15 18:50:03  SCRIPT  [middleware] COMMAND_BEGIN c906ce82fab246868de3aa3e6c2eaf8a lua_run\n2026-10-15 18:50:03  SCRIPT  [middleware] [lua_run] Executing: return Package.Require(\"Shared/Probe.lua\")\n2026-10-15 18:50:03  SCRIPT  [middleware] [lua_run] Result: live-shared-77476cedec5c4e9ea1611bd58db85767\n2026-10-15 18:50:03  SCRIPT  [middleware] COMMAND_END c906ce82fab246868de3aa3e6c2eaf8a {\"command\":\"lua_run\",\"id\":\"c906ce82fab246868de3aa3e6c2eaf8a\",\"ok\":true,\"output\":\"[lua_run] Executing: return Package.Require(\\\"Shared/Probe.lua\\\")\\n[lua_run] Result: live-shared-77476cedec5c4e9ea1611bd58db85767\",\"status\":\"completed\",\"truncated\":false}\n2026-10-15 18:50:03  SCRIPT  [middleware] Heartbeat: Voltaism (ID: 1) age=0.6\n",
+        "status": "completed",
+        "report": {
+          "command": "lua_run",
+          "id": "c906ce82fab246868de3aa3e6c2eaf8a",
+          "ok": true,
+          "output": "[lua_run] Executing: return Package.Require(\"Shared/Probe.lua\")\n[lua_run] Result: live-shared-77476cedec5c4e9ea1611bd58db85767",
+          "status": "completed",
+          "truncated": false
+        }
+      }
+    },
+    {
+      "name": "client_lua_run all shared source round trip",
+      "ok": true,
+      "detail": {
+        "cursor": {
+          "run_id": "aa4e6674a59adc4599f9f8e0",
+          "inode": 366789,
+          "offset": 4433
+        },
+        "output": "2026-10-15 18:50:03    INFO  CONSOLE: 'middleware_command 7b226964223a226165353562353063353532653966343562666431376563383361383962333635222c22636f6d6d616e64223a22636c69656e745f6c75615f72756e222c2261726773223a5b22616c6c222c2272657475726e205061636b6167652e52657175697265285c225368617265642f50726f62652e6c75615c2229225d2c227061636b616765223a226c6976652d70726f6265227d'.\n2026-10-15 18:50:03  SCRIPT  [middleware] COMMAND_BEGIN ae55b50c552e9f45bfd17ec83a89b365 client_lua_run\n2026-10-15 18:50:03  SCRIPT  [middleware] ClientLuaResult ae55b50c552e9f45bfd17ec83a89b365 player=1 ok=true {\"output\":\"live-shared-77476cedec5c4e9ea1611bd58db85767\"}\n2026-10-15 18:50:03  SCRIPT  [middleware] COMMAND_END ae55b50c552e9f45bfd17ec83a89b365 {\"clients\":[{\"ok\":true,\"output\":\"live-shared-77476cedec5c4e9ea1611bd58db85767\",\"player\":1}],\"command\":\"client_lua_run\",\"id\":\"ae55b50c552e9f45bfd17ec83a89b365\",\"ok\":true,\"output\":\"\",\"status\":\"completed\",\"truncated\":false}\n",
+        "status": "completed",
+        "report": {
+          "clients": [
+            {
+              "ok": true,
+              "output": "live-shared-77476cedec5c4e9ea1611bd58db85767",
+              "player": 1
+            }
+          ],
+          "command": "client_lua_run",
+          "id": "ae55b50c552e9f45bfd17ec83a89b365",
+          "ok": true,
+          "output": "",
+          "status": "completed",
+          "truncated": false
+        }
+      }
+    },
+    {
+      "name": "missing client target returns current roster",
+      "ok": true,
+      "detail": {
+        "cursor": {
+          "run_id": "aa4e6674a59adc4599f9f8e0",
+          "inode": 366789,
+          "offset": 5378
+        },
+        "output": "Player ID 2147483647 not found. Connected players: 1: Voltaism",
+        "status": "failed",
+        "report": {
+          "id": "f266a6cc2eb36c103a60842951d62418",
+          "command": "client_lua_run",
+          "ok": false,
+          "status": "failed",
+          "code": "PLAYER_NOT_CONNECTED",
+          "error": "Player ID 2147483647 not found. Connected players: 1: Voltaism"
+        }
+      }
+    },
+    {
+      "name": "deferred marker waits for emitted output",
+      "ok": true,
+      "detail": {
+        "cursor": {
+          "run_id": "aa4e6674a59adc4599f9f8e0",
+          "inode": 366789,
+          "offset": 6166
+        },
+        "output": "2026-10-15 18:50:03    INFO  CONSOLE: 'middleware_command 7b226964223a223531643831653139336336626365616337373332626333333565356639396464222c22636f6d6d616e64223a226c75615f72756e222c2261726773223a5b2254696d65722e53657454696d656f75742866756e6374696f6e282920436f6e736f6c652e4c6f67285c2264656665727265642d6c6976652d36356465663337336663623034386463616137343533323632363931313939315c222920656e642c2033303029225d7d'.\n2026-10-15 18:50:03  SCRIPT  [middleware] COMMAND_BEGIN 51d81e193c6bceac7732bc335e5f99dd lua_run\n2026-10-15 18:50:03  SCRIPT  [middleware] [lua_run] Executing: Timer.SetTimeout(function() Console.Log(\"deferred-live-65def373fcb048dcaa74532626911991\") end, 300)\n2026-10-15 18:50:03  SCRIPT  [middleware] [lua_run] Result: OK (No return value)\n2026-10-15 18:50:03  SCRIPT  [middleware] COMMAND_END 51d81e193c6bceac7732bc335e5f99dd {\"command\":\"lua_run\",\"id\":\"51d81e193c6bceac7732bc335e5f99dd\",\"ok\":true,\"output\":\"[lua_run] Executing: Timer.SetTimeout(function() Console.Log(\\\"deferred-live-65def373fcb048dcaa74532626911991\\\") end, 300)\\n[lua_run] Result: OK (No return value)\",\"status\":\"completed\",\"truncated\":false}\n2026-10-15 18:50:04  SCRIPT  [middleware] deferred-live-65def373fcb048dcaa74532626911991\n",
+        "status": "completed",
+        "report": {
+          "command": "lua_run",
+          "id": "51d81e193c6bceac7732bc335e5f99dd",
+          "ok": true,
+          "output": "[lua_run] Executing: Timer.SetTimeout(function() Console.Log(\"deferred-live-65def373fcb048dcaa74532626911991\") end, 300)\n[lua_run] Result: OK (No return value)",
+          "status": "completed",
+          "truncated": false
+        }
+      }
+    },
+    {
+      "name": "middleware server/client suites",
+      "ok": true,
+      "detail": {
+        "cursor": {
+          "run_id": "aa4e6674a59adc4599f9f8e0",
+          "inode": 366789,
+          "offset": 7377
+        },
+        "output": "2026-10-15 18:50:04    INFO  CONSOLE: 'collider ptest middleware'.\n2026-10-15 18:50:04  SCRIPT  [collider] PTEST_SESSION_START id=middleware-1792083004-1 selector=middleware\n2026-10-15 18:50:04  SCRIPT  [collider] === Collider Testing Session Started: middleware ===\n2026-10-15 18:50:04  S_WARN  [collider] Package 'middleware' has no exported test environment; running 'Packages/middleware/Server/Tests/ClientLoadErrorTests.lua' in global-only scope.\n\t- [1] [collider/Shared/Async.lua]:109: in field 'ContinueSession'\n\t- [2] [collider/Shared/Async.lua]:152: in function <[string \"collider/Shared/Async.lua\"]:142>\n\t- [3] [collider/Server/Runner.lua]:767: in field 'RunFiles'\n\t- [4] [collider/Server/Runner.lua]:1792: in field 'RunPackageTests'\n\t- [5] [collider/Server/Runner.lua]:2077: in function <[string \"collider/Server/Runner.lua\"]:2065>\n\t- [6] [collider/Shared/Command.lua]:188: in field 'Handle'\n\t- [7] [collider/Server/Index.lua]:49: in function <[string \"collider/Server/Index.lua\"]:48>\n2026-10-15 18:50:04  SCRIPT  [collider] Running test file: middleware/Server/Tests/ClientLoadErrorTests.lua\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware.Diagnostics.ShouldForwardLogType\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m forwards Error, ScriptingError and Fatal\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m does NOT forward Display, Warning, Debug or Verbose\t\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware.Diagnostics.ShouldForwardErrorNow\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m allows the first report immediately\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m blocks reports inside the cooldown window\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m allows reports after the cooldown elapsed\t\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware.Diagnostics.GetErrorConfig\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m exposes the rate-limit bounds\t\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware.Diagnostics.FormatClientLoadError (legacy compatibility)\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m uses neutral runtime error label instead of load error\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m truncates over-long messages\t\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware.Diagnostics.FormatClientError\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m formats a normal runtime error with neutral label and metadata\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m formats an expected error with expected diagnostic label\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m appends truncated marker when entry is truncated\t\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware.Diagnostics.ValidateClientErrorEnvelope\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m validates a compliant envelope and entries\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m rejects an envelope with invalid version or missing fields\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m rejects entries with unrecognized severity, unknown origin, or oversize context\t\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware forwarded error bounds\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m rejects oversized error text at the server boundary\t\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware.Diagnostics.BuildClientErrorBatch\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m keeps every long entry nonempty and within the 2000-byte aggregate\t\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware.Diagnostics.ValidateClientErrorEnvelope strict schema\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m rejects non-finite timestamps and sequence values\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m rejects unknown and nested envelope or entry fields and nonboolean flags\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m rejects sparse and keyed entry arrays\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m enforces the aggregate budget while accepting its exact boundary\t\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware legacy client error routes\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m subscribes the original AgentTools route to the legacy adapter\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m accepts only bounded strings and shares throttling across original and middleware events\t\n2026-10-15 18:50:04  S_WARN  [collider] Package 'middleware' has no exported test environment; running 'Packages/middleware/Server/Tests/CommandOutputTests.lua' in global-only scope.\n\t- [1] [collider/Shared/Async.lua]:109: in field 'ContinueSession'\n\t- [2] [collider/Shared/Async.lua]:152: in function <[string \"collider/Shared/Async.lua\"]:142>\n\t- [3] [collider/Server/Runner.lua]:767: in field 'RunFiles'\n\t- [4] [collider/Server/Runner.lua]:1792: in field 'RunPackageTests'\n\t- [5] [collider/Server/Runner.lua]:2077: in function <[string \"collider/Server/Runner.lua\"]:2065>\n\t- [6] [collider/Shared/Command.lua]:188: in field 'Handle'\n\t- [7] [collider/Server/Index.lua]:49: in function <[string \"collider/Server/Index.lua\"]:48>\n2026-10-15 18:50:04  SCRIPT  [collider] Running test file: middleware/Server/Tests/CommandOutputTests.lua\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware.Diagnostics.HandleLuaRun\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m logs the Executing line and dumps multi-value results\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m reports a syntax error line for invalid code\t\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware.Diagnostics.HandleDumpTable\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m dumps a table expression with its keys\t\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware.Diagnostics.HandleListPlayers\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m prints a header and one row per player\t\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware.Diagnostics.HandleClientLuaRun\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m lists connected players when the target ID is not found\t\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware.Diagnostics.HandleServerStats\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m prints the server stats header\t\n2026-10-15 18:50:04  S_WARN  [collider] Package 'middleware' has no exported test environment; running 'Packages/middleware/Server/Tests/EvalTests.lua' in global-only scope.\n\t- [1] [collider/Shared/Async.lua]:109: in field 'ContinueSession'\n\t- [2] [collider/Shared/Async.lua]:152: in function <[string \"collider/Shared/Async.lua\"]:142>\n\t- [3] [collider/Server/Runner.lua]:767: in field 'RunFiles'\n\t- [4] [collider/Server/Runner.lua]:1792: in field 'RunPackageTests'\n\t- [5] [collider/Server/Runner.lua]:2077: in function <[string \"collider/Server/Runner.lua\"]:2065>\n\t- [6] [collider/Shared/Command.lua]:188: in field 'Handle'\n\t- [7] [collider/Server/Index.lua]:49: in function <[string \"collider/Server/Index.lua\"]:48>\n2026-10-15 18:50:04  SCRIPT  [collider] Running test file: middleware/Server/Tests/EvalTests.lua\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware.Diagnostics.EvalSnippet\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m rejects an empty code string\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m reports syntax errors with the Syntax Error prefix\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m reports runtime errors with the Runtime Error prefix\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m returns a packed single value\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m packs multiple return values\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m preserves nil holes via table.pack\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m packs zero return values\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m returns tables by value\t\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware evaluation loader compatibility\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m accepts raw chunks and preserves handled loader failures\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m keeps Package assignment local to the snippet\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m evaluates globals and relative loaders in a selected package\t\n2026-10-15 18:50:04  SCRIPT  [middleware] COMMAND_BEGIN 0000000000000001000000005b1a5c8f lua_run\n2026-10-15 18:50:04  SCRIPT  [middleware] [lua_run] Executing: return 1\n2026-10-15 18:50:04   S_ERR  [middleware] [lua_run] Failed: Package is not loaded or has no valid environment export: middleware-eval-nonexistent-package\n\t- [1] [collider/Shared/Async.lua]:109: in field 'ContinueSession'\n\t- [2] [collider/Shared/Async.lua]:152: in function <[string \"collider/Shared/Async.lua\"]:142>\n\t- [3] [collider/Server/Runner.lua]:767: in field 'RunFiles'\n\t- [4] [collider/Server/Runner.lua]:1792: in field 'RunPackageTests'\n\t- [5] [collider/Server/Runner.lua]:2077: in function <[string \"collider/Server/Runner.lua\"]:2065>\n\t- [6] [collider/Shared/Command.lua]:188: in field 'Handle'\n\t- [7] [collider/Server/Index.lua]:49: in function <[string \"collider/Server/Index.lua\"]:48>\n2026-10-15 18:50:04  SCRIPT  [middleware] COMMAND_END 0000000000000001000000005b1a5c8f {\"code\":\"PACKAGE_NOT_LOADED\",\"command\":\"lua_run\",\"error\":\"[lua_run] Failed: Package is not loaded or has no valid environment export: middleware-eval-nonexistent-package\",\"id\":\"0000000000000001000000005b1a5c8f\",\"ok\":false,\"output\":\"[lua_run] Executing: return 1\\n[lua_run] Failed: Package is not loaded or has no valid environment export: middleware-eval-nonexistent-package\",\"status\":\"failed\",\"truncated\":false}\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m returns a structured failure when the selected package is absent\t\n2026-10-15 18:50:04  S_WARN  [collider] Package 'middleware' has no exported test environment; running 'Packages/middleware/Server/Tests/FailureReportTests.lua' in global-only scope.\n\t- [1] [collider/Shared/Async.lua]:109: in field 'ContinueSession'\n\t- [2] [collider/Shared/Async.lua]:152: in function <[string \"collider/Shared/Async.lua\"]:142>\n\t- [3] [collider/Server/Runner.lua]:767: in field 'RunFiles'\n\t- [4] [collider/Server/Runner.lua]:1792: in field 'RunPackageTests'\n\t- [5] [collider/Server/Runner.lua]:2077: in function <[string \"collider/Server/Runner.lua\"]:2065>\n\t- [6] [collider/Shared/Command.lua]:188: in field 'Handle'\n\t- [7] [collider/Server/Index.lua]:49: in function <[string \"collider/Server/Index.lua\"]:48>\n2026-10-15 18:50:04  SCRIPT  [collider] Running test file: middleware/Server/Tests/FailureReportTests.lua\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware correlated evaluation failures\t\n2026-10-15 18:50:04  SCRIPT  [middleware] COMMAND_BEGIN aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa lua_run\n2026-10-15 18:50:04  SCRIPT  [middleware] [lua_run] Executing: return )\n2026-10-15 18:50:04   S_ERR  [middleware] [lua_run] Failed: Syntax Error: [string \"lua_run\"]:1: unexpected symbol near ')'\n\t- [1] [collider/Shared/Async.lua]:109: in field 'ContinueSession'\n\t- [2] [collider/Shared/Async.lua]:152: in function <[string \"collider/Shared/Async.lua\"]:142>\n\t- [3] [collider/Server/Runner.lua]:767: in field 'RunFiles'\n\t- [4] [collider/Server/Runner.lua]:1792: in field 'RunPackageTests'\n\t- [5] [collider/Server/Runner.lua]:2077: in function <[string \"collider/Server/Runner.lua\"]:2065>\n\t- [6] [collider/Shared/Command.lua]:188: in field 'Handle'\n\t- [7] [collider/Server/Index.lua]:49: in function <[string \"collider/Server/Index.lua\"]:48>\n2026-10-15 18:50:04  SCRIPT  [middleware] COMMAND_END aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa {\"code\":\"LUA_COMPILE_ERROR\",\"command\":\"lua_run\",\"error\":\"[lua_run] Failed: Syntax Error: [string \\\"lua_run\\\"]:1: unexpected symbol near ')'\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"ok\":false,\"output\":\"[lua_run] Executing: return )\\n[lua_run] Failed: Syntax Error: [string \\\"lua_run\\\"]:1: unexpected symbol near ')'\",\"status\":\"failed\",\"truncated\":false}\n2026-10-15 18:50:04  SCRIPT  [middleware] COMMAND_BEGIN bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb lua_run\n2026-10-15 18:50:04  SCRIPT  [middleware] [lua_run] Executing: error('owned failure')\n2026-10-15 18:50:04   S_ERR  [middleware] [lua_run] Failed: Runtime Error: [string \"lua_run\"]:1: owned failure\nstack traceback:\n\t[C]: in function 'error'\n\t[string \"lua_run\"]:1: in upvalue 'chunk'\n\t[string \"middleware/Shared/Diagnostics.lua\"]:747: in function <[string \"middleware/Shared/Diagnostics.lua\"]:746>\n\t[C]: in function 'xpcall'\n\t[string \"middleware/Shared/Diagnostics.lua\"]:746: in field 'EvalSnippet'\n\t[string \"middleware/Server/Diagnostics.lua\"]:10: in upvalue 'EvalLuaSnippet'\n\t[string \"middleware/Server/Diagnostics.lua\"]:39: in local 'handler'\n\t[string \"middleware/Shared/Commands.lua\"]:131: in function <[string \"middleware/Shared/Commands.lua\"]:121>\n\t[C]: in function 'xpcall'\n\t[string \"middleware/Shared/Commands.lua\"]:133: in field 'RunCommand'\n\t...\t(skipping 5 levels)\n\t[string \"collider/Shared/lust_extended.lua\"]:120: in field 'describe'\n\t[string \"middleware/Server/Tests/FailureReportTests.lu...\"]:4: in function <[string \"middleware/Server/Tests/FailureReportTests.lu...\"]:1>\n\t(...tail calls...)\n\t[C]: in function 'xpcall'\n\t[string \"collider/Shared/Sandbox.lua\"]:581: in field 'Run'\n\t[string \"collider/Shared/Sandbox.lua\"]:682: in function <[string \"collider/Shared/Sandbox.lua\"]:681>\n\t[C]: in function 'xpcall'\n\t[string \"collider/Shared/Sandbox.lua\"]:681: in function <[string \"collider/Shared/Sandbox.lua\"]:603>\n\t(...tail calls...)\n\t[string \"collider/Server/Runner.lua\"]:702: in function <[string \"collider/Server/Runner.lua\"]:628>\n\t[C]: in function 'xpcall'\n\t[string \"collider/Server/Runner.lua\"]:628: in upvalue 'body'\n\t[string \"collider/Shared/Async.lua\"]:167: in function <[string \"collider/Shared/Async.lua\"]:166>\n\t- [1] [collider/Shared/Async.lua]:109: in field 'ContinueSession'\n\t- [2] [collider/Shared/Async.lua]:152: in function <[string \"collider/Shared/Async.lua\"]:142>\n\t- [3] [collider/Server/Runner.lua]:767: in field 'RunFiles'\n\t- [4] [collider/Server/Runner.lua]:1792: in field 'RunPackageTests'\n\t- [5] [collider/Server/Runner.lua]:2077: in function <[string \"collider/Server/Runner.lua\"]:2065>\n\t- [6] [collider/Shared/Command.lua]:188: in field 'Handle'\n\t- [7] [collider/Server/Index.lua]:49: in function <[string \"collider/Server/Index.lua\"]:48>\n2026-10-15 18:50:04  SCRIPT  [middleware] COMMAND_END bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb {\"code\":\"LUA_RUNTIME_ERROR\",\"command\":\"lua_run\",\"error\":\"[lua_run] Failed: Runtime Error: [string \\\"lua_run\\\"]:1: owned failure\\nstack traceback:\\n\\t[C]: in function 'error'\\n\\t[string \\\"lua_run\\\"]:1: in upvalue 'chunk'\\n\\t[string \\\"middleware/Shared/Diagnostics.lua\\\"]:747: in function <[string \\\"middleware/Shared/Diagnostics.lua\\\"]:746>\\n\\t[C]: in function 'xpcall'\\n\\t[string \\\"middleware/Shared/Diagnostics.lua\\\"]:746: in field 'EvalSnippet'\\n\\t[string \\\"middleware/Server/Diagnostics.lua\\\"]:10: in upvalue 'EvalLuaSnippet'\\n\\t[string \\\"middleware/Server/Diagnostics.lua\\\"]:39: in local 'handler'\\n\\t[string \\\"middleware/Shared/Commands.lua\\\"]:131: in function <[string \\\"middleware/Shared/Commands.lua\\\"]:121>\\n\\t[C]: in function 'xpcall'\\n\\t[string \\\"middleware/Shared/Commands.lua\\\"]:133: in field 'RunCommand'\\n\\t...\\t(skipping 5 levels)\\n\\t[string \\\"collider/Shared/lust_extended.lua\\\"]:120: in field 'describe'\\n\\t[string \\\"middleware/Server/Tests/FailureReportTests.lu...\\\"]:4: in function <[string \\\"middleware/Server/Tests/FailureReportTests.lu...\\\"]:1>\\n\\t(...tail calls...)\\n\\t[C]: in function 'xpcall'\\n\\t[string \\\"collider/S\",\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"ok\":false,\"output\":\"[lua_run] Executing: error('owned failure')\\n[lua_run] Failed: Runtime Error: [string \\\"lua_run\\\"]:1: owned failure\\nstack traceback:\\n\\t[C]: in function 'error'\\n\\t[string \\\"lua_run\\\"]:1: in upvalue 'chunk'\\n\\t[string \\\"middleware/Shared/Diagnostics.lua\\\"]:747: in function <[string \\\"middleware/Shared/Diagnostics.lua\\\"]:746>\\n\\t[C]: in function 'xpcall'\\n\\t[string \\\"middleware/Shared/Diagnostics.lua\\\"]:746: in field 'EvalSnippet'\\n\\t[string \\\"middleware/Server/Diagnostics.lua\\\"]:10: in upvalue 'EvalLuaSnippet'\\n\\t[string \\\"middleware/Server/Diagnostics.lua\\\"]:39: in local 'handler'\\n\\t[string \\\"middleware/Shared/Commands.lua\\\"]:131: in function <[string \\\"middleware/Shared/Commands.lua\\\"]:121>\\n\\t[C]: in function 'xpcall'\\n\\t[string \\\"middleware/Shared/Commands.lua\\\"]:133: in field 'RunCommand'\\n\\t...\\t(skipping 5 levels)\\n\\t[string \\\"collider/Shared/lust_extended.lua\\\"]:120: in field 'describe'\\n\\t[string \\\"middleware/Server/Tests/FailureReportTests.lu...\\\"]:4: in function <[string \\\"middleware/Server/Tests/FailureReportTests.lu...\\\"]:1>\\n\\t(...tail calls...)\\n\\t[C]: in function 'xpcall'\\n\\t[string \\\"collider/Shared/Sandbox.lua\\\"]:581: in field 'Run'\\n\\t[string \\\"collider/Shared/Sandbox.lua\\\"]:682: in function <[string \\\"collider/Shared/Sandbox.lua\\\"]:681>\\n\\t[C]: in function 'xpcall'\\n\\t[string \\\"collider/Shared/Sandbox.lua\\\"]:681: in function <[string \\\"collider/Shared/Sandbox.lua\\\"]:603>\\n\\t(...tail calls...)\\n\\t[string \\\"collider/Server/Runner.lua\\\"]:702: in function <[string \\\"collider/Server/Runner.lua\\\"]:628>\\n\\t[C]: in function 'xpcall'\\n\\t[string \\\"collider/Server/Runner.lua\\\"]:628: in upvalue 'body'\\n\\t[string \\\"collider/Shared/Async.lua\\\"]:167: in function <[string \\\"collider/Shared/Async.lua\\\"]:166>\",\"status\":\"failed\",\"truncated\":false}\n2026-10-15 18:50:04  SCRIPT  [middleware] COMMAND_BEGIN cccccccccccccccccccccccccccccccc lua_run\n2026-10-15 18:50:04  SCRIPT  [middleware] [lua_run] Executing: return 7\n2026-10-15 18:50:04  SCRIPT  [middleware] [lua_run] Result: 7\n2026-10-15 18:50:04  SCRIPT  [middleware] COMMAND_END cccccccccccccccccccccccccccccccc {\"command\":\"lua_run\",\"id\":\"cccccccccccccccccccccccccccccccc\",\"ok\":true,\"output\":\"[lua_run] Executing: return 7\\n[lua_run] Result: 7\",\"status\":\"completed\",\"truncated\":false}\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m distinguishes compile and runtime failures and restores report scope\t\n2026-10-15 18:50:04  S_WARN  [collider] Package 'middleware' has no exported test environment; running 'Packages/middleware/Server/Tests/GetPairsTests.lua' in global-only scope.\n\t- [1] [collider/Shared/Async.lua]:109: in field 'ContinueSession'\n\t- [2] [collider/Shared/Async.lua]:152: in function <[string \"collider/Shared/Async.lua\"]:142>\n\t- [3] [collider/Server/Runner.lua]:767: in field 'RunFiles'\n\t- [4] [collider/Server/Runner.lua]:1792: in field 'RunPackageTests'\n\t- [5] [collider/Server/Runner.lua]:2077: in function <[string \"collider/Server/Runner.lua\"]:2065>\n\t- [6] [collider/Shared/Command.lua]:188: in field 'Handle'\n\t- [7] [collider/Server/Index.lua]:49: in function <[string \"collider/Server/Index.lua\"]:48>\n2026-10-15 18:50:04  SCRIPT  [collider] Running test file: middleware/Server/Tests/GetPairsTests.lua\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware.Diagnostics.FindPlayerById\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m finds a player by ID in a regular array table\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m returns nil when the ID is absent\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m iterates a proxy-like table (no array part + __len) and still finds the entry\t\n2026-10-15 18:50:04  S_WARN  [collider] Package 'middleware' has no exported test environment; running 'Packages/middleware/Server/Tests/ListPackagesTests.lua' in global-only scope.\n\t- [1] [collider/Shared/Async.lua]:109: in field 'ContinueSession'\n\t- [2] [collider/Shared/Async.lua]:152: in function <[string \"collider/Shared/Async.lua\"]:142>\n\t- [3] [collider/Server/Runner.lua]:767: in field 'RunFiles'\n\t- [4] [collider/Server/Runner.lua]:1792: in field 'RunPackageTests'\n\t- [5] [collider/Server/Runner.lua]:2077: in function <[string \"collider/Server/Runner.lua\"]:2065>\n\t- [6] [collider/Shared/Command.lua]:188: in field 'Handle'\n\t- [7] [collider/Server/Index.lua]:49: in function <[string \"collider/Server/Index.lua\"]:48>\n2026-10-15 18:50:04  SCRIPT  [collider] Running test file: middleware/Server/Tests/ListPackagesTests.lua\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware.Diagnostics.FormatPackageList\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m formats empty loaded list\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m formats empty installed list\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m maps all 5 known package types and unknown type\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m omits title suffix when title equals name\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m falls back to Unknown for nil or empty metadata\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m formats installed packages with loaded and unloaded statuses\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m sorts packages alphabetically without mutating the caller array\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m safely handles metadata containing percent signs\t\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware.Diagnostics.HandleListPackages\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m defaults to loaded mode and queries only loaded packages\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m handles explicit 'loaded' mode\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m handles 'all' and '--all' querying all packages and resolving status\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m bypasses query when packages override is supplied\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m reports error on invalid mode without querying\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m reports error on extra console arguments without querying\t\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware.Diagnostics.InitPackageTypeNames\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m warns when enum table is nil or empty\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m populates dynamically from custom enum table and ignores negative/non-numeric values\t\n2026-10-15 18:50:04  S_WARN  [collider] Package 'middleware' has no exported test environment; running 'Packages/middleware/Server/Tests/RequestTests.lua' in global-only scope.\n\t- [1] [collider/Shared/Async.lua]:109: in field 'ContinueSession'\n\t- [2] [collider/Shared/Async.lua]:152: in function <[string \"collider/Shared/Async.lua\"]:142>\n\t- [3] [collider/Server/Runner.lua]:767: in field 'RunFiles'\n\t- [4] [collider/Server/Runner.lua]:1792: in field 'RunPackageTests'\n\t- [5] [collider/Server/Runner.lua]:2077: in function <[string \"collider/Server/Runner.lua\"]:2065>\n\t- [6] [collider/Shared/Command.lua]:188: in field 'Handle'\n\t- [7] [collider/Server/Index.lua]:49: in function <[string \"collider/Server/Index.lua\"]:48>\n2026-10-15 18:50:04  SCRIPT  [collider] Running test file: middleware/Server/Tests/RequestTests.lua\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware request validation\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m accepts unsigned WebUI instance IDs\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m rejects command injection and malformed hex\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m rejects unbounded expression and unknown action\t\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware build reply cohorts\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m cannot substitute another player or duplicate a reply\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m a successful player cannot mask another player's mismatch\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m rejects malformed player cohorts and hash-bearing client challenges\t\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware readiness bounds\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m throttles repeated Hello challenges\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m deduplicates Ready and rejects stale sessions\t\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware build verification validation\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m requires bounded canonical package names and content hashes\t\n2026-10-15 18:50:04  S_WARN  [collider] Package 'middleware' has no exported test environment; running 'Packages/middleware/Server/Tests/ReturnValuesTests.lua' in global-only scope.\n\t- [1] [collider/Shared/Async.lua]:109: in field 'ContinueSession'\n\t- [2] [collider/Shared/Async.lua]:152: in function <[string \"collider/Shared/Async.lua\"]:142>\n\t- [3] [collider/Server/Runner.lua]:767: in field 'RunFiles'\n\t- [4] [collider/Server/Runner.lua]:1792: in field 'RunPackageTests'\n\t- [5] [collider/Server/Runner.lua]:2077: in function <[string \"collider/Server/Runner.lua\"]:2065>\n\t- [6] [collider/Shared/Command.lua]:188: in field 'Handle'\n\t- [7] [collider/Server/Index.lua]:49: in function <[string \"collider/Server/Index.lua\"]:48>\n2026-10-15 18:50:04  SCRIPT  [collider] Running test file: middleware/Server/Tests/ReturnValuesTests.lua\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware.Diagnostics.FormatReturnValues\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m stringifies a single scalar as before\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m formats a single table value via FormatDumpSpecial\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m serializes multiple return values as a list\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m preserves nil holes in multi-value returns (table.pack)\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m reports OK when nothing is returned\t\n2026-10-15 18:50:04  SCRIPT  [collider] Middleware.Diagnostics.FormatPlayerList\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m lists IDs and names sorted numerically\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m handles an empty list\t\n2026-10-15 18:50:04  S_WARN  [collider] Package 'middleware' has no exported test environment; running 'Packages/middleware/Server/Tests/SharedIndexTests.lua' in global-only scope.\n\t- [1] [collider/Shared/Async.lua]:109: in field 'ContinueSession'\n\t- [2] [collider/Shared/Async.lua]:152: in function <[string \"collider/Shared/Async.lua\"]:142>\n\t- [3] [collider/Server/Runner.lua]:767: in field 'RunFiles'\n\t- [4] [collider/Server/Runner.lua]:1792: in field 'RunPackageTests'\n\t- [5] [collider/Server/Runner.lua]:2077: in function <[string \"collider/Server/Runner.lua\"]:2065>\n\t- [6] [collider/Shared/Command.lua]:188: in field 'Handle'\n\t- [7] [collider/Server/Index.lua]:49: in function <[string \"collider/Server/Index.lua\"]:48>\n2026-10-15 18:50:04  SCRIPT  [collider] Running test file: middleware/Server/Tests/SharedIndexTests.lua\n2026-10-15 18:50:04  SCRIPT  [collider] DumpTableSpecial\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m returns the tostring form for nil and primitives\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m keeps nested table keys at depth\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m handles circular references without infinite recursion\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m exposes metatable fields under __metatable\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m dumps every metatable key without spurious entries\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m traverses fake Nanos entity getters\t\n2026-10-15 18:50:04  SCRIPT  [collider] FormatDumpSpecial\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m dumps a table via NanosTable.Dump containing its keys\t\n2026-10-15 18:50:04  SCRIPT  [collider] \t\u001b[32mPASS\u001b[0m stringifies a primitive\t\n2026-10-15 18:50:04  SCRIPT  [collider] Test report written to: Collider/reports/report_2026-10-15_18-50-04_middleware-1792083004-1.json\n2026-10-15 18:50:04  SCRIPT  [collider] === Collider Testing Session Finished: middleware ===\n2026-10-15 18:50:04  SCRIPT  [collider] Summary: 101 passes, 0 errors, 0 skips [Clients Connected: 1] (Server: 84/0/0 - Client 1: 17/0/0)\n2026-10-15 18:50:04  SCRIPT  [collider] PTEST_SESSION_FINISH id=middleware-1792083004-1 selector=middleware outcome=complete\n",
+        "status": "observed",
+        "command": "collider ptest middleware"
+      }
+    },
+    {
+      "name": "fresh client readiness after reload",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "post-reload shared client round trip",
+      "ok": true,
+      "detail": {
+        "cursor": {
+          "run_id": "aa4e6674a59adc4599f9f8e0",
+          "inode": 366789,
+          "offset": 38528
+        },
+        "output": "2026-10-15 18:51:00    INFO  CONSOLE: 'middleware_command 7b226964223a226261636564316137626165623835333939366563303363623061663831633130222c22636f6d6d616e64223a22636c69656e745f6c75615f72756e222c2261726773223a5b22616c6c222c2272657475726e205061636b6167652e52657175697265285c225368617265642f50726f62652e6c75615c2229225d2c227061636b616765223a226c6976652d70726f6265227d'.\n2026-10-15 18:51:00  SCRIPT  [middleware] COMMAND_BEGIN baced1a7baeb853996ec03cb0af81c10 client_lua_run\n2026-10-15 18:51:00  SCRIPT  [middleware] ClientLuaResult baced1a7baeb853996ec03cb0af81c10 player=1 ok=true {\"output\":\"live-shared-77476cedec5c4e9ea1611bd58db85767\"}\n2026-10-15 18:51:00  SCRIPT  [middleware] COMMAND_END baced1a7baeb853996ec03cb0af81c10 {\"clients\":[{\"ok\":true,\"output\":\"live-shared-77476cedec5c4e9ea1611bd58db85767\",\"player\":1}],\"command\":\"client_lua_run\",\"id\":\"baced1a7baeb853996ec03cb0af81c10\",\"ok\":true,\"output\":\"\",\"status\":\"completed\",\"truncated\":false}\n",
+        "status": "completed",
+        "report": {
+          "clients": [
+            {
+              "ok": true,
+              "output": "live-shared-77476cedec5c4e9ea1611bd58db85767",
+              "player": 1
+            }
+          ],
+          "command": "client_lua_run",
+          "id": "baced1a7baeb853996ec03cb0af81c10",
+          "ok": true,
+          "output": "",
+          "status": "completed",
+          "truncated": false
+        }
+      }
+    }
+  ],
+  "cleanup": [
+    {
+      "target": "clients",
+      "confirmed_dead": true
+    },
+    {
+      "target": "server",
+      "confirmed_dead": true
+    }
+  ]
+}

@@ -222,7 +222,9 @@ for line in sys.stdin:
             a.wait("client_ready", timeout=3)
         self.assertEqual(b.process_status(rb), "alive")
 
-    def test_windows_exact_identity_stop_does_not_touch_other_context(self):
+    def test_windows_exact_identity_stop_after_server_shutdown_preserves_other_context(
+        self,
+    ):
         a, b = self.runtimes
         launcher = "C:\\game\\NanosWorld.exe"
         from nanos_middleware.runtime import _shipping_path
@@ -245,7 +247,10 @@ for line in sys.stdin:
             "verified_tree": True,
             "processes": [node],
         }
+        a.start_server()
         _write(a.clients_path, [record])
+        a.stop_server()
+        self.assertIsNone(a.owned_server())
         alive = {123: node}
         calls = []
 
@@ -266,7 +271,10 @@ for line in sys.stdin:
             ),
             patch("nanos_middleware.runtime._powershell", side_effect=ps),
         ):
+            self.assertEqual(a.process_status(a.owned_clients()[0]), "alive")
             a.stop_clients([record])
+            self.assertEqual(a.recorded_clients(), [])
+            self.assertEqual(b.recorded_clients(), [])
             self.assertIn("OpenProcess", calls[0])
             self.assertIn("CreationDate", calls[0])
             self.assertLess(

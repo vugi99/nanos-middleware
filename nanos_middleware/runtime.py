@@ -857,8 +857,15 @@ class Runtime:
     def owned_server(self):
         return self._record()
 
+    def recorded_clients(self):
+        """Read saved client records without inspecting Windows processes.
+
+        These records are not evidence of liveness or authority to stop a PID.
+        """
+        return _read(self.clients_path, [])
+
     def owned_clients(self):
-        records = _read(self.clients_path, [])
+        records = self.recorded_clients()
         selected = [
             record
             for record in records
@@ -2171,6 +2178,7 @@ class Runtime:
                 # WSL's /init wrapper or an ambiguous process-name difference.
                 uncertain = {
                     "kind": "client",
+                    "owner": execution_context(),
                     "platform": "windows",
                     "context": str(self.context.state_dir),
                     "root": str(self.context.root),
