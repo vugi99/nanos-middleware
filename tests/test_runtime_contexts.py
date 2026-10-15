@@ -373,6 +373,179 @@ for line in sys.stdin:
         self.assertEqual(snapshot["clients_connected"], 1)
         self.assertEqual(snapshot["clients_ready"], 1)
 
+    def test_disconnect_event_wait_uses_server_log_checkpoint(self):
+        a, b = self.runtimes
+        with self.assertRaisesRegex(ValueError, "requires a checkpoint"):
+            a.wait("client_disconnect_event", timeout=0)
+        record_a = a.start_server()
+        b.start_server()
+        a.wait("server_ready", timeout=3)
+        b.wait("server_ready", timeout=3)
+        cursor_a = a.checkpoint()
+        cursor_b = b.checkpoint()
+        with Path(record_a["log"]).open("a") as log:
+            log.write(
+                "Player 'OfflineUser' has disconnected.\n"
+                "Player 'OfflineUser' has disconnected.\n"
+            )
+
+        snapshot = a.wait(
+            "client_disconnect_event", count=2, cursor=cursor_a, timeout=1
+        )
+        self.assertEqual(snapshot["disconnections_total"], 2)
+        with self.assertRaises(TimeoutError):
+            b.wait("client_disconnect_event", cursor=cursor_b, timeout=0)
+
+    def test_wait_disconnected_groups_by_owned_server_run_not_user_identity(self):
+        a, b = self.runtimes
+        server_a = {"run_id": "server-a", "identity": "server-a"}
+        server_b = {"run_id": "server-b", "identity": "server-b"}
+        cursor_a = {"run_id": "server-a", "inode": 1, "offset": 10}
+        cursor_b = {"run_id": "server-b", "inode": 2, "offset": 20}
+        records = [
+            {
+                "kind": "client",
+                "run_id": "client-a1",
+                "pid": 101,
+                "root": str(a.context.root),
+                "context": str(a.context.state_dir),
+                "server_run_id": "server-a",
+                "steam_id": "same-offline-identity",
+            },
+            {
+                "kind": "client",
+                "run_id": "client-a2",
+                "pid": 102,
+                "root": str(a.context.root),
+                "context": str(a.context.state_dir),
+                "server_run_id": "server-a",
+                "steam_id": "same-offline-identity",
+            },
+            {
+                "kind": "client",
+                "run_id": "client-b1",
+                "pid": 201,
+                "root": str(b.context.root),
+                "context": str(b.context.state_dir),
+                "server_run_id": "server-b",
+                "steam_id": "same-offline-identity",
+            },
+        ]
+        stopped = {a: [], b: []}
+
+        def stop_a(selected, *, wait_disconnected=False, wait_timeout=30):
+            if wait_disconnected:
+                return Runtime.stop_clients(
+                    a,
+                    selected,
+                    wait_disconnected=True,
+                    wait_timeout=wait_timeout,
+                )
+            stopped[a].extend(selected)
+            return True
+
+        def stop_b(selected, *, wait_disconnected=False, wait_timeout=30):
+            if wait_disconnected:
+                return Runtime.stop_clients(
+                    b,
+                    selected,
+                    wait_disconnected=True,
+                    wait_timeout=wait_timeout,
+                )
+            stopped[b].extend(selected)
+            return True
+
+        with (
+            patch.object(
+                a,
+                "_client_runtime",
+                side_effect=lambda record: (
+                    a if record["server_run_id"] == "server-a" else b
+                ),
+            ),
+            patch.object(a, "_record", return_value=server_a),
+            patch.object(b, "_record", return_value=server_b),
+            patch.object(a, "process_status", return_value="alive"),
+            patch.object(b, "process_status", return_value="alive"),
+            patch.object(a, "checkpoint", return_value=cursor_a),
+            patch.object(b, "checkpoint", return_value=cursor_b),
+            patch.object(a, "stop_clients", side_effect=stop_a),
+            patch.object(b, "stop_clients", side_effect=stop_b),
+            patch.object(a, "wait", return_value={}) as wait_a,
+            patch.object(b, "wait", return_value={}) as wait_b,
+            patch(
+                "nanos_middleware.runtime.time.monotonic", side_effect=[100, 100, 100]
+            ),
+        ):
+            self.assertTrue(
+                a.stop_clients(records, wait_disconnected=True, wait_timeout=9)
+            )
+
+        self.assertEqual(len(stopped[a]), 2)
+        self.assertEqual(len(stopped[b]), 1)
+        wait_a.assert_called_once_with(
+            "client_disconnect_event", count=2, cursor=cursor_a, timeout=9
+        )
+        wait_b.assert_called_once_with(
+            "client_disconnect_event", count=1, cursor=cursor_b, timeout=9
+        )
+
+    def test_wait_disconnected_refuses_a_different_owned_server_generation(self):
+        a = self.runtimes[0]
+        server = {"run_id": "current-run", "identity": "server"}
+        record = {
+            "kind": "client",
+            "run_id": "client-old",
+            "pid": 101,
+            "root": str(a.context.root),
+            "context": str(a.context.state_dir),
+            "server_run_id": "previous-run",
+        }
+        with (
+            patch.object(a, "_client_runtime", return_value=a),
+            patch.object(a, "_record", return_value=server),
+            patch.object(a, "process_status", return_value="alive"),
+            patch.object(a, "stop_clients") as stop,
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError, "not associated with the current owned server run"
+            ):
+                Runtime.stop_clients(a, [record], wait_disconnected=True)
+        stop.assert_not_called()
+
+    def test_client_records_only_bind_to_the_server_they_target(self):
+        a = self.runtimes[0]
+        server = a.start_server(port=7001)
+        exe = self.base / "NanosWorld.exe"
+        exe.touch()
+
+        def verified(record, recover=False):
+            record["verified_tree"] = True
+            record["tree_uncertain"] = False
+
+        with (
+            patch("nanos_middleware.runtime.sys.platform", "win32"),
+            patch.object(a, "_client_path", return_value=exe),
+            patch.object(
+                a,
+                "_checked_client_preflight",
+                return_value={"allowed": True, "status": "unknown"},
+            ),
+            patch("nanos_middleware.runtime._powershell", side_effect=["123", "124"]),
+            patch.object(a, "_windows_identity", return_value=None),
+            patch.object(a, "_refresh_client_tree", side_effect=verified),
+        ):
+            local = a.start_clients(1, 7001, skip_steam_check=True)
+            remote = a.start_clients(
+                1,
+                7001,
+                connect="192.0.2.40:7001",
+                skip_steam_check=True,
+            )
+
+        self.assertEqual(local[0]["server_run_id"], server["run_id"])
+        self.assertIsNone(remote[0]["server_run_id"])
+
     def test_pattern_count_and_long_state_paths(self):
         a = self.runtimes[0]
         long_state = self.base / ("long" * 30) / ("state" * 20)

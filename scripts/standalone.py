@@ -501,6 +501,7 @@ def install(host_dir=None):
         skip_steam_check=False,
     ):
         try:
+            requested_connect = connect
             connect = resolve_client_connect(connect, runtime)
             timeout = client.resolve_client_timeout(timeout, light)
             port = int(connect.rpartition(":")[2])
@@ -518,7 +519,7 @@ def install(host_dir=None):
                 port,
                 light,
                 timeout,
-                connect,
+                requested_connect,
                 client.split_windows_args(extra_args),
                 skip_steam_check=skip_steam_check,
             )
@@ -528,7 +529,7 @@ def install(host_dir=None):
             print(f"Error: {exc}")
             return False
 
-    def stop_clients(target_pid=None):
+    def stop_clients(target_pid=None, wait_disconnected=False, wait_timeout=30):
         try:
             records = runtime.owned_clients()
             if target_pid is not None:
@@ -537,7 +538,11 @@ def install(host_dir=None):
                 ]
                 if not records:
                     raise ValueError("PID is not owned by this standalone context")
-            runtime.stop_clients(records)
+            runtime.stop_clients(
+                records,
+                wait_disconnected=wait_disconnected,
+                wait_timeout=wait_timeout,
+            )
             print("Owned standalone clients stopped.")
             return True
         except Exception as exc:

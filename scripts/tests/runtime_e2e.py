@@ -113,6 +113,7 @@ def run(args):
     output.mkdir(parents=True, exist_ok=False)
     report = {"status": "running", "checks": [], "cleanup": []}
     runtime = None
+    client_connected = False
 
     def check(name, condition, detail=None):
         report["checks"].append({"name": name, "ok": bool(condition), "detail": detail})
@@ -151,6 +152,7 @@ def run(args):
         check("authenticated server IPC", True)
         runtime.start_clients(1, port, timeout=600)
         runtime.wait("client_ready", timeout=180)
+        client_connected = True
         check(
             "real client connected and ready", runtime.signals()["clients_ready"] >= 1
         )
@@ -206,7 +208,12 @@ def run(args):
     finally:
         if runtime:
             for name, stop in (
-                ("clients", runtime.stop_clients),
+                (
+                    "clients",
+                    lambda: runtime.stop_clients(
+                        wait_disconnected=client_connected, wait_timeout=30
+                    ),
+                ),
                 ("server", runtime.stop_server),
             ):
                 try:

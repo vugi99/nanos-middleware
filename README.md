@@ -78,6 +78,7 @@ python3 nanos-middleware/scripts/runner.py server stop
 python3 nanos-middleware/scripts/runner.py client start [--timeout 1200] [--light | --full] [--count N] [--connect HOST:PORT] [--extra-args "ARGS"]
 python3 nanos-middleware/scripts/runner.py client status
 python3 nanos-middleware/scripts/runner.py client stop
+python3 nanos-middleware/scripts/runner.py client stop --wait-disconnected --wait-timeout 30
 python3 nanos-middleware/scripts/runner.py client cache-clear --package <package_name>   # force re-download of one package
 python3 nanos-middleware/scripts/runner.py client cache-clear --all                       # wipe the whole client cache
 
@@ -95,6 +96,8 @@ python3 nanos-middleware/scripts/runner.py logs --clean
 ```
 
 With no `--connect`, client start targets the live server owned by this standalone runtime; if none is available, it keeps the `127.0.0.1:7777` fallback. The default auto-stop timeout is 1200 seconds for light clients and 600 seconds for full clients.
+
+`client stop --wait-disconnected` stops the selected owned client process(es), then waits for one new server disconnect event per stopped client. It uses the server run recorded when each client was launched and a fresh log checkpoint; it does not match by SteamID or Nanos UID, so identical offline identities can be counted independently. The wait requires clients launched against the current owned server (the default target or its loopback address); it refuses before stopping if the client belongs to another or an older server run. Any unrelated disconnect on that same server after the checkpoint also contributes to the event count. `--wait-timeout` defaults to 30 seconds. If the timeout expires, the client process is already stopped and the command returns failure because the server event was not observed.
 
 ### Waiting for Collider PTEST suites
 

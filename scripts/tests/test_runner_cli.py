@@ -238,7 +238,27 @@ class RunnerCliTests(unittest.TestCase):
         with patch("runner.client.stop_clients") as m:
             with patch("runner.signals.collect_signals"):
                 run_cli(["client", "stop", "--pid", "42"])
-        m.assert_called_once_with(target_pid=42)
+        m.assert_called_once_with(
+            target_pid=42, wait_disconnected=False, wait_timeout=30
+        )
+
+    def test_client_stop_waits_for_server_disconnect_events(self):
+        with patch("runner.client.stop_clients") as m:
+            with patch("runner.signals.collect_signals"):
+                run_cli(
+                    [
+                        "client",
+                        "stop",
+                        "--pid",
+                        "42",
+                        "--wait-disconnected",
+                        "--wait-timeout",
+                        "7.5",
+                    ]
+                )
+        m.assert_called_once_with(
+            target_pid=42, wait_disconnected=True, wait_timeout=7.5
+        )
 
     def test_client_status(self):
         with patch("runner.client.client_status"):

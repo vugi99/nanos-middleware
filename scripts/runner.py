@@ -13,7 +13,7 @@ Usage:
   python3 runner.py server exec <command> [--wait-for PATTERN] [--timeout S]
   python3 runner.py exec <command> [--wait-for PATTERN] [--timeout S]
   python3 runner.py client start [--count 1] [--light] [--connect HOST:PORT] [--timeout 1200] [--exe PATH] [--extra-args ARGS]
-  python3 runner.py client stop [--pid PID]
+  python3 runner.py client stop [--pid PID] [--wait-disconnected] [--wait-timeout S]
   python3 runner.py client status
   python3 runner.py signals status
   python3 runner.py signals wait [--server-started] [--steam-connected] [--server-ready] [--client-connected [--count N]] [--client-disconnected] [--timeout S]
@@ -408,6 +408,17 @@ def main(argv=None):
 
     client_stop = client_sub.add_parser("stop", help="Stop NanosWorld client(s)")
     client_stop.add_argument("--pid", type=int, default=None, help="Specific PID to stop (default: all)")
+    client_stop.add_argument(
+        "--wait-disconnected",
+        action="store_true",
+        help="Wait for one new server disconnect event per stopped client",
+    )
+    client_stop.add_argument(
+        "--wait-timeout",
+        type=float,
+        default=30,
+        help="Disconnect wait timeout in seconds (default: 30)",
+    )
 
     client_status = client_sub.add_parser("status", help="Check NanosWorld client status")
     client_status.add_argument("--verbose", action="store_true", help="Show all historical auto-stop notes")
@@ -726,7 +737,11 @@ def main(argv=None):
             ):
                 sys.exit(1)
         elif args.action == "stop":
-            if not client.stop_clients(target_pid=args.pid):
+            if not client.stop_clients(
+                target_pid=args.pid,
+                wait_disconnected=args.wait_disconnected,
+                wait_timeout=args.wait_timeout,
+            ):
                 sys.exit(1)
             signals.collect_signals()
         elif args.action == "status":

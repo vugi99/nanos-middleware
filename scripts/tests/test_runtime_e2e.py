@@ -141,6 +141,9 @@ class LiveGateTests(SandboxTestCase):
         runtime.wait.assert_any_call(
             "client_ready", cursor="reload-cursor", timeout=120
         )
+        runtime.stop_clients.assert_called_once_with(
+            wait_disconnected=True, wait_timeout=30
+        )
         self.assertTrue(all(entry["confirmed_dead"] for entry in report["cleanup"]))
 
     def test_suite_requires_actual_server_and_client_passes_without_errors_or_skips(
