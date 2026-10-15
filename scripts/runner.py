@@ -67,6 +67,8 @@ def dispatch_session_request(line, workspace, host_dir=None, emit=None):
         handoff = request.get("handoff")
         if handoff is not None:
             _verify_handoff_target(handoff, argv, workspace, host_dir)
+        if handoff is not None and argv == ["status"]:
+            argv = ["status", "--no-client-inspection"]
         if emit is not None:
             emit({"event": "accepted", "id": request_id})
         completed = subprocess.run(
@@ -99,6 +101,17 @@ def _verify_handoff_target(handoff, argv, workspace, host_dir):
     route_owner = handoff.get("route_owner")
     if not isinstance(handoff.get("route_session_id"), str) or not isinstance(route_owner, dict):
         raise ValueError("HANDOFF_REFUSED: request is missing its live owner route identity")
+    if handoff.get("clients") is not None:
+        from session_handoff import client_bindings
+        from session_route import context_directory
+
+        if argv[:2] not in (["client", "status"], ["client", "stop"]):
+            raise ValueError("HANDOFF_REFUSED: invalid client lifecycle request")
+        context = os.environ.get("NANOS_CLIENT_CONTEXT", "standalone")
+        state_dir = context_directory(workspace, context).resolve()
+        if client_bindings(state_dir, workspace, route_owner) != handoff["clients"]:
+            raise ValueError("HANDOFF_REFUSED: recorded client runs or owners changed before dispatch")
+        return
     if handoff.get("allow_idle") is True:
         if argv not in (["status"], ["server", "status"]) or run_id is not None or owner is not None:
             raise ValueError("HANDOFF_REFUSED: invalid idle status request")
@@ -137,7 +150,7 @@ def _verify_handoff_target(handoff, argv, workspace, host_dir):
             context_args = ["--client-context", context]
         status_command = [
             sys.executable, os.path.abspath(__file__), "--workspace", workspace,
-            *(["--host-dir", host_dir] if host_dir else []), *context_args, "status",
+            *(["--host-dir", host_dir] if host_dir else []), *context_args, "status", "--no-client-inspection",
         ]
         completed = subprocess.run(
             status_command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -171,7 +184,7 @@ def _verify_handoff_target(handoff, argv, workspace, host_dir):
     if context != "standalone":
         context_args = ["--client-context", context]
     command = [sys.executable, os.path.abspath(__file__), "--workspace", workspace,
-               *(["--host-dir", host_dir] if host_dir else []), *context_args, "status"]
+               *(["--host-dir", host_dir] if host_dir else []), *context_args, "status", "--no-client-inspection"]
     completed = subprocess.run(
         command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         encoding="utf-8", errors="replace", cwd=workspace, timeout=15,
@@ -186,7 +199,7 @@ def _verify_handoff_target(handoff, argv, workspace, host_dir):
     except (ValueError, KeyError, TypeError) as exc:
         raise ValueError("HANDOFF_REFUSED: owner status did not return a server identity") from exc
     stopped_status = (
-        (argv in (["status"], ["server", "status"]) or argv[:2] == ["server", "start"])
+        (argv in (["status"], ["server", "status"]) or argv[:2] in (["server", "start"], ["client", "status"], ["client", "stop"]))
         and server.get("state") == "STOPPED"
         and session.get("recorded_id") == run_id
     )
@@ -288,7 +301,8 @@ def main(argv=None):
     host_parser.add_argument('--exe', help='Client executable allowed by the bridge')
     host_parser.add_argument('--repair-stale', action='store_true',
                              help='With start, stop one verified stale host before bootstrap; requires Windows host access')
-    subparsers.add_parser("status", help="Show unified server, client, session and host status")
+    status_parser = subparsers.add_parser("status", help="Show unified server, client, session and host status")
+    status_parser.add_argument("--no-client-inspection", action="store_true", help="Read client records without Windows process/health inspection")
     session_parser = subparsers.add_parser("session", help="Keep one sandbox invocation alive; accept JSON-line argv/stdin requests")
     session_parser.add_argument("--request-file", help="Append-only JSONL requests inside the workspace")
     session_parser.add_argument("--response-file", help="Append-only JSONL replies inside the workspace")
@@ -468,12 +482,13 @@ def main(argv=None):
     # --- Logs Subcommand ---
     log_parser = subparsers.add_parser("logs", help="Read game logs")
     log_parser.add_argument("--target", choices=["server", "client", "all"], default="server", help="Log target (default: server)")
-    log_parser.add_argument("--lines", "--tail", dest="lines", type=int, default=50,
+    log_parser.add_argument("--lines", "--tail", dest="lines", type=int, default=None,
                             help="Number of lines to read (default: 50)")
     log_parser.add_argument("--grep", type=str, default=None, help="Pattern filter")
     log_parser.add_argument("--since", type=str, default=None, help="Only show lines at or after a timestamp (YYYY-MM-DD HH:MM:SS or HH:MM:SS)")
     log_parser.add_argument("--list", action="store_true", help="List log files")
     log_parser.add_argument("--clean", action="store_true", help="Clean up stale log files and watcher logs")
+    read_logs.add_session_arguments(log_parser)
 
     webui_parser = subparsers.add_parser("webui", help="Inspect client WebUIs (middleware package required)")
     webui_sub = webui_parser.add_subparsers(dest="action", required=True)
@@ -549,7 +564,8 @@ def main(argv=None):
             from standalone import install
 
             active_runtime = install(host_dir=args.host_dir)
-        print(json.dumps(active_runtime.status_snapshot(), indent=2, ensure_ascii=False))
+        snapshot = active_runtime.status_snapshot(inspect_clients=False) if args.no_client_inspection else active_runtime.status_snapshot()
+        print(json.dumps(snapshot, indent=2, ensure_ascii=False))
         return
 
     if args.component == "session":
@@ -769,6 +785,21 @@ def main(argv=None):
             signals_parser.print_help()
 
     elif args.component == "logs":
+        try:
+            markers = read_logs.session_options(args)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            log_parser.error(str(exc))
+        if markers is not None:
+            codes = []
+            for target in (["server", "client"] if args.target == "all" else [args.target]):
+                lookup = read_logs.get_server_log_path if target == "server" else read_logs.get_client_log_path
+                path, _ = lookup()
+                try:
+                    codes.append(read_logs.read_session_file(path, args.session_id, markers, target=target, output=args.output))
+                except (OSError, ValueError) as exc:
+                    print(str(exc), file=sys.stderr)
+                    codes.append(1)
+            sys.exit(max(codes))
         if not server.find_running_server_pids():
             print("Instance: " + runtime.unavailable_message())
         if args.clean:
@@ -787,12 +818,12 @@ def main(argv=None):
                 server_log, status = read_logs.get_server_log_path()
                 print(f"\n[SERVER LOG] Status: {status}, Path: {server_log}")
                 if server_log:
-                    read_logs.read_log_file(server_log, lines=args.lines, grep_pattern=args.grep, since=args.since)
+                    read_logs.read_log_file(server_log, lines=50 if args.lines is None else args.lines, grep_pattern=args.grep, since=args.since)
             if args.target in ["client", "all"]:
                 client_log, status = read_logs.get_client_log_path()
                 print(f"\n[CLIENT LOG] Status: {status}, Path: {client_log}")
                 if client_log:
-                    read_logs.read_log_file(client_log, lines=args.lines, grep_pattern=args.grep, since=args.since)
+                    read_logs.read_log_file(client_log, lines=50 if args.lines is None else args.lines, grep_pattern=args.grep, since=args.since)
     else:
         parser.print_help()
 

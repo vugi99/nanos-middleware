@@ -1,0 +1,159 @@
+{
+  "status": "passed",
+  "checks": [
+    {
+      "argv": [
+        "server",
+        "start",
+        "--offline",
+        "--port",
+        "35879",
+        "--timeout",
+        "600"
+      ],
+      "seconds": 0.30779224999423604,
+      "reply": {
+        "event": "result",
+        "id": "d8dad8e4b0ee4a4185f626787fe0b0b1",
+        "exit_code": 0,
+        "output": "Memory: {\"limit_mb\": 1024, \"rss_bytes\": 0, \"backend\": \"rss-watchdog\", \"run_id\": \"7fb75e6a7874ef24dce502d3\", \"unlimited\": false, \"cgroup_bytes\": null, \"cgroup_peak_bytes\": null}\nStarted owned server PID 9 (timeout 600s)\n"
+      }
+    },
+    {
+      "argv": [
+        "signals",
+        "wait",
+        "--server-ready",
+        "--timeout",
+        "120"
+      ],
+      "seconds": 0.30506941200292204,
+      "reply": {
+        "event": "result",
+        "id": "85b93f6299844092aa6bec4879f25747",
+        "exit_code": 0,
+        "output": "=== Runtime Signals ===\nServer process: RUNNING\nLog: /home/alexa/nanos/paserver/.logs/handoff-issues-50-51-20261015-repeat/server/.logs/standalone/server-7fb75e6a7874ef24dce502d3.log\nOffline mode: ON\nserver_started:      YES (at 2026-10-15 18:54:17)\nsteam_connected:     NO (at -)\nserver_ready:        YES\nclients_connected:   0 (at -)\nclients_ready:       0 (at -)\n"
+      }
+    },
+    {
+      "argv": [
+        "client",
+        "start",
+        "--light",
+        "--timeout",
+        "600"
+      ],
+      "seconds": 9.496721752002486,
+      "reply": {
+        "event": "result",
+        "id": "d0d11769c5494f3eadc4f6c292f1f299",
+        "exit_code": 0,
+        "output": "Started owned clients: [15072]\n"
+      }
+    },
+    {
+      "argv": [
+        "signals",
+        "wait",
+        "--client-ready",
+        "--timeout",
+        "120"
+      ],
+      "seconds": 28.502484796001227,
+      "reply": {
+        "event": "result",
+        "id": "bcbf521ff82a4e81b7a9fb632e73bffb",
+        "exit_code": 0,
+        "output": "=== Runtime Signals ===\nServer process: RUNNING\nLog: /home/alexa/nanos/paserver/.logs/handoff-issues-50-51-20261015-repeat/server/.logs/standalone/server-7fb75e6a7874ef24dce502d3.log\nOffline mode: ON\nserver_started:      YES (at 2026-10-15 18:54:17)\nsteam_connected:     YES (at 2026-10-15 18:54:18)\nserver_ready:        YES\nclients_connected:   1 (at 2026-10-15 18:54:28) (Voltaism)\nclients_ready:       1 (at 2026-10-15 18:54:28) (Voltaism)\nconnections_total:    1\n"
+      }
+    },
+    {
+      "argv": [
+        "status"
+      ],
+      "seconds": 0.2566423640018911,
+      "reply": {
+        "event": "result",
+        "id": "49afab18dcc84fe690232ec8f9415c5c",
+        "exit_code": 0,
+        "output": "{\n  \"server\": {\n    \"state\": \"RUNNING\",\n    \"port_conflicts\": [],\n    \"context\": \"/home/alexa/nanos/paserver/.logs/handoff-issues-50-51-20261015-repeat/server/.logs/standalone\",\n    \"owner\": {\n      \"launcher_pid\": 6,\n      \"pid_namespace\": \"pid:[4026532223]\",\n      \"network_namespace\": \"net:[4026531833]\",\n      \"boot_id\": \"e90075b0-dadc-48df-a1bf-0fa448149bc7\"\n    },\n    \"pid\": 9,\n    \"udp_port\": 35879,\n    \"auto_stop_in_seconds\": 561,\n    \"memory\": {\n      \"limit_mb\": 1024,\n      \"rss_bytes\": 87187456,\n      \"backend\": \"rss-watchdog\",\n      \"cgroup_bytes\": null,\n      \"cgroup_peak_bytes\": null,\n      \"diagnostic\": null\n    },\n    \"memory_failure\": null\n  },\n  \"clients\": {\n    \"state\": \"UNKNOWN\",\n    \"processes\": [\n      {\n        \"pid\": 15072,\n        \"state\": \"UNVERIFIED\",\n        \"connect\": \"<REDACTED_IP>:35879\"\n      }\n    ],\n    \"health_errors\": [],\n    \"inspection\": \"skipped\",\n    \"connected_count\": 1,\n    \"ready_count\": 1,\n    \"ready\": true\n  },\n  \"session\": {\n    \"active\": true,\n    \"id\": \"7fb75e6a7874ef24dce502d3\",\n    \"client_context\": \"standalone\",\n    \"state_dir\": \"/home/alexa/nanos/paserver/.logs/handoff-issues-50-51-20261015-repeat/server/.logs/standalone\",\n    \"execution_context\": {\n      \"launcher_pid\": 131,\n      \"pid_namespace\": \"pid:[4026532223]\",\n      \"network_namespace\": \"net:[4026531833]\",\n      \"boot_id\": \"e90075b0-dadc-48df-a1bf-0fa448149bc7\"\n    },\n    \"recorded_id\": \"7fb75e6a7874ef24dce502d3\"\n  },\n  \"host\": {\n    \"system\": \"Linux\",\n    \"release\": \"6.18.54.1-microsoft-standard-WSL2\",\n    \"machine\": \"x86_64\",\n    \"python\": \"3.13.5\",\n    \"pid\": 131,\n    \"pid_namespace\": \"pid:[4026532223]\",\n    \"workspace\": \"/home/alexa/nanos/paserver/.logs/handoff-issues-50-51-20261015-repeat/server\",\n    \"windows_bridge\": {\n      \"pid\": 1904,\n      \"heartbeat\": 1792083295.7567635,\n      \"executable\": \"C:\\\\Program Files (x86)\\\\Steam\\\\steamapps\\\\common\\\\nanos-world\\\\NanosWorld.exe\",\n      \"available\": true\n    }\n  }\n}\n"
+      }
+    },
+    {
+      "argv": [
+        "server",
+        "stop"
+      ],
+      "seconds": 1.577574276998348,
+      "reply": {
+        "event": "result",
+        "id": "bab4f9db5f484f9f9033fd93ef77963e",
+        "exit_code": 0,
+        "output": "Owned standalone server stopped.\n"
+      }
+    },
+    {
+      "argv": [
+        "client",
+        "status"
+      ],
+      "seconds": 10.828923398999905,
+      "reply": {
+        "event": "result",
+        "id": "0ecc44441fc542f6b7ada6a5355fee43",
+        "exit_code": 0,
+        "output": "PID: 15072 Status: alive Connect: <REDACTED_IP>:35879\n"
+      }
+    },
+    {
+      "argv": [
+        "client",
+        "stop",
+        "--pid",
+        "15072"
+      ],
+      "seconds": 66.21447069699934,
+      "reply": {
+        "event": "result",
+        "id": "1bea2cdd4d2b4500b931518373d88755",
+        "exit_code": 0,
+        "output": "Owned standalone clients stopped.\n"
+      }
+    },
+    {
+      "argv": [
+        "client",
+        "status"
+      ],
+      "seconds": 0.15418550399772357,
+      "reply": {
+        "event": "result",
+        "id": "74c9547475764cf2ae6f2f5b74a4adad",
+        "exit_code": 0,
+        "output": "No owned standalone clients.\n"
+      }
+    },
+    {
+      "argv": [
+        "session-close"
+      ],
+      "seconds": 0.053501386995776556,
+      "reply": {
+        "event": "result",
+        "id": "d45c943ca41645578b84c9f46cc68302",
+        "exit_code": 0,
+        "output": "Session closed; processes are not stopped.\n"
+      }
+    }
+  ],
+  "cleanup": [
+    {
+      "name": "clients",
+      "ok": true
+    },
+    {
+      "name": "server",
+      "ok": true
+    }
+  ]
+}

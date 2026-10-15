@@ -190,6 +190,80 @@ def _line_matches_since(line, since_key):
         return ts[11:19] >= value
     return ts >= value
 
+def add_session_arguments(parser):
+    parser.add_argument("--session-id", help="Extract one exact marked session")
+    parser.add_argument("--session-format", choices=["generic", "collider"], default="generic")
+    parser.add_argument("--session-markers", help="JSON file with start/finish regexes containing named id groups")
+    parser.add_argument("--output", help="Write session lines and an adjacent .metadata.json file")
+
+
+def session_options(args):
+    """Validate session options before looking up any runtime or log source."""
+    import json
+    from pathlib import Path
+
+    from nanos_middleware.log_sessions import MARKER_FORMATS, SessionMarkers
+
+    if not args.session_id:
+        if args.session_markers or args.output or args.session_format != "generic":
+            raise ValueError("Session marker/output options require --session-id")
+        return None
+    if args.list or args.clean or args.grep is not None or args.since is not None or args.lines not in (None, 0):
+        raise ValueError("--session-id cannot combine with --list, --clean, --grep, --since or a nonzero --lines/--tail")
+    if args.output and args.target == "all":
+        raise ValueError("--output requires one log target")
+    markers = MARKER_FORMATS[args.session_format]
+    if args.session_markers:
+        data = json.loads(Path(args.session_markers).read_text(encoding="utf-8"))
+        markers = SessionMarkers(data["start"], data["finish"])
+    markers.compile()
+    if not args.session_id.strip() or any(char.isspace() for char in args.session_id):
+        raise ValueError("Session ID must be nonempty and contain no whitespace")
+    return markers
+
+
+def read_session_file(filepath, session_id, markers, *, target="server", output=None):
+    """Return nonzero for unavailable, ambiguous or partial captures."""
+    import json
+    from pathlib import Path
+
+    from nanos_middleware.log_sessions import SessionCapture, extract_session
+
+    error = None
+    try:
+        if filepath is None:
+            capture = SessionCapture(session_id, "not_found")
+        else:
+            with open(filepath, encoding="utf-8", errors="replace", newline="") as stream:
+                capture = extract_session(stream, session_id, markers)
+    except OSError as exc:
+        error = str(exc)
+        capture = SessionCapture(session_id, "unavailable")
+    metadata = {
+        "session_id": session_id,
+        "status": capture.status,
+        "partial": capture.status == "incomplete",
+        "source": str(filepath) if filepath else None,
+        "target": target,
+        "source_completeness": "unknown" if target == "client" else "bounded_by_markers",
+        "error": error,
+    }
+    if target == "client":
+        metadata["warning"] = "Single-client logs only; Unreal buffers writes. Boundaries do not prove all client output was flushed. Prefer server capture or a graceful client stop."
+    text = "".join(capture.lines)
+    if output:
+        destination = Path(output)
+        metadata_path = Path(str(destination) + ".metadata.json")
+        if filepath and Path(filepath).resolve() in (destination.resolve(), metadata_path.resolve()):
+            raise ValueError("Session output must not overwrite its source log")
+        destination.write_bytes(text.encode("utf-8"))
+        metadata_path.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    else:
+        sys.stdout.write(text)
+    print(json.dumps(metadata), file=sys.stderr)
+    return 0 if capture.status == "complete" else 1
+
+
 def read_log_file(filepath, lines=50, grep_pattern=None, since=None):
     if not filepath or not os.path.exists(filepath):
         print(f"File not found: {filepath}")
