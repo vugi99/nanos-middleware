@@ -129,6 +129,44 @@ def _write(path, data):
             os.close(directory)
 
 
+def _recent_log_tail(path, *, max_bytes=16 * 1024, max_lines=12):
+    """Read a bounded diagnostic tail from a specific runtime log."""
+    if not path:
+        return ""
+    try:
+        with Path(path).open("rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            stream.seek(max(0, size - max_bytes))
+            output = stream.read(max_bytes).decode("utf-8", errors="replace")
+    except OSError as error:
+        return f"[Could not read log: {error}]"
+    lines = output.splitlines()
+    if size > max_bytes and lines:
+        lines[0] = "[Earlier log output omitted] " + lines[0]
+    return "\n".join(lines[-max_lines:])
+
+
+def _startup_failure_details(record, helper_log=None):
+    """Format exit status and bounded logs for a failed server startup/readiness wait."""
+    details = []
+    exit_code = record.get("process_exit_code") if isinstance(record, dict) else None
+    if type(exit_code) is int:
+        details.append(f"Process exit code: {exit_code}.")
+
+    logs = []
+    if isinstance(record, dict) and record.get("log"):
+        logs.append(("server", record["log"]))
+    if helper_log:
+        logs.append(("server helper", helper_log))
+    for label, path in logs:
+        tail = _recent_log_tail(path)
+        if tail:
+            details.append(
+                f"Recent {label} log (last 12 lines, up to 16 KiB; {path}):\n{tail}"
+            )
+    return "\n" + "\n".join(details) if details else ""
+
+
 def _read(path, default=None):
     try:
         return json.loads(Path(path).read_text())
@@ -1006,7 +1044,9 @@ class Runtime:
         if not host_identity:
             helper.wait(timeout=5)
             raise RuntimeError(
-                f"Server helper exited before identity capture; inspect {run_dir / 'helper.log'}"
+                "Server helper exited before identity capture; inspect "
+                f"{run_dir / 'helper.log'}"
+                + _startup_failure_details(launch, run_dir / "helper.log")
             )
         pending = dict(
             kind="server_host",
@@ -1031,24 +1071,34 @@ class Runtime:
             record = self._record()
             if record and record.get("run_id") == run_id:
                 if record.get("error"):
-                    raise RuntimeError(record["error"])
+                    raise RuntimeError(
+                        record["error"]
+                        + _startup_failure_details(record, run_dir / "helper.log")
+                    )
                 if record.get("pending_launch"):
                     if helper.poll() is not None:
                         raise RuntimeError(
-                            f"Server helper exited before engine launch; inspect {run_dir / 'helper.log'}"
+                            "Server helper exited before engine launch; inspect "
+                            f"{run_dir / 'helper.log'}"
+                            + _startup_failure_details(record, run_dir / "helper.log")
                         )
                     time.sleep(0.02)
                     continue
                 if self.process_status(record) == "alive":
                     return record
-                raise RuntimeError(f"Server exited at launch; inspect {launch['log']}")
+                raise RuntimeError(
+                    "Server exited at launch."
+                    + _startup_failure_details(record, run_dir / "helper.log")
+                )
             if helper.poll() is not None:
                 raise RuntimeError(
                     f"Server helper exited; inspect {run_dir / 'helper.log'}"
+                    + _startup_failure_details({}, run_dir / "helper.log")
                 )
             time.sleep(0.02)
         raise RuntimeError(
             f"Server helper startup timed out; inspect {run_dir / 'helper.log'}"
+            + _startup_failure_details(self._record() or {}, run_dir / "helper.log")
         )
 
     def _request(self, record, command, *, verbose=False):
@@ -1846,8 +1896,12 @@ class Runtime:
                     + json.dumps(snapshot["server_memory_failure"])
                 )
             if snapshot["process_status"] != "alive":
+                record = {}
+                if hasattr(self, "state_path"):
+                    record = self._record() or {}
                 raise RuntimeError(
                     f"Target server is {snapshot['process_status']} while waiting for {signal}"
+                    + _startup_failure_details(record)
                 )
             if signal in ("client_connected", "client_ready"):
                 health = self.signals() if cursor else snapshot
