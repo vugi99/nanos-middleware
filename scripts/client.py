@@ -747,6 +747,28 @@ def client_status(verbose=False):
             print(f"  - PID {c['pid']}: {connection}, {light_str}, connect: {c.get('connect')}, uptime: {elapsed}s{timeout_str}{extra_str}")
     return True
 
+def client_output(
+    player=None,
+    request_id=None,
+    channel=False,
+    cursor=None,
+    max_bytes=16384,
+    as_json=False,
+):
+    """Read attributed client output from the owning runtime context.
+
+    Attributed client output is retained per owned runtime context, so this
+    action needs the owning standalone runtime (installed by `standalone`).
+    Machine-global client log files are read with `logs --target client` and are
+    never per-client evidence.
+    """
+    print(
+        "Client output requires the owning runtime context; "
+        "run this from the owning workspace (or its session route)."
+    )
+    return False
+
+
 def _normalize_argv(argv=None):
     if argv is None:
         argv = sys.argv[1:]
