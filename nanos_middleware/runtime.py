@@ -1558,6 +1558,16 @@ class Runtime:
     ):
         """Await a nonce-bound diagnostic result; native dispatch is separately labelled.
 
+        The completion contract is the protocol frame `COMMAND_END <request id> `,
+        never a JSON key order and never a source echo: the id is generated per
+        request, the payload is validated by its `id`/`command`/`ok`/`status`
+        fields, and `result["completion"]` returns the matched frame with its
+        checkpoint and `run_id`. `wait_for` is a case-insensitive literal
+        substring match evaluated only after a successful report, so a failed
+        report returns immediately instead of matching its own echoed source.
+        Optional `required_outcome` accepts a structured `outcome=TOKEN` field or
+        a JSON `"outcome":"TOKEN"` field, both independent of key order.
+
         Diagnostic argument bytes are capped at 8192 UTF-8 bytes and encoded
         requests are capped at 9000 bytes (18,000 hex characters). Violations raise
         InputValidationError locally before dispatch, distinguishing local input
@@ -1590,6 +1600,7 @@ class Runtime:
                 "status": "observed" if wait_for else "sent",
                 "command": command,
                 "wait": wait_result,
+                "completion": None,
             }
         deadline = time.monotonic() + timeout
         if (
@@ -1646,12 +1657,16 @@ class Runtime:
         cursor = self.execute(
             "middleware_command " + encoded, **({"verbose": True} if verbose else {})
         )
+        completion = {}
         try:
-            self.wait(
-                "pattern",
-                pattern="COMMAND_END " + request["id"] + " ",
-                cursor=cursor,
-                timeout=max(0, deadline - time.monotonic()),
+            completion = (
+                self.wait(
+                    "pattern",
+                    pattern="COMMAND_END " + request["id"] + " ",
+                    cursor=cursor,
+                    timeout=max(0, deadline - time.monotonic()),
+                )
+                or {}
             )
         except TimeoutError as error:
             if request["command"] == "client_lua_run":
@@ -1688,6 +1703,17 @@ class Runtime:
             "status": report["status"],
             "report": report,
             "wait": wait_result,
+            # Structured completion contract: the id-bound protocol frame, never
+            # a JSON key order or a source echo. `parse_report` validates the
+            # payload fields (id/command/ok/status) independently.
+            "completion": {
+                "protocol": "COMMAND_END <id> <json>",
+                "id": request["id"],
+                "command": request["command"],
+                "matched_line": completion.get("matched_line"),
+                "checkpoint": cursor,
+                "run_id": (cursor or {}).get("run_id"),
+            },
         }
 
     def probe_client_readiness(self, count=1, timeout=30):
@@ -1915,9 +1941,15 @@ class Runtime:
             else [],
         }
 
-    def _wait_evidence(self, cursor, max_bytes=65536):
+    def _wait_evidence(self, cursor, max_bytes=65536, pattern=None):
         """Bounded command-era tail with the location of the complete owned log."""
+        from .commands import WAIT_HINT, WAIT_SEMANTICS, closest_lines
+
         evidence = {"checkpoint": cursor, "run_id": (cursor or {}).get("run_id")}
+        if pattern is not None:
+            evidence.update(
+                pattern=pattern, wait_semantics=WAIT_SEMANTICS, hint=WAIT_HINT
+            )
         try:
             record = self._record() or {}
             if record and not self._owned(record):
@@ -1945,6 +1977,8 @@ class Runtime:
                 )
         except (OSError, RuntimeError, AttributeError, KeyError) as error:
             evidence["unavailable"] = str(error)
+        if pattern is not None and evidence.get("output"):
+            evidence["closest_lines"] = closest_lines(evidence["output"], pattern)
         return evidence
 
     def wait(
@@ -1958,6 +1992,20 @@ class Runtime:
         failure_pattern=None,
         required_outcome=None,
     ):
+        """Wait for a signal; `pattern` waits match a case-insensitive literal substring.
+
+        Pass the cursor returned by the command dispatch. On success a pattern
+        wait returns `matched_line`, `matched_line_index`, `matched_line_count`,
+        `scanned_lines`, `excluded_echo_lines`, `wait_semantics`, `wait_window`,
+        `checkpoint` and `run_id`. `wait_window` is `post-dispatch` when a cursor
+        was supplied and `retained-history` otherwise, so callers can see when a
+        wait was not anchored to a command checkpoint. Console and diagnostic
+        source echoes (`CONSOLE:`, `Executing:`, `Executing local client code:`,
+        `[echo]`, including their multiline captured source) and completion JSON
+        are never eligible. On timeout, `command_context` carries bounded command
+        -era output, the pattern, the literal-match semantics, a hint and the
+        closest lines when a cursor was supplied.
+        """
         try:
             if signal == "client_command_ready":
                 if type(count) is not int or count < 1 or timeout < 0:
@@ -2009,7 +2057,7 @@ class Runtime:
         except (TimeoutError, RuntimeError) as error:
             if cursor is None:
                 raise
-            evidence = self._wait_evidence(cursor)
+            evidence = self._wait_evidence(cursor, pattern=pattern)
             error.command_context = evidence
             error.args = (str(error) + "; command context: " + json.dumps(evidence),)
             raise
@@ -2051,15 +2099,32 @@ class Runtime:
         if count < 1 or timeout < 0:
             raise ValueError("count must be positive and timeout non-negative")
         deadline = time.monotonic() + timeout
+        if signal == "pattern":
+            from .commands import (
+                COMMAND_END_MARKER,
+                WAIT_SEMANTICS,
+                EchoFilter,
+                completion_frame_pattern,
+                completion_id,
+            )
+            from .commands import strip_ansi as _strip
+
         while True:
+            # One command-era snapshot per poll: every check below must judge the
+            # same bytes, and a pattern wait scans the whole era.
+            window = None
+            if signal == "pattern":
+                window = self.logs(cursor, max_bytes=None)
+            elif failure_pattern or fail_fast:
+                window = self.logs(cursor)
             if failure_pattern:
-                for line in self.logs(cursor, max_bytes=None).splitlines():
+                for line in window.splitlines():
                     if failure_pattern in line:
                         raise RuntimeError(line.strip())
             if fail_fast:
                 from .commands import compilation_failure
 
-                error = compilation_failure(self.logs(cursor))
+                error = compilation_failure(window)
                 if error:
                     raise RuntimeError(
                         "LUA_COMPILE_ERROR (observed after command): " + error
@@ -2092,32 +2157,48 @@ class Runtime:
                 if failures:
                     raise RuntimeError("Client health failure: " + json.dumps(failures))
             matched_lines = []
+            match_count = 0
+            excluded_echoes = 0
+            scanned_lines = 0
             if signal == "pattern":
-                for line in self.logs(cursor, max_bytes=None).splitlines():
-                    clean = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", line)
-                    if re.search(
-                        r"^(?:\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\s+\w+\s+)?"
-                        r"(?:\[middleware\]\s+)?(?:\[(?:lua_run|client_lua_run)\]\s+)?"
-                        r"(?:CONSOLE:|Executing:|\[echo\])",
-                        clean,
-                    ):
+                completion = completion_id(pattern)
+                echoes = EchoFilter()
+                # Keep at least the lines `required_outcome` must inspect.
+                keep = max(count, 8)
+                for index, line in enumerate(window.splitlines()):
+                    scanned_lines += 1
+                    clean = _strip(line)
+                    # Supported echo frames and their captured multiline source
+                    # are never deferred user marker output.
+                    if echoes.rejects(clean):
                         continue
-                    # Completion JSON can embed the echoed source in its output.
-                    # It is protocol data, not deferred user marker output.
-                    if "COMMAND_END " in clean and not pattern.startswith(
-                        "COMMAND_END "
-                    ):
-                        continue
+                    if COMMAND_END_MARKER in clean:
+                        # Completion JSON embeds the echoed source in its payload.
+                        # It is protocol data: an ordinary marker wait never
+                        # inspects it, and a pattern that pins one request id is
+                        # never satisfied by another request's payload.
+                        if not completion_frame_pattern(pattern):
+                            excluded_echoes += 1
+                            continue
+                        own = (
+                            COMMAND_END_MARKER + completion + " " if completion else ""
+                        ).lower()
+                        if own and own not in clean.lower():
+                            excluded_echoes += 1
+                            continue
                     if pattern.lower() in clean.lower():
-                        matched_lines.append(clean)
+                        match_count += 1
+                        if len(matched_lines) < keep:
+                            matched_lines.append((index, clean))
+                excluded_echoes += echoes.excluded
             if signal == "pattern" and cursor is not None and not matched_lines:
                 from .commands import console_rejection
 
-                rejection = console_rejection(self.logs(cursor))
+                rejection = console_rejection(window)
                 if rejection:
                     raise RuntimeError("CONSOLE_COMMAND_REJECTED: " + rejection)
             value = (
-                len(matched_lines)
+                match_count
                 if signal == "pattern"
                 else snapshot.get(
                     {
@@ -2139,12 +2220,14 @@ class Runtime:
                 else value
             ):
                 if required_outcome is not None:
-                    for line in matched_lines[:count]:
-                        outcomes = re.findall(r"(?:^|\s)outcome=([^\s]+)", line)
+                    from .commands import structured_outcomes
+
+                    for _, line in matched_lines[:count]:
+                        outcomes = structured_outcomes(line)
                         if outcomes != [required_outcome]:
                             if not outcomes:
                                 raise RuntimeError(
-                                    "TERMINAL_OUTCOME: matched marker has no outcome field (required_outcome is for structured markers such as PTEST_SESSION_FINISH; focused testfile/testdir callers should inspect their normal summary without required_outcome); matched: "
+                                    'TERMINAL_OUTCOME: matched marker has no outcome field (required_outcome is for structured markers such as PTEST_SESSION_FINISH or JSON markers with an "outcome" field; focused testfile/testdir callers should inspect their normal summary without required_outcome); matched: '
                                     + line
                                 )
                             raise RuntimeError(
@@ -2154,9 +2237,20 @@ class Runtime:
                                 + line
                             )
                 if signal == "pattern":
+                    index, line = matched_lines[count - 1]
                     snapshot = dict(
                         snapshot,
-                        matched_line=matched_lines[count - 1],
+                        matched_line=line,
+                        matched_line_index=index,
+                        matched_line_count=match_count,
+                        scanned_lines=scanned_lines,
+                        excluded_echo_lines=excluded_echoes,
+                        wait_semantics=WAIT_SEMANTICS,
+                        wait_window=(
+                            "post-dispatch"
+                            if cursor is not None
+                            else "retained-history"
+                        ),
                         checkpoint=cursor,
                         run_id=(cursor or {}).get("run_id"),
                     )
@@ -2170,7 +2264,20 @@ class Runtime:
                     + json.dumps(snapshot["client_connection_errors"])
                 )
             if time.monotonic() >= deadline:
-                raise TimeoutError(f"Timed out waiting for {signal}: {snapshot}")
+                raise TimeoutError(
+                    f"Timed out waiting for {signal}: {snapshot}"
+                    + (
+                        "; pattern "
+                        + repr(pattern)
+                        + " not found ("
+                        + WAIT_SEMANTICS
+                        + "; "
+                        + str(excluded_echoes)
+                        + " echo frame line(s) excluded)"
+                        if signal == "pattern"
+                        else ""
+                    )
+                )
             time.sleep(min(0.1, max(0, deadline - time.monotonic())))
 
     def _client_path(self):
