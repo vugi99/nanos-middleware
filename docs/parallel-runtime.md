@@ -271,32 +271,56 @@ returns immediately, without waiting for an optional `wait_for` success marker
 or its `required_outcome`. Callers can use `report.code` to distinguish failures
 without parsing human-readable error text.
 
-When using `required_outcome`, the matched line must have a structured `outcome=TOKEN`
-field (such as `PTEST_SESSION_FINISH id=<id> selector=<pkg> outcome=complete`). If
-`required_outcome` is requested for an unstructured summary marker (such as a focused
-`collider testfile` summary with no `outcome=` field), the wait fails with a
-`TERMINAL_OUTCOME` error explaining that the matched marker has no outcome field. Callers
-running focused testfiles or testdirs must wait for their summary without `required_outcome`.
+When using `required_outcome`, the matched line must have a structured outcome
+field. Two order-independent forms are accepted: the attribute form
+`outcome=TOKEN` (such as `PTEST_SESSION_FINISH id=<id> selector=<pkg>
+outcome=complete`) and the JSON form `"outcome":"TOKEN"` (such as a Collider
+`COLLIDER_FOCUSED_RESULT` payload). JSON key order is never part of the
+contract, so wait for the marker name plus the required outcome instead of a
+fragment that assumes a payload order. If `required_outcome` is requested for an
+unstructured summary marker (such as a focused `collider testfile` summary with
+no outcome field in either form), the wait fails with a `TERMINAL_OUTCOME` error
+explaining that the matched marker has no outcome field. Callers running focused
+testfiles or testdirs must wait for their summary without `required_outcome`.
 
 `Runtime.preflight_clients(policy=...)` returns and persists selected server/client installations and exact engine build comparison evidence. Managed callers use `reject_unknown`; standalone contexts default to `allow_unknown`. Metadata detection uses engine-specific binary literals, never arbitrary version strings or Unreal file product versions. Unknown layouts remain unknown; no automatic updates occur. Checks are repeated before client launch and changed running server installation identities require an owned restart. Windows bridge hosts expose the read-only `runtime_installation` action for their configured client installation.
 
 ### Command waits and failure evidence
 
 Pattern waits with a command cursor inspect only output after the helper's actual
-stdin-dispatch checkpoint. Successful waits return `matched_line`, `checkpoint`
-and `run_id`, including when no `required_outcome` was requested. Native and Lua
-`execute_report(..., wait_for=...)` results expose this receipt as `wait`. Echoed
-source and diagnostic JSON payloads cannot satisfy an ordinary marker wait.
-Use a fresh PTest caller ID for each invocation even when the summary is identical.
+stdin-dispatch checkpoint. The daemon captures that checkpoint before writing the
+console command, so the command's own console echo is inside the window by design
+and is filtered rather than scanned: `CONSOLE:`, `Executing:`,
+`[client_lua_run] Executing local client code:` and `[echo]` frames, their
+relayed client form (`[clogs-bridge] ... Scripting [<player>] ...`) and the
+unstamped continuation lines of a multiline `Executing:` payload are excluded.
+Completion frames (`COMMAND_END <id> {...}`), which embed the echoed source in
+their payload, never satisfy an ordinary marker wait and are eligible only for a
+pattern that pins that request's id.
+
+Matching is a **case-insensitive literal substring, not a regular expression**.
+A marker that disagrees with the emitted text (a missing `side=`, an assumed JSON
+key order, or a typo) therefore consumes the full timeout even though the probe
+finished. Successful waits return `matched_line`, `matched_line_index`,
+`matched_line_count`, `scanned_lines`, `excluded_echo_lines`, `wait_semantics`,
+`wait_window`, `checkpoint` and `run_id`, including when no `required_outcome`
+was requested. Native and Lua `execute_report(..., wait_for=...)` results expose
+this receipt as `wait` and the protocol frame as `completion` (matched line,
+`checkpoint`, `run_id`). `wait_window` is `post-dispatch` with a cursor and
+`retained-history` without one; an unanchored wait can match an older marker, so
+always pass the cursor returned by the dispatch. Use a fresh PTest caller ID for
+each invocation even when the summary is identical.
 
 A command-era `Usage:`, `Unknown command:` or `Command not found:` response fails
 the wait with `CONSOLE_COMMAND_REJECTED`. Running PTest suites can intentionally
 exercise invalid input, so their nested usage lines are not terminal rejections.
 Wait failures retain their existing exception classes and include
 `command_context` in the exception and its message: the original checkpoint,
-server `run_id`, complete `log_path` and at most 64 KiB of current-command output.
-`truncated_before` identifies an omitted prefix. These diagnostics remain visible
-when the manager serializes the exception message.
+server `run_id`, complete `log_path`, at most 64 KiB of current-command output,
+the awaited `pattern`, its `wait_semantics` and `hint`, and up to five
+`closest_lines` ranked by shared tokens so the near miss is visible without
+extending the timeout. `truncated_before` identifies an omitted prefix. These
+diagnostics remain visible when the manager serializes the exception message.
 
 For complete long-run capture, start `read_log_page` from the command's cursor
 and follow its returned cursor while `has_more` is true. Without a cursor the
