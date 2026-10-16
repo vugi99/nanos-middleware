@@ -644,16 +644,33 @@ For structured terminal markers, `--require-outcome VALUE` requires exactly one
 `outcome=VALUE` field on the matched log line. A different, missing, unknown or
 duplicate outcome returns exit code 1 and prints the command output and matched
 marker. This option requires `--wait-for`; command echoes cannot satisfy it.
-When a matched line lacks an `outcome=` token, the command fails with a hint
-explaining that `--require-outcome` is only for structured markers such as
-`PTEST_SESSION_FINISH`. Focused single-test runs such as `collider testfile`
-or `collider testdir` finish with unstructured summary lines (e.g. `Summary: ...`)
-without an `outcome=` token; wait for their normal summary marker without
-`--require-outcome`. Use a session-specific marker so an unrelated suite cannot
-satisfy the wait. Generic `--wait-for` retains its pattern-appearance semantics
-when this option is omitted. Console source echo lines (`CONSOLE:`, diagnostic
-`Executing:`, and `[echo]`) are excluded from every pattern wait. The pattern
-is a literal substring, not a regular expression.
+Two structured forms are accepted and neither depends on JSON key order: an
+attribute field (`outcome=complete`) and a JSON field (`"outcome":"complete"`,
+as emitted by `COLLIDER_FOCUSED_RESULT`). When a matched line carries no outcome
+token at all, the command fails with a hint explaining that `--require-outcome`
+is only for structured markers such as `PTEST_SESSION_FINISH`. Focused
+single-test runs such as `collider testfile` or `collider testdir` finish with
+unstructured summary lines (e.g. `Summary: ...`) without an outcome token; wait
+for their normal summary marker without `--require-outcome`. Use a
+session-specific marker so an unrelated suite cannot satisfy the wait. Generic
+`--wait-for` retains its pattern-appearance semantics when this option is
+omitted. The pattern is a **case-insensitive literal substring, not a regular
+expression**, and it is matched only against lines written after the command's
+own dispatch checkpoint.
+
+Console and diagnostic source echo is never eligible for a pattern wait. The
+excluded frames are the native console echo (`CONSOLE: '...'`), the middleware
+diagnostic echo (`Executing: <source>`, `[client_lua_run] Executing local client
+code: <source>`), and `[echo]` — including relayed client frames
+(`[clogs-bridge] ... Scripting [<player>] ...`) and the unstamped continuation
+lines of a multiline chunk. Completion JSON (`COMMAND_END <id> {...}`) is
+protocol data: it never satisfies an ordinary marker wait, and a pattern that
+pins a request id is satisfied only by that request's own frame. Because the
+match is literal, text that disagrees with the log — a missing `side=`, a JSON
+fragment that assumes a key order, or a typo — waits for the full timeout. On
+timeout the error prints the pattern, the literal-match semantics and, when a
+checkpoint was supplied, the closest lines from the command era so the near miss
+is visible without extending the timeout.
 
 ```sh
 # Structured test session wait: requires outcome=complete
@@ -672,6 +689,13 @@ fail_fast=False, required_outcome="complete")` and
 required_outcome="complete")`. Use the command's returned cursor for fresh waits.
 For unstructured summary waits in Python, call `Runtime.wait("pattern", pattern="Summary:", timeout=60)`
 or `Runtime.execute_report(command, wait_for="Summary:")` without `required_outcome`.
+A successful pattern wait returns `matched_line`, `matched_line_index`,
+`matched_line_count`, `scanned_lines`, `excluded_echo_lines`, `wait_semantics`,
+`wait_window`, `checkpoint` and `run_id`. `wait_window` is `post-dispatch` when a
+cursor was supplied and `retained-history` otherwise; a retained-history wait is
+not anchored to a command checkpoint and can match an older marker, so always
+pass the cursor returned by the dispatch. `execute_report` additionally returns
+`completion` with the matched `COMMAND_END` frame, its checkpoint and `run_id`.
 
 ### Evaluating in a package environment
 

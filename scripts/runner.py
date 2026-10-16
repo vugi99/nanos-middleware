@@ -339,7 +339,7 @@ def main(argv=None):
     server_exec.add_argument("cmd", nargs="*", help="Console command to execute")
     server_exec.add_argument("--file", "-f", type=str, default=None, help="Execute commands or Lua code from a file")
     server_exec.add_argument("--lua", "-l", action="store_true", help="Treat input as Lua source (default command: lua_run)")
-    server_exec.add_argument("--wait-for", type=str, default=None, help="After executing, wait for this literal substring (not a regex) in the server log")
+    server_exec.add_argument("--wait-for", type=str, default=None, help="After executing, wait for this case-insensitive literal substring (not a regex) written after the command checkpoint; source echoes are excluded")
     server_exec.add_argument("--wait-for-file", help="Wait for a completion file to appear or advance its mtime")
     server_exec.add_argument("--wait-for-file-max-age", type=float, help="Maximum age in seconds for the completion file")
     server_exec.add_argument("--timeout", type=int, default=120, help="Timeout in seconds for --wait-for (default: 120)")
@@ -361,7 +361,7 @@ def main(argv=None):
     exec_parser.add_argument("cmd", nargs="*", help="Console command to execute")
     exec_parser.add_argument("--file", "-f", type=str, default=None, help="Execute commands or Lua code from a file")
     exec_parser.add_argument("--lua", "-l", action="store_true", help="Treat input as Lua source (default command: lua_run)")
-    exec_parser.add_argument("--wait-for", type=str, default=None, help="After executing, wait for this literal substring (not a regex) in the server log")
+    exec_parser.add_argument("--wait-for", type=str, default=None, help="After executing, wait for this case-insensitive literal substring (not a regex) written after the command checkpoint; source echoes are excluded")
     exec_parser.add_argument("--wait-for-file", help="Wait for a completion file to appear or advance its mtime")
     exec_parser.add_argument("--wait-for-file-max-age", type=float, help="Maximum age in seconds for the completion file")
     exec_parser.add_argument("--timeout", type=int, default=120, help="Timeout in seconds for --wait-for (default: 120)")
@@ -370,7 +370,7 @@ def main(argv=None):
         command_parser.add_argument('--no-fail-fast', dest='fail_fast', action='store_false',
                                     help='Keep waiting through native Lua compile errors from expected fixtures')
         command_parser.add_argument('--require-outcome', dest='required_outcome',
-                                    help='Require outcome=VALUE on the matched --wait-for line; other or missing outcomes fail (use for structured markers such as PTEST_SESSION_FINISH; do not use for unstructured testfile/testdir summaries)')
+                                    help='Require exactly one structured outcome on the matched --wait-for line, written as outcome=VALUE or JSON "outcome":"VALUE" (order-independent); other or missing outcomes fail (use for structured markers such as PTEST_SESSION_FINISH or COLLIDER_FOCUSED_RESULT; do not use for unstructured testfile/testdir summaries)')
 
     # Lua evaluation always uses the correlated diagnostics route, even for one line.
     for parent in (subparsers, server_sub):

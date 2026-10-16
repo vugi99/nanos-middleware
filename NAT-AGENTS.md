@@ -355,7 +355,7 @@ python3 nanos-middleware/scripts/runner.py server stop
 ```
 
 > [!NOTE]
-> **`--wait-for` only matches lines logged *after* the command is issued.** Source echo lines (`CONSOLE:`, diagnostic `Executing:`, and `[echo]`) are excluded. The wait is anchored to the server log's size at command-issue time, so a pattern that already exists in the log (e.g. a previous run's `Summary:` line) can never end the wait early and make you misjudge whether the command actually completed.
+> **`--wait-for` only matches lines logged *after* the command is issued, and it is a literal substring match.** Source echo lines (`CONSOLE:`, diagnostic `Executing:`, `[client_lua_run] Executing local client code:`, `[echo]`, their relayed `[clogs-bridge]` client form and the unstamped continuation lines of a multiline chunk) are excluded, and completion JSON (`COMMAND_END <id> {...}`) never satisfies an ordinary marker wait. The wait is anchored to the server log's size at command-issue time, so a pattern that already exists in the log (e.g. a previous run's `Summary:` line) can never end the wait early and make you misjudge whether the command actually completed. Matching is case-insensitive but **not** a regular expression and not order-aware: wait for `COLLIDER_FOCUSED_RESULT` with `outcome=complete`/`"outcome":"complete"` rather than for a JSON fragment whose key order you assume. When a wait times out, the error names the pattern, states the literal semantics and lists the closest command-era lines — compare those before extending the timeout.
 
 > [!WARNING]
 > **Never use `--wait-for "Finished in"`.** Collider does not emit that string. For `collider ptest`, use a fresh `--session-id` and wait for `PTEST_SESSION_FINISH id=<id>`; generic `Summary:` or `Testing Session Finished` markers can match nested fixture output before the root suite ends. A manual `collider clientfile` has no ptest lifecycle marker, so wait for its server-side `Summary:` line, written after client reports are aggregated. Do not wait for `Client test run finished`, which is a client log and can precede aggregation.
@@ -532,7 +532,7 @@ python3 nanos-middleware/scripts/runner.py logs --clean
 
 > **Note:** `--client-ready` depends on the `middleware` package being loaded. `agent-tools` is optional. It reports a per-player **ready state** (idempotent per player), not a raw count of ready events.
 
-File-based completion is available with `exec --wait-for-file PATH [--wait-for-file-max-age SECONDS] --timeout SECONDS`. Existing files require an mtime advance after command issue. `--wait-for` remains a literal substring, not regex alternation; waits are mutually exclusive. Timeouts print recent command-era output. See [completion files](README.md#completion-files-and-timeout-diagnostics).
+File-based completion is available with `exec --wait-for-file PATH [--wait-for-file-max-age SECONDS] --timeout SECONDS`. Existing files require an mtime advance after command issue. `--wait-for` remains a case-insensitive literal substring, not regex alternation; waits are mutually exclusive. Timeouts print recent command-era output plus the pattern, the literal-match semantics and the closest command-era lines. See [completion files](README.md#completion-files-and-timeout-diagnostics).
 
 
 ### Expected fixture errors and structured completion
@@ -552,3 +552,9 @@ For suites containing intentional invalid Lua fixtures, pass `--no-fail-fast` to
   `--require-outcome`. Passing `--require-outcome` to an unstructured summary marker fails
   with an explanation that the matched marker has no outcome field. Generic pattern waits
   only require a substring match when `--require-outcome` is omitted.
+- **Collider JSON result markers (`COLLIDER_FOCUSED_RESULT {...}`)**:
+  Emit a JSON payload whose key order is alphabetical and is **not** a contract. Wait for
+  `COLLIDER_FOCUSED_RESULT` with `--require-outcome complete`: the outcome is read from the
+  JSON `"outcome"` field, so a reordered payload still validates. Never wait for a JSON
+  fragment such as `{"version":1,"session_id":` — that assumes an order and stalls until
+  the timeout.
