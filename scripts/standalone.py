@@ -49,6 +49,22 @@ def report_client_truncation(result):
         )
 
 
+def report_result_diagnostics(result):
+    """Surface compile/truncation and unexecuted-probe verdicts on stderr.
+
+    The correlated result already carries both verdicts (`input_diagnostic` for
+    a rejected source, `probe` for a callable that was never called). Without
+    this notice an operator only sees the raw engine output, which is how a
+    truncated payload was mistaken for bad Lua.
+    """
+    input_diagnostic = result.get("input_diagnostic") or {}
+    if input_diagnostic.get("message"):
+        print(f"[input diagnostic] {input_diagnostic['message']}", file=sys.stderr)
+    probe = result.get("probe") or {}
+    if probe.get("message"):
+        print(f"[probe] {probe['message']}", file=sys.stderr)
+
+
 def resolve_client_connect(connect, runtime):
     """Use the live standalone-owned server when no endpoint was supplied."""
     if connect is not None:
@@ -386,6 +402,7 @@ def install(host_dir=None):
                 )
                 cursor = result["cursor"]
                 report_client_truncation(result)
+                report_result_diagnostics(result)
                 if result["status"] == "failed":
                     print(result["output"])
                     return False
@@ -401,16 +418,27 @@ def install(host_dir=None):
                     required_outcome=required_outcome,
                 )
             elif wait_for_file:
-                from nanos_middleware.commands import compilation_failure
+                from nanos_middleware.commands import (
+                    compilation_failure,
+                    compile_diagnostic,
+                    echoed_source,
+                )
 
                 deadline = time.monotonic() + wait_timeout
                 while True:
-                    error = (
-                        compilation_failure(runtime.logs(cursor)) if fail_fast else None
-                    )
+                    window = runtime.logs(cursor) if fail_fast else ""
+                    error = compilation_failure(window) if fail_fast else None
                     if error:
+                        echoed = echoed_source(window)
+                        diagnostic = compile_diagnostic(
+                            error,
+                            received=len(echoed.encode("utf-8")) if echoed else None,
+                        )
                         raise RuntimeError(
-                            "LUA_COMPILE_ERROR (observed after command): " + error
+                            "LUA_COMPILE_ERROR (observed after command): "
+                            + error
+                            + "; diagnosis: "
+                            + diagnostic["message"]
                         )
                     record = runtime.owned_server()
                     if record and record.get("memory_failure"):
