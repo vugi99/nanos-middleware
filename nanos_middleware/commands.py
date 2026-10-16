@@ -112,3 +112,20 @@ def compilation_failure(output):
         ):
             return line.strip()
     return None
+
+
+def console_rejection(output):
+    """Recognize native console rejection lines without treating echoed Lua as errors."""
+    if "PTEST_SESSION_START " in output:
+        return None  # Running suites may deliberately exercise invalid console inputs.
+    for line in re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", output).splitlines():
+        if any(
+            marker in line
+            for marker in ("CONSOLE:", "Executing:", "[echo]", "COMMAND_END ")
+        ):
+            continue
+        if re.search(
+            r"(?:^|\s)(?:Usage:|Unknown command:|Command not found:)", line, re.I
+        ):
+            return line.strip()
+    return None

@@ -28,15 +28,18 @@ def installation(path, kind):
             }
             if stat.st_size == 0:
                 return result
-            anchor = (
-                b"Failed to erase Entity #"
+            anchors = (
+                (b"Failed to erase Entity #", b"Re-Spawning Entity ID #")
                 if kind == "server"
-                else b"Destroying Framework."
+                else (b"Destroying Framework.",)
             )
             with mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
                 matches = set(
                     re.findall(
-                        rb"\x00([0-9]+\.[0-9]+\.[0-9]+)\x00" + re.escape(anchor), data
+                        rb"\x00([0-9]+\.[0-9]+\.[0-9]+)\x00(?:"
+                        + b"|".join(re.escape(anchor) for anchor in anchors)
+                        + b")",
+                        data,
                     )
                 )
             if len(matches) == 1:
@@ -67,7 +70,7 @@ def compare(server, client, policy="reject_unknown"):
         if known
         else "unknown"
     )
-    return {
+    result = {
         "server": server,
         "client": client,
         "status": status,
@@ -76,3 +79,19 @@ def compare(server, client, policy="reject_unknown"):
         "allowed": status == "compatible"
         or (status == "unknown" and policy == "allow_unknown"),
     }
+
+    if status == "unknown":
+        result["detail"] = (
+            "Engine build metadata is unknown or ambiguous; policy version_policy="
+            + policy
+            + (
+                " rejects launch. After checking the installations, the operator may set version_policy=allow_unknown; known mismatches remain rejected."
+                if policy == "reject_unknown"
+                else " permits unknown metadata; compatibility is unverified."
+            )
+        )
+    elif status == "mismatch":
+        result["detail"] = (
+            "Known server/client engine versions differ; update the installations to matching builds."
+        )
+    return result

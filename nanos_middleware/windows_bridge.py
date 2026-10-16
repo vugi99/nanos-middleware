@@ -12,6 +12,18 @@ class WindowsBridge:
     def __init__(self, directory):
         self.directory = Path(directory)
 
+    def health_status(self):
+        """Heartbeat availability is not client process or command readiness."""
+        try:
+            host = json.loads((self.directory / "host.json").read_text())
+            age = time.time() - host["heartbeat"]
+            return {
+                "available": bool(host.get("token")) and 0 <= age < 5,
+                "heartbeat_age_seconds": age,
+            }
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            return {"available": False, "detail": str(error)}
+
     def request(self, action, payload=None, timeout=20):
         try:
             host = json.loads((self.directory / "host.json").read_text())

@@ -1557,8 +1557,9 @@ class Runtime:
         request = diagnostic_request(command, package=package)
         if request is None:
             cursor = self.execute(command)
+            wait_result = None
             if wait_for:
-                self.wait(
+                wait_result = self.wait(
                     "pattern",
                     pattern=wait_for,
                     cursor=cursor,
@@ -1571,6 +1572,7 @@ class Runtime:
                 "output": self.logs(cursor),
                 "status": "observed" if wait_for else "sent",
                 "command": command,
+                "wait": wait_result,
             }
         deadline = time.monotonic() + timeout
         if (
@@ -1652,8 +1654,9 @@ class Runtime:
         if diagnostics is not None:
             report["diagnostics"] = diagnostics
             output += "\nClient diagnostic snapshot: " + json.dumps(diagnostics)
+        wait_result = None
         if report["ok"] and wait_for:
-            self.wait(
+            wait_result = self.wait(
                 "pattern",
                 pattern=wait_for,
                 cursor=cursor,
@@ -1667,6 +1670,33 @@ class Runtime:
             "output": output,
             "status": report["status"],
             "report": report,
+            "wait": wait_result,
+        }
+
+    def probe_client_readiness(self, count=1, timeout=30):
+        """Prove fresh player command replies without claiming process attribution."""
+        if type(count) is not int or count < 1 or timeout < 0:
+            raise ValueError("count must be positive and timeout non-negative")
+        marker = "client-ready-" + secrets.token_hex(16)
+        result = self.execute_report(
+            'client_lua_run all return "' + marker + '"', timeout=timeout
+        )
+        report = result.get("report", {})
+        clients = report.get("clients") or []
+        players = {
+            item.get("player")
+            for item in clients
+            if item.get("ok") is True
+            and marker in item.get("output", "")
+            and type(item.get("player")) is int
+        }
+        return {
+            "command_ready": report.get("ok") is True and len(players) >= count,
+            "ready_player_ids": sorted(players),
+            "request_id": report.get("id"),
+            "checkpoint": result.get("cursor"),
+            "result": result,
+            "process_attribution": "unavailable",
         }
 
     def _client_diagnostic_snapshot(self, cursor):
@@ -1717,12 +1747,25 @@ class Runtime:
                         "runtime_health", {"entry": record}
                     )
                     if health.get("code"):
+                        if health["code"] == "CLIENT_HEALTH_UNAVAILABLE":
+                            health = dict(
+                                health,
+                                process_status=status,
+                                predicate="fresh_native_health_snapshot",
+                                host=self._client_runtime(
+                                    record
+                                ).bridge.health_status(),
+                            )
                         failures.append(health)
                 except (RuntimeError, OSError, ValueError) as error:
                     failures.append(
                         {
-                            "code": "CLIENT_HOST_UNAVAILABLE",
+                            "code": "CLIENT_HEALTH_UNAVAILABLE",
                             "pid": record.get("pid"),
+                            "process_status": status,
+                            "health_status": "unavailable",
+                            "predicate": "runtime_health",
+                            "host": self._client_runtime(record).bridge.health_status(),
                             "detail": str(error),
                         }
                     )
@@ -1842,7 +1885,96 @@ class Runtime:
             else [],
         }
 
+    def _wait_evidence(self, cursor, max_bytes=65536):
+        """Bounded command-era tail with the location of the complete owned log."""
+        evidence = {"checkpoint": cursor, "run_id": (cursor or {}).get("run_id")}
+        try:
+            record = self._record() or {}
+            if record and not self._owned(record):
+                raise RuntimeError("Command evidence belongs to another context")
+            evidence.update(run_id=record.get("run_id"), log_path=record.get("log"))
+            if record.get("log") and cursor is not None:
+                with Path(record["log"]).open("rb") as file:
+                    stat = os.fstat(file.fileno())
+                    if (
+                        record.get("run_id") != cursor.get("run_id")
+                        or stat.st_ino != cursor.get("inode")
+                        or stat.st_size < cursor["offset"]
+                    ):
+                        raise RuntimeError("Command checkpoint log changed")
+                    offset = max(cursor["offset"], stat.st_size - max_bytes)
+                    file.seek(offset)
+                    evidence.update(
+                        output=file.read(max_bytes).decode("utf-8", errors="replace"),
+                        truncated_before=offset > cursor["offset"],
+                    )
+            else:
+                text = self.logs(cursor)
+                evidence.update(
+                    output=text[-max_bytes:], truncated_before=len(text) > max_bytes
+                )
+        except (OSError, RuntimeError, AttributeError, KeyError) as error:
+            evidence["unavailable"] = str(error)
+        return evidence
+
     def wait(
+        self,
+        signal,
+        count=1,
+        cursor=None,
+        timeout=120,
+        pattern=None,
+        fail_fast=False,
+        failure_pattern=None,
+        required_outcome=None,
+    ):
+        try:
+            if signal == "client_command_ready":
+                if type(count) is not int or count < 1 or timeout < 0:
+                    raise ValueError("count must be positive and timeout non-negative")
+                deadline = time.monotonic() + timeout
+                while True:
+                    health = self.signals()
+                    failures = [
+                        item
+                        for item in health.get("client_errors", [])
+                        if item.get("code") != "CLIENT_HEALTH_UNAVAILABLE"
+                    ]
+                    if health["process_status"] != "alive" or failures:
+                        raise RuntimeError(
+                            "Client command readiness health failure: "
+                            + json.dumps(health)
+                        )
+                    receipt = self.probe_client_readiness(
+                        count, max(0, deadline - time.monotonic())
+                    )
+                    if receipt["command_ready"]:
+                        return dict(health, client_command_readiness=receipt)
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(
+                            "Client command readiness not observed: "
+                            + json.dumps(receipt)
+                        )
+                    time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+            return self._wait(
+                signal,
+                count,
+                cursor,
+                timeout,
+                pattern,
+                fail_fast,
+                failure_pattern,
+                required_outcome,
+            )
+        except (TimeoutError, RuntimeError) as error:
+            if cursor is None:
+                raise
+            evidence = self._wait_evidence(cursor)
+            error.command_context = evidence
+            error.args = (str(error) + "; command context: " + json.dumps(evidence),)
+            raise
+
+    def _wait(
         self,
         signal,
         count=1,
@@ -1912,10 +2044,13 @@ class Runtime:
                 )
             if signal in ("client_connected", "client_ready"):
                 health = self.signals() if cursor else snapshot
-                if health["client_errors"]:
-                    raise RuntimeError(
-                        "Client health failure: " + json.dumps(health["client_errors"])
-                    )
+                failures = [
+                    item
+                    for item in health["client_errors"]
+                    if item.get("code") != "CLIENT_HEALTH_UNAVAILABLE"
+                ]
+                if failures:
+                    raise RuntimeError("Client health failure: " + json.dumps(failures))
             matched_lines = []
             if signal == "pattern":
                 for line in self.logs(cursor, max_bytes=None).splitlines():
@@ -1935,6 +2070,12 @@ class Runtime:
                         continue
                     if pattern.lower() in clean.lower():
                         matched_lines.append(clean)
+            if signal == "pattern" and cursor is not None and not matched_lines:
+                from .commands import console_rejection
+
+                rejection = console_rejection(self.logs(cursor))
+                if rejection:
+                    raise RuntimeError("CONSOLE_COMMAND_REJECTED: " + rejection)
             value = (
                 len(matched_lines)
                 if signal == "pattern"
@@ -1972,7 +2113,13 @@ class Runtime:
                                 + "; matched: "
                                 + line
                             )
-                    snapshot = dict(snapshot, matched_line=matched_lines[count - 1])
+                if signal == "pattern":
+                    snapshot = dict(
+                        snapshot,
+                        matched_line=matched_lines[count - 1],
+                        checkpoint=cursor,
+                        run_id=(cursor or {}).get("run_id"),
+                    )
                 return snapshot
             if (
                 signal in ("client_connected", "client_ready")
@@ -2248,7 +2395,17 @@ class Runtime:
                 record = uncertain
                 spawned.append(record)
                 if self.bridge:
-                    self.bridge.request("runtime_monitor", {"entry": record})
+                    try:
+                        self.bridge.request("runtime_monitor", {"entry": record})
+                    except (RuntimeError, OSError, ValueError) as error:
+                        if self.process_status(record) != "alive":
+                            raise
+                        record["health_monitor"] = {
+                            "health_status": "unavailable",
+                            "predicate": "runtime_monitor",
+                            "detail": str(error),
+                            "host": self.bridge.health_status(),
+                        }
                 _write(self.clients_path, records)
                 if timeout:
                     subprocess.Popen(
