@@ -21,7 +21,7 @@ class IssueRegressions(unittest.TestCase):
         self.root = Path(temporary.name)
         self.runtime = Runtime(RuntimeContext(self.root, self.root / "state"))
         self.log = self.root / "server.log"
-        self.log.write_text("SUCCESS  Server started!\nSummary: old\nfalse\n")
+        self.log.write_bytes(b"SUCCESS  Server started!\nSummary: old\nfalse\n")
         self.record = dict(run_id="current-run", log=str(self.log), offline=True)
         for name, value in (
             ("_record", self.record),
@@ -34,8 +34,8 @@ class IssueRegressions(unittest.TestCase):
             self.addCleanup(mocked.stop)
 
     def append(self, text):
-        with self.log.open("a") as stream:
-            stream.write(text)
+        with self.log.open("ab") as stream:
+            stream.write(text.encode("utf-8"))
 
     def test_server_neighborhoods_and_ambiguity(self):
         exe = self.root / "server"

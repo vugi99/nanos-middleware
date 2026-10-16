@@ -75,6 +75,18 @@ class SessionCaptureCliTests(SandboxTestCase):
                 source, "run-a", MARKER_FORMATS["generic"], output=str(source)
             )
 
+    def test_stdout_preserves_bytes_with_windows_newline_translation(self):
+        source = Path("game.log")
+        block = "SESSION_START id=run-a\r\nUTF-8: caf\u00e9\t  \r\nLF line\nSESSION_FINISH id=run-a\r\n".encode("utf-8")
+        source.write_bytes(block)
+        raw = io.BytesIO()
+        with io.TextIOWrapper(raw, encoding="utf-8", newline="\r\n") as windows_stdout:
+            with redirect_stdout(windows_stdout), redirect_stderr(io.StringIO()):
+                code = read_logs.read_session_file(source, "run-a", MARKER_FORMATS["generic"])
+            windows_stdout.flush()
+            self.assertEqual(code, 0)
+            self.assertEqual(raw.getvalue(), block)
+
     def test_partial_and_unavailable_client_capture_are_explicit(self):
         Path("client.log").write_text("SESSION_START id=run-a\nlive\n")
         for path, status in (
@@ -100,7 +112,7 @@ class SessionCaptureCliTests(SandboxTestCase):
         block = (
             "SESSION_START id=run-a\n" + "evidence\n" * 80 + "SESSION_FINISH id=run-a\n"
         )
-        log.write_text(block + "adjacent\n")
+        log.write_bytes((block + "adjacent\n").encode())
         (state / "runtime_server.json").write_text(json.dumps(dict(log=str(log))))
         command = [
             sys.executable,
@@ -123,7 +135,7 @@ class SessionCaptureCliTests(SandboxTestCase):
 
     def test_all_targets_extract_independently_and_propagate_missing_capture(self):
         block = "SESSION_START id=run-a\nserver evidence\nSESSION_FINISH id=run-a\n"
-        Path("server.log").write_text(block)
+        Path("server.log").write_bytes(block.encode())
         Path("client.log").write_text("unrelated client tail\n")
         output, diagnostic = io.StringIO(), io.StringIO()
         with (
