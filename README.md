@@ -93,6 +93,11 @@ python3 nanos-middleware/scripts/runner.py signals wait --client-disconnected --
 python3 nanos-middleware/scripts/runner.py logs --target server [--lines 50 | --tail 50] [--grep PATTERN] [--since "YYYY-MM-DD HH:MM:SS"]
 python3 nanos-middleware/scripts/runner.py logs --list
 python3 nanos-middleware/scripts/runner.py logs --clean
+
+# Attributed client output (bounded, paged, per-entry truncation)
+python3 nanos-middleware/scripts/runner.py client output --player 7 [--json]
+python3 nanos-middleware/scripts/runner.py client output --channel [--json]
+python3 nanos-middleware/scripts/runner.py client output --cursor '{"run_id": "...", "artifact": "...", "inode": 1, "offset": 0}'
 ```
 
 With no `--connect`, client start targets the live server owned by this standalone runtime; if none is available, it keeps the `127.0.0.1:7777` fallback. The default auto-stop timeout is 1200 seconds for light clients and 600 seconds for full clients.
@@ -117,8 +122,60 @@ The same flags are available on `server exec`. Prefer the exact `PTEST_SESSION_F
 
 `server start` records an owned process identity and returns a nonzero status on an observed launch failure. If the engine exits during startup or a readiness wait, diagnostics include its recorded exit code when available and a bounded tail of the owned server log; helper startup failures also include the helper log tail. Runtime state and logs are retained for diagnosis. Use `signals wait --server-ready --timeout 120` before runtime commands; launch acknowledgment alone does not establish readiness. `server stop --kill` immediately stops only the verified owned engine and checks helper/group cleanup.
 
+> **Client logs (single-client only, last resort).** `logs --target client` exists but is a last resort: Unreal Engine buffers client log output in memory, files are frequently 0 bytes/incomplete while a client runs, and reading does not work for multiple clients. A graceful `client stop` forces a flush, so a **single** client's log is usually complete after `client stop` (force-kill still loses output). These files are one machine-global Unreal directory, so every client-target read is labelled `attribution: unqualified_global` / `per_client_evidence: false` and must never be presented as one client's evidence. NUL padding left by a rotation or crash is removed and reported rather than returned as data.
 
-> **Client logs (single-client only, last resort).** `logs --target client` exists but is a last resort: Unreal Engine buffers client log output in memory, files are frequently 0 bytes/incomplete while a client runs, and reading does not work for multiple clients. A graceful `client stop` forces a flush, so a **single** client's log is usually complete after `client stop` (force-kill still loses output). Prefer server-side capture (`clogs-bridge`) or `client_lua_run` round-trips (results echo back to the server console).
+### Attributed client output
+
+Three different things are easily confused. Only the first two reach this process and can be attributed to an exact client:
+
+| Source | What it is | Attribution | How to read it |
+| --- | --- | --- | --- |
+| Collected evaluation returns | The value a `client_lua_run` probe returns, one entry per addressed client | Exact: the report names the player ID that answered | `client eval` / `exec 'client_lua_run <id> ...'`, then `client output --player <id>` |
+| Bridge-forwarded client output | The in-game middleware bridge echoes a client's evaluation returns (`ClientLuaResult ...`) and error-level client diagnostics (`Client runtime error from <name> (ID: n):`) into the **server** console | Exact: the echoed player ID. Raw `Console.Log` lines are **not** forwarded by the middleware bridge; that is `clogs-bridge`'s job | `client output --channel` |
+| Native Windows client logs | Unreal Engine log files on the host filesystem | None: machine-global, buffered, rotated and NUL padded | `logs --target client` (last resort, single client) |
+
+Every `client_lua_run` reply now carries a `client_output` block with `artifact`, `cursor`, per-entry marks and a `not_captured` list, and each entry in the report is marked individually:
+
+- `"truncated": true` -- the retained text is provably incomplete (the bridge's ` [truncated]` marker, or a NUL-padded record).
+- `"truncated": null` -- completeness cannot be established (the entry reached the bridge's 512-character bound, or the composite reply reported truncation without naming the entry). Never read this as "everything was captured".
+- `"truncated": false` -- the entry is below the bridge bound.
+
+The text that was actually transmitted is retained under the runtime state directory and paged with the same cursor shape as `Runtime.read_log_page`: `client output --player 7` starts at the beginning of the retained result, and each page prints its continuation `--cursor` on stderr. Text beyond the bridge bound was never transmitted to this process; the reply says so instead of pretending the value is complete.
+
+`client output --player <id>` refuses to substitute another client's output: a cursor whose retained record does not contain that player is rejected. The `--channel` form pages the session channel of bridge echoes, and reports `bridge_forwarded: not_observed` (never "no output") when no forwarded line was seen, because a disabled bridge and buffered client writes are indistinguishable from silence.
+
+#### Return-and-print recipe for loaded file chunks
+
+Inline evaluation source is capped at 8192 UTF-8 bytes, so larger probes are staged in a package file and loaded with `Package.Require`. A staged chunk should **return** a bounded value; a client `print` is not a supported transport (only error-level client output is forwarded).
+
+```lua
+-- Packages/<pkg>/Client/Probe.lua
+local probe = {}
+
+function probe.Run()
+    local total = 0
+    for index = 1, 1000 do total = total + index end
+    -- Return one short value; longer results are cut at the bridge bound.
+    return string.format("total=%d", total)
+end
+
+return probe
+```
+
+```bash
+# 1. Load the staged file on the clients and wait for readiness.
+python3 scripts/runner.py exec "package reload all"
+python3 scripts/runner.py signals wait --client-ready --count 1 --timeout 90
+
+# 2. Run the loaded chunk on one client and return its value.
+python3 scripts/runner.py client eval --player 7 'return Package.Require("Client/Probe.lua").Run()'
+
+# 3. Page the retained, attributed result for that exact client.
+python3 scripts/runner.py client output --player 7 --json
+python3 scripts/runner.py client output --cursor '<cursor from the previous page>'
+```
+
+If a measurement is larger than the bridge bound, write it from Lua to a file inside the package/staging directory and return the path plus a short summary; the full text is then read from that file instead of being cut in transport.
 
 The server uses the Playtest App ID by default. To start it with the normal game App ID, pass the server option through `--extra-args`:
 

@@ -191,3 +191,41 @@ class ClientDiagnosticTests(unittest.TestCase):
             snapshot = runtime._client_diagnostic_snapshot(None)
         self.assertEqual(snapshot["recent_diagnostics"], ["S_ERR client error"])
         self.assertEqual(len(snapshot["recent_heartbeats"]), 16)
+
+
+class ClientOutputRetentionFallbackTests(unittest.TestCase):
+    """Retention is diagnostic: it never replaces the correlated reply."""
+
+    def test_unavailable_retention_keeps_the_correlated_reply_intact(self):
+        runtime = object.__new__(Runtime)
+        request = {
+            "id": "a" * 32,
+            "command": "client_lua_run",
+            "args": ["all", "return 1"],
+        }
+        report = {
+            "id": request["id"],
+            "command": "client_lua_run",
+            "ok": True,
+            "status": "completed",
+            "output": "command output",
+            "truncated": False,
+            "clients": [{"player": 7, "ok": True, "output": "value"}],
+        }
+        with (
+            patch("nanos_middleware.commands.diagnostic_request", return_value=request),
+            patch.object(runtime, "execute", return_value={"offset": 4}),
+            patch.object(
+                runtime,
+                "logs",
+                return_value="COMMAND_END " + request["id"] + " " + json.dumps(report),
+            ),
+            patch.object(runtime, "wait", return_value={}),
+        ):
+            result = runtime.execute_report("client_lua_run all return 1")
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(
+            result["report"]["clients"],
+            [{"player": 7, "ok": True, "output": "value"}],
+        )
+        self.assertNotIn("client_output", result)

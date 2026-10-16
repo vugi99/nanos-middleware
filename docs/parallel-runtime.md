@@ -137,6 +137,8 @@ with replacement characters. Signals inspect the full selected range and return 
 snapshots. Checkpointed readiness waits require newly emitted ready lines; a ready
 line preceding package reload cannot satisfy them. Pattern waits accept `count`
 and require that many matching log lines after the supplied checkpoint.
+Client-originated output uses the same cursor shape through `client_output`; see
+[Attributed client output](#attributed-client-output).
 
 ## Standalone workflow
 
@@ -332,6 +334,57 @@ Windows process replied. This proof concerns the observed instant and must be
 repeated after reload/reconnect. Failure to reply is distinct from an unavailable
 native monitor. Health warnings remain in signal snapshots for diagnosis while
 `CLIENT_HEALTH_UNAVAILABLE` alone does not abort connection/readiness waits.
+
+### Attributed client output
+
+Three sources must not be conflated, and only two of them carry an exact client
+identity into this process. Collected **evaluation returns** come from a
+correlated `client_lua_run` report and name the player that answered.
+**Bridge-forwarded** client output is the echo the in-game middleware writes into
+the server console (`ClientLuaResult ...`, `Client runtime error from <name>
+(ID: n):`); its identity is the echoed player ID and its source is a log echo.
+Raw client `Console.Log` lines are not forwarded by the middleware bridge.
+Native **Windows client logs** are machine-global Unreal files with no player or
+process attribution; `logs --target client` labels them `unqualified_global` and
+they are never per-client evidence.
+
+Every `client_lua_run` result carries `client_output`:
+
+```python
+result = runtime.execute_report('client_lua_run all return "value"')
+page = result["client_output"]
+print(page["attribution"]["clients"], page["truncation"])
+entry = result["report"]["clients"][0]
+print(entry["truncated"], entry["truncation_evidence"], entry["remainder"])
+```
+
+`client_output` contains `entries`, `truncation`, `attribution`, `not_captured`,
+`artifact`, `cursor`, `output`, `truncated_before` and `has_more`. The in-game
+bridge cuts each client entry before transmission, so `truncated` is `True` only
+when incompleteness is proven (its ` [truncated]` marker or a NUL-padded record),
+`None` when the entry reached the bridge bound or the composite reply reported
+truncation without naming an entry, and `False` when the entry is below the
+bound. `None` is not "captured everything"; `not_captured` states that text
+beyond the bridge bound was never transmitted and cannot be recovered here.
+
+Retention and paging mirror server logs. `read_client_output_page(cursor,
+max_bytes=65536)` returns `{output, cursor, truncated_before, has_more}` with the
+same strictly validated cursor (`run_id`, `artifact`, `inode`, `offset`),
+1 MiB page bound and refusal of foreign sessions, unretained artifacts and
+rotated/truncated files. `client_probe_output(player=..., request_id=...)` starts
+at the beginning of the newest retained probe and never substitutes another
+client's output; `client_output_channel(cursor=None, max_bytes=65536)` pages the
+session channel of bridge echoes and refreshes it incrementally, so a line that
+arrives after the command completed is still observed. Probes are retained for
+the most recent 32 requests per context and the channel artifact rotates at 4 MiB;
+a cursor whose artifact was pruned or rotated is refused rather than served from
+another session. Absence of forwarded lines is reported as `not_observed`, which
+is not proof that a client produced no output -- a disabled bridge and Unreal's
+buffered client writes look identical.
+
+`Runtime._client_diagnostic_snapshot(cursor)` (used by timeout and failure
+diagnostics) now also carries a bounded `client_output` document, so a failed
+client probe includes attributed context instead of only global error tails.
 
 ### Live server version regression
 
