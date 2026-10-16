@@ -615,6 +615,53 @@ returns `CLIENT_CHILD_EXIT_PENDING` with its PID/role and a retry hint. PID reus
 foreign executable changes or failed inspection preserve ownership. Reservations
 are released only after the complete owned tree is proven dead.
 
+### Client launch failure and Steam auth-ticket exhaustion
+
+A Windows client can start, stay alive and never connect because Steam refused a
+Web API auth ticket. The client log then contains:
+
+```
+FATAL Failed to get Steam Auth Ticket for Web API! Too many Steam auth tickets may be pending.
+```
+
+`start_clients` and the client readiness wait classify that condition as
+`CLIENT_STEAM_AUTH_EXHAUSTED` (`client_steam_auth_exhausted`) instead of reporting
+only a readiness timeout, stop the failed launch, and record the failure in the
+context state directory as `client_launch_failure.json`. While that record is
+active, new launches are refused before any process is spawned, so an agent cannot
+burn time and tickets on blind retries.
+
+The reported evidence is a bounded excerpt of the client log **attributed to this
+launch**: the run marker `-nanos-session-<run_id>`, the spawn time and the log
+file identity select the section, which ends at the next launch marker. A FATAL
+line in an older section (a previous client or a peer) is never reported as the
+current launch's failure, and rotated, NUL-padded or UTF-16LE records are decoded
+before matching. Evidence carries only the log path, the section bounds and the
+redacted excerpt, so no credential or token is printed.
+
+Client logs are discovered like `logs --target client`: `NANOS_CLIENT_LOG_DIR`
+overrides discovery, otherwise `LOCALAPPDATA` and the mounted Windows user
+profiles under `/mnt/c/Users/*/AppData/Local/NanosWorld/Saved/Logs` are used.
+Unavailable or unreadable logs are reported as such and never guessed at.
+
+Recovery is operational: restart Steam on the Windows host (this clears the
+pending-ticket state), reuse an already connected client for further work when one
+exists, then clear the block and let the next launch probe again:
+
+```bash
+python3 scripts/runner.py client launch-status
+python3 scripts/runner.py client reset-launch-failure --reason "restarted Steam"
+python3 scripts/runner.py client start --count 1
+```
+
+`Runtime.client_launch_failure(reprobe=True)` and
+`Runtime.reset_client_launch_failure(reason=...)` provide the same report and
+reset to managers; `Runtime.start_clients(..., launch_failure_probe=0)` skips the
+bounded post-spawn log probe (default 3 seconds; it only waits once a log section
+is attributed to the launch). A failed launch raises `ClientLaunchError` carrying
+`evidence`; other launch failures keep their original error and gain an
+attribution note. Launch-rate advice is operational guidance, not an engine limit.
+
 ### Live WSL verification
 
 Install the session manager from the matching source branch, bootstrap the durable

@@ -105,7 +105,8 @@ def _verify_handoff_target(handoff, argv, workspace, host_dir):
         from session_handoff import client_bindings
         from session_route import context_directory
 
-        if argv[:2] not in (["client", "status"], ["client", "stop"]):
+        if argv[:2] not in (["client", "status"], ["client", "stop"],
+                            ["client", "launch-status"], ["client", "reset-launch-failure"]):
             raise ValueError("HANDOFF_REFUSED: invalid client lifecycle request")
         context = os.environ.get("NANOS_CLIENT_CONTEXT", "standalone")
         state_dir = context_directory(workspace, context).resolve()
@@ -199,7 +200,7 @@ def _verify_handoff_target(handoff, argv, workspace, host_dir):
     except (ValueError, KeyError, TypeError) as exc:
         raise ValueError("HANDOFF_REFUSED: owner status did not return a server identity") from exc
     stopped_status = (
-        (argv in (["status"], ["server", "status"]) or argv[:2] in (["server", "start"], ["client", "status"], ["client", "stop"]))
+        (argv in (["status"], ["server", "status"]) or argv[:2] in (["server", "start"], ["client", "status"], ["client", "stop"], ["client", "launch-status"], ["client", "reset-launch-failure"]))
         and server.get("state") == "STOPPED"
         and session.get("recorded_id") == run_id
     )
@@ -436,6 +437,11 @@ def main(argv=None):
 
     client_status = client_sub.add_parser("status", help="Check NanosWorld client status")
     client_status.add_argument("--verbose", action="store_true", help="Show all historical auto-stop notes")
+
+    client_sub.add_parser("launch-status", help="Report a terminal client launch failure that blocks new launches")
+
+    client_launch_reset = client_sub.add_parser("reset-launch-failure", help="Clear a recorded client launch failure after operator recovery")
+    client_launch_reset.add_argument("--reason", type=str, default="", help="What changed (for example: restarted Steam)")
 
     client_cache_clear = client_sub.add_parser("cache-clear", help="Clear a package's client-side cache so deletions sync on next join")
     client_cache_clear.add_argument("--package", type=str, default=None, help="Package name to clear (e.g. collider)")
@@ -762,6 +768,12 @@ def main(argv=None):
             signals.collect_signals()
         elif args.action == "status":
             client.client_status(verbose=args.verbose)
+        elif args.action == "launch-status":
+            if not client.client_launch_status():
+                sys.exit(1)
+        elif args.action == "reset-launch-failure":
+            if not client.reset_launch_failure(reason=args.reason):
+                sys.exit(1)
         elif args.action == "cache-clear":
             if not client.clear_client_cache(package_name=args.package, all_packages=args.all):
                 sys.exit(1)
