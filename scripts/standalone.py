@@ -10,12 +10,43 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from nanos_middleware import Runtime, RuntimeContext
+from nanos_middleware import RuntimeError as MiddlewareRuntimeError
 from nanos_middleware.server_diagnostics import (
     execution_context,
     server_diagnostics,
 )
 
 DEFAULT_CLIENT_CONNECT = "127.0.0.1:7777"
+
+
+def report_client_truncation(result):
+    """Make per-entry client truncation visible on the operator's terminal.
+
+    The composite reply already carries a truncation flag; without this notice a
+    cut client entry was only discoverable by reading the raw report JSON.
+    """
+    document = result.get("client_output") or {}
+    truncation = document.get("truncation") or {}
+    if not truncation.get("any"):
+        return
+    print(f"[client output] {truncation.get('detail')}", file=sys.stderr)
+    cut = [
+        entry
+        for entry in document.get("entries") or []
+        if (entry.get("client") or {}).get("player") is not None
+        and entry.get("truncated") is not False
+    ]
+    for entry in cut:
+        player = entry["client"]["player"]
+        state = (
+            "truncated" if entry.get("truncated") is True else "not provably complete"
+        )
+        print(
+            f"[client output] player {player}: {state} "
+            f"({entry.get('truncation_evidence')}); page the retained result with "
+            f"'client output --player {player}'",
+            file=sys.stderr,
+        )
 
 
 def resolve_client_connect(connect, runtime):
@@ -354,6 +385,7 @@ def install(host_dir=None):
                     package=package,
                 )
                 cursor = result["cursor"]
+                report_client_truncation(result)
                 if result["status"] == "failed":
                     print(result["output"])
                     return False
@@ -573,6 +605,54 @@ def install(host_dir=None):
         print("Next 'client start' performs a fresh launch probe.")
         return True
 
+    def client_output(
+        player=None,
+        request_id=None,
+        channel=False,
+        cursor=None,
+        max_bytes=16384,
+        as_json=False,
+    ):
+        """Print a bounded page of attributed client output with its marks."""
+        try:
+            if max_bytes <= 0:
+                raise ValueError("Page size must be positive")
+            parsed = json.loads(cursor) if cursor else None
+            if parsed is not None and not isinstance(parsed, dict):
+                raise ValueError("Cursor must be a JSON object")
+            if channel:
+                page = runtime.client_output_channel(parsed, max_bytes=max_bytes)
+            elif parsed is not None:
+                page = runtime.read_client_output_page(parsed, max_bytes=max_bytes)
+                clients = (page.get("attribution") or {}).get("clients") or []
+                if player is not None and player not in clients:
+                    raise ValueError(
+                        f"Cursor does not describe client output for player {player}"
+                    )
+            else:
+                page = runtime.client_probe_output(
+                    max_bytes=max_bytes, player=player, request_id=request_id
+                )
+            if as_json:
+                print(json.dumps(page, ensure_ascii=False))
+                return True
+            print(page.get("output", ""), end="")
+            truncation = page.get("truncation") or {}
+            if truncation.get("any"):
+                print(f"[client output] {truncation.get('detail')}", file=sys.stderr)
+            for notice in page.get("not_captured") or []:
+                print(f"[client output] not captured: {notice}", file=sys.stderr)
+            if page.get("has_more") and page.get("cursor"):
+                print(
+                    "[client output] more retained bytes remain; continue with "
+                    "--cursor " + json.dumps(page["cursor"]),
+                    file=sys.stderr,
+                )
+            return True
+        except (OSError, ValueError, RuntimeError, MiddlewareRuntimeError) as exc:
+            print(f"Error: {exc}")
+            return False
+
     def log_path(fallback_latest=True):
         record = runtime.owned_server()
         return (
@@ -615,6 +695,7 @@ def install(host_dir=None):
         client_launch_status,
         reset_launch_failure,
     )
+    client.client_output = client_output
     client.load_clients_state = lambda: runtime.owned_clients()
     read_logs.get_server_log_path = log_path
     return runtime

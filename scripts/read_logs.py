@@ -89,6 +89,29 @@ def resolve_client_saved_dir():
     """
     return os.path.dirname(resolve_client_log_dir())
 
+
+def client_log_attribution(target):
+    """Describe what a client log read can and cannot prove.
+
+    Native client logs live in one machine-global Unreal directory: with more
+    than one client running there is no supported way to tell which process
+    wrote a line. Client-target reads are therefore labelled unqualified and
+    must never be presented as per-client evidence. Per-client values come from
+    `client_lua_run` and the attributed `client output` channel instead.
+    """
+    if target != "client":
+        return {"attribution": "owned_server_log", "per_client_evidence": False}
+    return {
+        "attribution": "unqualified_global",
+        "per_client_evidence": False,
+        "detail": (
+            "Native client logs are a machine-global Unreal directory and are not "
+            "attributed to a player or process; single-client reads only. Use "
+            "client_lua_run and 'client output' for attributed client values."
+        ),
+    }
+
+
 def get_server_log_path(fallback_latest=True):
     stdout_log = os.path.abspath(os.path.join(".logs", "server_stdout.log"))
     if os.path.exists(stdout_log) and os.path.getsize(stdout_log) > 0:
@@ -227,6 +250,7 @@ def read_session_file(filepath, session_id, markers, *, target="server", output=
     import json
     from pathlib import Path
 
+    from nanos_middleware.client_output import strip_nul_padding
     from nanos_middleware.log_sessions import SessionCapture, extract_session
 
     error = None
@@ -248,9 +272,16 @@ def read_session_file(filepath, session_id, markers, *, target="server", output=
         "source_completeness": "unknown" if target == "client" else "bounded_by_markers",
         "error": error,
     }
+    metadata.update(client_log_attribution(target))
+    text = "".join(capture.lines)
+    text, nul_removed = strip_nul_padding(text)
+    if nul_removed:
+        metadata["nul_padding_removed"] = nul_removed
+        metadata["nul_padding_note"] = (
+            "NUL padding was removed; the padded bytes are holes, not captured output."
+        )
     if target == "client":
         metadata["warning"] = "Single-client logs only; Unreal buffers writes. Boundaries do not prove all client output was flushed. Prefer server capture or a graceful client stop."
-    text = "".join(capture.lines)
     if output:
         destination = Path(output)
         metadata_path = Path(str(destination) + ".metadata.json")
@@ -271,13 +302,18 @@ def read_session_file(filepath, session_id, markers, *, target="server", output=
     return 0 if capture.status == "complete" else 1
 
 
-def read_log_file(filepath, lines=50, grep_pattern=None, since=None):
+def read_log_file(filepath, lines=50, grep_pattern=None, since=None, target="server"):
+    from nanos_middleware.client_output import strip_nul_padding
+
     if not filepath or not os.path.exists(filepath):
         print(f"File not found: {filepath}")
         return
 
     size = os.path.getsize(filepath)
     print(f"--- Reading Log: {filepath} ({size} bytes) ---")
+    attribution = client_log_attribution(target)
+    if attribution["attribution"] == "unqualified_global":
+        print(f"[attribution] unqualified global host log: {attribution['detail']}")
 
     since_key = _since_key(since)
 
@@ -293,8 +329,13 @@ def read_log_file(filepath, lines=50, grep_pattern=None, since=None):
             all_lines = [line for line in all_lines if pattern_lower in line.lower()]
 
         output_lines = all_lines[-lines:] if lines > 0 else all_lines
-        for line in output_lines:
-            sys.stdout.write(line)
+        text, nul_removed = strip_nul_padding("".join(output_lines))
+        if nul_removed:
+            print(
+                f"[attribution] removed {nul_removed} NUL padding bytes; "
+                "the padded range is a hole, not captured output."
+            )
+        sys.stdout.write(text)
     except Exception as e:
         print(f"Error reading log file: {e}")
 
@@ -409,7 +450,7 @@ def main():
         client_log, status = get_client_log_path()
         print(f"\n[CLIENT LOG] Status: {status}, Path: {client_log}")
         if client_log:
-            read_log_file(client_log, lines=args.lines, grep_pattern=args.grep, since=args.since)
+            read_log_file(client_log, lines=args.lines, grep_pattern=args.grep, since=args.since, target="client")
 
 if __name__ == "__main__":
     main()

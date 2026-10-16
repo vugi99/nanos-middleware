@@ -447,6 +447,17 @@ def main(argv=None):
     client_cache_clear.add_argument("--package", type=str, default=None, help="Package name to clear (e.g. collider)")
     client_cache_clear.add_argument("--all", action="store_true", help="Clear the entire client package cache")
 
+    client_output = client_sub.add_parser(
+        "output",
+        help="Read attributed client probe output (bounded, paged, with per-entry truncation)",
+    )
+    client_output.add_argument("--player", type=int, default=None, help="Exact client player ID")
+    client_output.add_argument("--request-id", dest="request_id", default=None, help="Retained client probe request ID")
+    client_output.add_argument("--channel", action="store_true", help="Read the session channel of client output echoes instead of a retained probe")
+    client_output.add_argument("--cursor", default=None, help="Continuation cursor (JSON) from a previous page")
+    client_output.add_argument("--max-bytes", dest="max_bytes", type=int, default=16384, help="Page size in bytes (default: 16384)")
+    client_output.add_argument("--json", action="store_true", help="Print the full page object as JSON")
+
     # --- Signals Subcommand ---
     signals_parser = subparsers.add_parser("signals", help="Inspect and wait for runtime signals")
     signals_sub = signals_parser.add_subparsers(dest="action", help="Signals action")
@@ -774,6 +785,16 @@ def main(argv=None):
         elif args.action == "reset-launch-failure":
             if not client.reset_launch_failure(reason=args.reason):
                 sys.exit(1)
+        elif args.action == "output":
+            if not client.client_output(
+                player=args.player,
+                request_id=args.request_id,
+                channel=args.channel,
+                cursor=args.cursor,
+                max_bytes=args.max_bytes,
+                as_json=args.json,
+            ):
+                sys.exit(1)
         elif args.action == "cache-clear":
             if not client.clear_client_cache(package_name=args.package, all_packages=args.all):
                 sys.exit(1)
@@ -835,7 +856,7 @@ def main(argv=None):
                 client_log, status = read_logs.get_client_log_path()
                 print(f"\n[CLIENT LOG] Status: {status}, Path: {client_log}")
                 if client_log:
-                    read_logs.read_log_file(client_log, lines=50 if args.lines is None else args.lines, grep_pattern=args.grep, since=args.since)
+                    read_logs.read_log_file(client_log, lines=50 if args.lines is None else args.lines, grep_pattern=args.grep, since=args.since, target="client")
     else:
         parser.print_help()
 
