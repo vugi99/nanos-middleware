@@ -333,6 +333,15 @@ repeated after reload/reconnect. Failure to reply is distinct from an unavailabl
 native monitor. Health warnings remain in signal snapshots for diagnosis while
 `CLIENT_HEALTH_UNAVAILABLE` alone does not abort connection/readiness waits.
 
+A client that starts, stays alive and never connects can still have failed at
+launch. Steam auth-ticket exhaustion in the launch's own attributed client log is
+classified as `CLIENT_STEAM_AUTH_EXHAUSTED` (`client_steam_auth_exhausted`):
+`start_clients` and the command-readiness gate raise `ClientLaunchError` with
+bounded evidence instead of reporting only a timeout, and the recorded block
+refuses new launches until the operator resets it. Stale or peer log sections are
+never attributed to this launch. See
+[Client launch failure and Steam auth-ticket exhaustion](../README.md#client-launch-failure-and-steam-auth-ticket-exhaustion).
+
 ### Live server version regression
 
 `runtime_e2e.py` requires recognized server build metadata before launch and

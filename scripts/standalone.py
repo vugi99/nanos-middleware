@@ -564,6 +564,15 @@ def install(host_dir=None):
             )
         return any(runtime.process_status(record) == "alive" for record in records)
 
+    def client_launch_status():
+        return client.print_launch_failure(runtime.client_launch_failure(reprobe=True))
+
+    def reset_launch_failure(reason=""):
+        result = runtime.reset_client_launch_failure(reason=reason)
+        print(json.dumps(result, indent=2))
+        print("Next 'client start' performs a fresh launch probe.")
+        return True
+
     def log_path(fallback_latest=True):
         record = runtime.owned_server()
         return (
@@ -601,6 +610,10 @@ def install(host_dir=None):
         start_clients,
         stop_clients,
         client_status,
+    )
+    client.client_launch_status, client.reset_launch_failure = (
+        client_launch_status,
+        reset_launch_failure,
     )
     client.load_clients_state = lambda: runtime.owned_clients()
     read_logs.get_server_log_path = log_path

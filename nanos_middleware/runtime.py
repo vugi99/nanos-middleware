@@ -24,6 +24,15 @@ from datetime import datetime
 from functools import wraps
 from pathlib import Path
 
+from .client_launch import (
+    DEFAULT_LAUNCH_PROBE_SECONDS,
+    LAUNCH_BLOCK_FILENAME,
+    RECOVERY_COMMAND,
+    attribute_launch_log,
+    client_log_directory,
+    compose_launch_failure,
+    log_signature,
+)
 from .console import format_console_command
 from .server_diagnostics import (
     PORT_CONFLICT_MESSAGE,
@@ -77,6 +86,14 @@ def _exclusive_launch_state(operation):
 
 
 class ClientPreflightError(RuntimeError):
+    def __init__(self, evidence, message):
+        super().__init__(message)
+        self.evidence = evidence
+
+
+class ClientLaunchError(RuntimeError):
+    """A client launch failed with classified, launch-scoped log evidence."""
+
     def __init__(self, evidence, message):
         super().__init__(message)
         self.evidence = evidence
@@ -1723,6 +1740,19 @@ class Runtime:
         server_run = (self._record() or {}).get("run_id")
         for record in self.owned_clients():
             status = self.process_status(record)
+            launch_failure = record.get("launch_failure")
+            if isinstance(launch_failure, dict) and launch_failure.get("code"):
+                # A launch that never obtained a Steam auth ticket stays alive
+                # without ever connecting; report the classified reason, not the
+                # ordinary liveness status.
+                failures.append(
+                    {
+                        **launch_failure,
+                        "pid": record.get("pid"),
+                        "process_status": status,
+                    }
+                )
+                continue
             if status != "alive":
                 failures.append(
                     {
@@ -1941,6 +1971,11 @@ class Runtime:
                         if item.get("code") != "CLIENT_HEALTH_UNAVAILABLE"
                     ]
                     if health["process_status"] != "alive" or failures:
+                        failure = self._detect_client_launch_failure()
+                        if failure:
+                            raise ClientLaunchError(
+                                failure, self._launch_failure_message(failure)
+                            )
                         raise RuntimeError(
                             "Client command readiness health failure: "
                             + json.dumps(health)
@@ -1951,6 +1986,11 @@ class Runtime:
                     if receipt["command_ready"]:
                         return dict(health, client_command_readiness=receipt)
                     if time.monotonic() >= deadline:
+                        failure = self._detect_client_launch_failure()
+                        if failure:
+                            raise ClientLaunchError(
+                                failure, self._launch_failure_message(failure)
+                            )
                         raise TimeoutError(
                             "Client command readiness not observed: "
                             + json.dumps(receipt)
@@ -2223,6 +2263,273 @@ class Runtime:
             )
         return evidence
 
+    def client_launch_failure(self, *, reprobe=False):
+        """Active terminal client launch failure, or None when none is recorded.
+
+        ``reprobe`` re-attributes the recorded launch's client log so an operator
+        can inspect the evidence that blocked further launches.
+        """
+        block = _read(self.context.state_dir / LAUNCH_BLOCK_FILENAME)
+        if (
+            not isinstance(block, dict)
+            or not block.get("code")
+            or not block.get("blocked")
+        ):
+            return None
+        if reprobe:
+            return dict(block, log_reprobe=self._reprobe_client_launch_log(block))
+        return block
+
+    def reset_client_launch_failure(self, *, reason=""):
+        """Forget a recorded launch failure after the operator restored Steam.
+
+        The recorded evidence is retained for diagnosis, the launch block is
+        released and tracked client records stop reporting the old failure. The
+        next launch probes fresh evidence.
+        """
+        if not isinstance(reason, str):
+            raise ValueError("Reset reason must be text")
+        path = self.context.state_dir / LAUNCH_BLOCK_FILENAME
+        recorded = _read(path)
+        if not isinstance(recorded, dict):
+            recorded = None
+        cleared_at = time.time()
+        _write(
+            path,
+            {
+                "blocked": False,
+                "cleared_at": cleared_at,
+                "reason": reason.strip(),
+                "recorded": recorded,
+            },
+        )
+        records = _read(self.clients_path, [])
+        changed = False
+        for index, record in enumerate(records):
+            if isinstance(record.get("launch_failure"), dict):
+                record = dict(record)
+                record.pop("launch_failure", None)
+                records[index] = record
+                changed = True
+        if changed:
+            _write(self.clients_path, records)
+        return {
+            "cleared": bool(recorded and recorded.get("code")),
+            "cleared_at": cleared_at,
+            "recorded": recorded,
+            "records_updated": changed,
+            "reason": reason.strip(),
+        }
+
+    def _reprobe_client_launch_log(self, block):
+        """Re-attribute the blocked launch's log section for operator inspection."""
+        run_id = block.get("run_id")
+        spawn_time = block.get("spawn_time")
+        if not isinstance(run_id, str) or type(spawn_time) not in (int, float):
+            return {"available": False, "reason": "recorded_launch_missing"}
+        try:
+            evidence = attribute_launch_log(client_log_directory(), run_id, spawn_time)
+        except OSError as error:
+            return {
+                "available": False,
+                "reason": "client_log_unavailable",
+                "detail": str(error)[:256],
+            }
+        if not evidence.get("attributed"):
+            return {
+                "available": False,
+                "reason": evidence.get("reason", "no_attributed_log"),
+                "candidates": evidence.get("candidates", []),
+            }
+        return {
+            "available": True,
+            "reason": "run_marker",
+            "path": evidence.get("path"),
+            "excerpt": evidence.get("excerpt", []),
+            "still_present": compose_launch_failure(evidence) is not None,
+        }
+
+    def _launch_failure_floor(self):
+        """Spawn time before which launch records were already resolved."""
+        state = _read(self.context.state_dir / LAUNCH_BLOCK_FILENAME)
+        if not isinstance(state, dict):
+            return 0.0
+        cleared_at = state.get("cleared_at")
+        return cleared_at if type(cleared_at) in (int, float) else 0.0
+
+    def _client_launch_log_evidence(self, records, directory=None):
+        """Bounded log section attributed to the freshest of these launches."""
+        directory = client_log_directory() if directory is None else directory
+        best = None
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            run_id = record.get("run_id")
+            spawn_time = record.get("spawn_time")
+            if not isinstance(run_id, str) or type(spawn_time) not in (int, float):
+                continue
+            if best is not None and spawn_time <= best[0]:
+                continue
+            try:
+                evidence = attribute_launch_log(directory, run_id, spawn_time)
+            except OSError as error:
+                evidence = {
+                    "attributed": False,
+                    "reason": "client_log_unavailable",
+                    "detail": str(error)[:256],
+                }
+            best = (spawn_time, evidence)
+        if best is None:
+            return {"attributed": False, "reason": "no_launch_records"}
+        return best[1]
+
+    def _record_client_launch_failure(self, failure):
+        """Persist launch-failure evidence on the client record and context block."""
+        block_path = self.context.state_dir / LAUNCH_BLOCK_FILENAME
+        existing = _read(block_path)
+        if not (
+            isinstance(existing, dict)
+            and existing.get("blocked")
+            and existing.get("code")
+        ):
+            _write(
+                block_path,
+                {
+                    **failure,
+                    "detected_at": time.time(),
+                    "blocked": True,
+                    "reset_command": RECOVERY_COMMAND,
+                },
+            )
+        records = _read(self.clients_path, [])
+        changed = False
+        for index, record in enumerate(records):
+            if record.get("run_id") == failure.get("run_id"):
+                records[index] = {**record, "launch_failure": dict(failure)}
+                changed = True
+        if changed:
+            _write(self.clients_path, records)
+
+    def _pending_launch_records(self, records):
+        """Launch records that still need terminal-failure classification.
+
+        Records that already carry a failure are left alone: their evidence was
+        reported once, and re-reporting it after an operator reset would block a
+        recovered host. Records spawned before an operator reset are resolved.
+        """
+        floor = self._launch_failure_floor()
+        return [
+            record
+            for record in records
+            if isinstance(record, dict)
+            and not isinstance(record.get("launch_failure"), dict)
+            and type(record.get("spawn_time")) in (int, float)
+            and record.get("spawn_time") > floor
+        ]
+
+    def _record_launch_failure(self, evidence):
+        """Classify attributed launch evidence and persist any failure."""
+        failure = compose_launch_failure(evidence)
+        if failure:
+            self._record_client_launch_failure(failure)
+        return failure
+
+    def _detect_client_launch_failure(
+        self, records=None, *, probe_seconds=0.0, interval=0.25
+    ):
+        """Detect a terminal launch failure, waiting at most ``probe_seconds``.
+
+        The bounded wait only starts once a client log section is attributed to
+        one of these launches, so a missing or unreadable log never delays a
+        launch. Candidate logs are re-read only when they changed, and probing
+        stops after a bounded number of polls even if a clock is unavailable.
+        """
+        if records is None:
+            records = self.recorded_clients()
+        records = [record for record in records if isinstance(record, dict)]
+        directory = client_log_directory()
+        pending = self._pending_launch_records(records)
+        evidence = self._client_launch_log_evidence(pending, directory)
+        failure = self._record_launch_failure(evidence)
+        if failure or probe_seconds <= 0 or not evidence.get("attributed"):
+            return failure
+        deadline = time.monotonic() + probe_seconds
+        polls = max(1, int(probe_seconds / interval) + 2)
+        signature = log_signature(directory)
+        while polls > 0:
+            polls -= 1
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(interval, remaining))
+            try:
+                current = log_signature(directory)
+            except OSError:
+                current = None
+            if current == signature:
+                continue
+            signature = current
+            failure = self._record_launch_failure(
+                self._client_launch_log_evidence(pending, directory)
+            )
+            if failure:
+                return failure
+        return failure
+
+    @staticmethod
+    def _launch_failure_message(failure):
+        """Structured message so CLI and manager callers see the exact reason."""
+        return (
+            str(failure.get("code", "CLIENT_LAUNCH_FAILED"))
+            + " ("
+            + str(failure.get("reason", "client_launch_failed"))
+            + "): "
+            + json.dumps(failure)
+        )
+
+    @staticmethod
+    def _blocked_launch_message(block):
+        """Explain the blocked retry and the supported recovery entry point."""
+        return (
+            str(block.get("code", "CLIENT_LAUNCH_BLOCKED"))
+            + " ("
+            + str(block.get("reason", "client_launch_blocked"))
+            + "): automatic client launch is blocked until operator recovery; "
+            + RECOVERY_COMMAND
+            + "; recorded evidence: "
+            + json.dumps(block)
+        )
+
+    def _annotate_client_launch_error(self, error, records):
+        """Attach launch-scoped log evidence to a launch failure.
+
+        Terminal evidence becomes a ClientLaunchError; otherwise the original
+        error gains a bounded diagnostic note (or a note that the client log for
+        this launch is unavailable) and stays unchanged. Preflight refusals keep
+        their own error contract: no launch was attempted for them.
+        """
+        if isinstance(error, (ClientLaunchError, ClientPreflightError)):
+            return error
+        evidence = self._client_launch_log_evidence(
+            self._pending_launch_records(records)
+        )
+        failure = self._record_launch_failure(evidence)
+        if failure:
+            return ClientLaunchError(failure, self._launch_failure_message(failure))
+        if evidence.get("attributed"):
+            error.add_note(
+                "Client log attributed to this launch ("
+                + str(evidence.get("path"))
+                + "): "
+                + " | ".join(evidence.get("excerpt", [])[-4:])
+            )
+        else:
+            error.add_note(
+                "No client log could be attributed to this launch: "
+                + str(evidence.get("reason", "unknown"))
+            )
+        return error
+
     @_exclusive_launch_state
     def start_clients(
         self,
@@ -2234,9 +2541,22 @@ class Runtime:
         extra_args="",
         *,
         skip_steam_check=False,
+        launch_failure_probe=DEFAULT_LAUNCH_PROBE_SECONDS,
     ):
         if count < 1 or timeout < 0 or not 1 <= int(game_port) <= 65535:
             raise ValueError("Invalid client count, timeout or port")
+        if (
+            isinstance(launch_failure_probe, bool)
+            or not isinstance(launch_failure_probe, (int, float))
+            or not math.isfinite(launch_failure_probe)
+            or not 0 <= launch_failure_probe <= 60
+        ):
+            raise ValueError(
+                "launch_failure_probe must be a finite number from 0 to 60 seconds"
+            )
+        block = self.client_launch_failure()
+        if block:
+            raise ClientLaunchError(block, self._blocked_launch_message(block))
         preflight = self._checked_client_preflight()
         exe = (
             self._client_path()
@@ -2421,13 +2741,21 @@ class Runtime:
                         stderr=subprocess.DEVNULL,
                         start_new_session=True,
                     )
+            failure = self._detect_client_launch_failure(
+                records, probe_seconds=launch_failure_probe
+            )
+            if failure:
+                raise ClientLaunchError(failure, self._launch_failure_message(failure))
             return spawned
         except Exception as error:
             try:
                 self.stop_clients(spawned)
             except Exception as cleanup_error:
                 error.add_note("Client batch cleanup failed: " + str(cleanup_error))
-            raise
+            annotated = self._annotate_client_launch_error(error, records)
+            if annotated is error:
+                raise
+            raise annotated from error
 
     def recover_clients(self):
         """Resolve uniquely tagged Shipping trees; retain absent/ambiguous intents."""
