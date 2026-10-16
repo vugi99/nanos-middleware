@@ -259,7 +259,14 @@ def read_session_file(filepath, session_id, markers, *, target="server", output=
         destination.write_bytes(text.encode("utf-8"))
         metadata_path.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     else:
-        sys.stdout.write(text)
+        # Avoid Windows text stdout translating retained CRLF into CRCRLF.
+        buffer = getattr(sys.stdout, "buffer", None)
+        if buffer is not None:
+            sys.stdout.flush()
+            buffer.write(text.encode("utf-8"))
+            buffer.flush()
+        else:
+            sys.stdout.write(text)
     print(json.dumps(metadata), file=sys.stderr)
     return 0 if capture.status == "complete" else 1
 
