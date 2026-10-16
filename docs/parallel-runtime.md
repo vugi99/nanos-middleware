@@ -125,7 +125,8 @@ A server launch failure retains logs and available ownership state for diagnosis
 that command to the target server's stdin. Checkpoints contain run ID, inode and
 byte offset. `logs(cursor)` and `signals(cursor)` reject another run, a rotated
 file or truncation. They never fall back to archived or unrelated logs. Logs
-return at most the most recent 1 MiB by default; pass `max_bytes=None` to obtain
+return at most 1 MiB by default: without a cursor this is the tail, while a
+cursor selects the first bytes after its offset. Pass `max_bytes=None` to obtain
 all matching bytes. `read_log_page(cursor=None, max_bytes=65536)` returns
 `{output, cursor, truncated_before, has_more}`. An initial request reads a bounded
 tail and marks omitted earlier bytes; subsequent cursors read sequential bounded
@@ -278,3 +279,68 @@ field (such as `PTEST_SESSION_FINISH id=<id> selector=<pkg> outcome=complete`). 
 running focused testfiles or testdirs must wait for their summary without `required_outcome`.
 
 `Runtime.preflight_clients(policy=...)` returns and persists selected server/client installations and exact engine build comparison evidence. Managed callers use `reject_unknown`; standalone contexts default to `allow_unknown`. Metadata detection uses engine-specific binary literals, never arbitrary version strings or Unreal file product versions. Unknown layouts remain unknown; no automatic updates occur. Checks are repeated before client launch and changed running server installation identities require an owned restart. Windows bridge hosts expose the read-only `runtime_installation` action for their configured client installation.
+
+### Command waits and failure evidence
+
+Pattern waits with a command cursor inspect only output after the helper's actual
+stdin-dispatch checkpoint. Successful waits return `matched_line`, `checkpoint`
+and `run_id`, including when no `required_outcome` was requested. Native and Lua
+`execute_report(..., wait_for=...)` results expose this receipt as `wait`. Echoed
+source and diagnostic JSON payloads cannot satisfy an ordinary marker wait.
+Use a fresh PTest caller ID for each invocation even when the summary is identical.
+
+A command-era `Usage:`, `Unknown command:` or `Command not found:` response fails
+the wait with `CONSOLE_COMMAND_REJECTED`. Running PTest suites can intentionally
+exercise invalid input, so their nested usage lines are not terminal rejections.
+Wait failures retain their existing exception classes and include
+`command_context` in the exception and its message: the original checkpoint,
+server `run_id`, complete `log_path` and at most 64 KiB of current-command output.
+`truncated_before` identifies an omitted prefix. These diagnostics remain visible
+when the manager serializes the exception message.
+
+For complete long-run capture, start `read_log_page` from the command's cursor
+and follow its returned cursor while `has_more` is true. Without a cursor the
+first page intentionally reads a tail: `truncated_before=true` means earlier data
+was omitted even if `has_more=false`. Neither flag alone proves a complete run
+was captured. Retain the complete log path with bounded captures.
+
+### Client process, monitor and command readiness
+
+Process identity/liveness, Windows host heartbeat, native health publication,
+engine Player-ready events and correlated Lua replies are independent facts.
+`CLIENT_HEALTH_UNAVAILABLE` reports a missing, stale or unreadable native monitor;
+it does not prove that a live process failed to launch. A failed monitor request
+includes its predicate, the live `process_status`, host availability and heartbeat
+age where readable. Monitor startup failures preserve a verified live client and
+record `health_monitor` on its launch record. Dead or uninspectable processes,
+reported crashes/hangs and server-generation disconnects still fail readiness.
+
+`clients_ready` continues to count engine Player-ready events. For light clients
+that can answer diagnostics without that log event, use a fresh command gate:
+
+```python
+receipt = runtime.wait("client_command_ready", count=1, timeout=30)
+proof = receipt["client_command_readiness"]
+assert proof["command_ready"]
+print(proof["ready_player_ids"], proof["request_id"], proof["checkpoint"])
+```
+
+`probe_client_readiness(count=1, timeout=30)` performs one such probe. The gate
+requires successful nonce-correlated client replies containing a new marker and
+returns their player IDs; it does not increase `clients_ready` or infer which
+Windows process replied. This proof concerns the observed instant and must be
+repeated after reload/reconnect. Failure to reply is distinct from an unavailable
+native monitor. Health warnings remain in signal snapshots for diagnosis while
+`CLIENT_HEALTH_UNAVAILABLE` alone does not abort connection/readiness waits.
+
+### Live server version regression
+
+`runtime_e2e.py` requires recognized server build metadata before launch and
+compares the actual launched binary's version with its fresh `Starting Server`
+log line. An unknown, ambiguous or mismatched version fails the live gate; it
+cannot pass because the default standalone policy allows unknown metadata.
+Fixtures cover both the historical `Failed to erase Entity #` neighborhood and
+the 1.160.0 `Re-Spawning Entity ID #` layout. Unknown preflight results explain
+`version_policy=reject_unknown` and the operator's `version_policy=allow_unknown`
+option; this option never allows a known version mismatch or changed running
+installation identity.

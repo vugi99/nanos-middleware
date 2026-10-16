@@ -108,6 +108,18 @@ def stage(server_root, output):
     return root, game_port, marker
 
 
+def server_version_evidence(runtime):
+    """Compare the actual launched binary with the independent startup version."""
+    launched = runtime.owned_server() or {}
+    binary = launched.get("installation", {})
+    versions = set(re.findall(
+        r"Starting Server at Port: \d+\. Server Version: (\d+\.\d+\.\d+)\.",
+        runtime.logs(max_bytes=None),
+    ))
+    return {"binary": binary, "startup_versions": sorted(versions),
+            "matches": binary.get("status") == "known" and versions == {binary.get("version")}}
+
+
 def run(args):
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -137,6 +149,7 @@ def run(args):
             isinstance(preflight._windows_snapshot(), dict),
         )
         evidence = preflight.preflight_clients()
+        check("server build metadata recognized", evidence.get("server", {}).get("status") == "known", evidence)
         check("client installation compatible", evidence["allowed"], evidence)
         root, port, marker = stage(args.server_root, output)
         runtime = Runtime(
@@ -145,6 +158,8 @@ def run(args):
         runtime.start_server(port=port, timeout=600)
         runtime.wait("server_ready", timeout=120)
         check("real server ready", True)
+        version = server_version_evidence(runtime)
+        check("server binary version matches live startup", version["matches"], version)
         cursor = runtime.execute("players")
         runtime.wait(
             "pattern", cursor=cursor, pattern="There is no Player connected", timeout=15
@@ -152,6 +167,9 @@ def run(args):
         check("authenticated server IPC", True)
         runtime.start_clients(1, port, timeout=600)
         runtime.wait("client_ready", timeout=180)
+        readiness = runtime.wait("client_command_ready", timeout=30)
+        check("fresh correlated client command readiness",
+              readiness.get("client_command_readiness", {}).get("command_ready"), readiness)
         client_connected = True
         check(
             "real client connected and ready", runtime.signals()["clients_ready"] >= 1

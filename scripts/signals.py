@@ -392,8 +392,10 @@ def wait_for(wait_flags, count, timeout):
             failures = client_failures(signals)
             signals["client_errors"] = failures
             save_signals(signals)
-            if failures:
-                for failure in failures:
+            fatal_failures = [failure for failure in failures
+                              if failure.get("code") != "CLIENT_HEALTH_UNAVAILABLE"]
+            if fatal_failures:
+                for failure in fatal_failures:
                     print(f"{failure['code']}: {json.dumps(failure)}")
                 print_log_context()
                 return 1
