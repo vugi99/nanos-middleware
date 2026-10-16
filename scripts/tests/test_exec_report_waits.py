@@ -45,7 +45,10 @@ class WaitSandboxFixture(object):
             self.addCleanup(mocked.stop)
 
     def append(self, text):
-        with self.log.open("a", encoding="utf-8") as stream:
+        # newline="" keeps the fixture's bytes exactly as written. Without it a
+        # Windows host would translate "\n" to "\r\n" and the assertions below
+        # would describe the platform's newline instead of the captured output.
+        with self.log.open("a", encoding="utf-8", newline="") as stream:
             stream.write(text)
 
 

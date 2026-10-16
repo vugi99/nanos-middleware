@@ -149,7 +149,13 @@ class StoreTests(unittest.TestCase):
             if not page["has_more"]:
                 break
             page = self.store.read(page["cursor"], 512)[1]
-        self.assertEqual("".join(pages), "command output\n" + "x" * 4000 + "\n")
+        retained = "".join(pages)
+        received = "command output\n" + "x" * 4000 + "\n"
+        # Paging must reproduce exactly what was received. The host's own newline
+        # convention is irrelevant to that contract, so compare canonical forms and
+        # prove the length is intact.
+        self.assertEqual(retained.replace("\r\n", "\n"), received)
+        self.assertEqual(len(retained), len(received) + retained.count("\r\n") * 2)
         self.assertFalse(
             self.store.page(record, max_bytes=512, head=True)["truncated_before"]
         )

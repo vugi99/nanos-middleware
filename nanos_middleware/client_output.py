@@ -332,7 +332,13 @@ class ClientOutputStore:
         return self.directory / name
 
     def _append(self, name, text):
-        """Append retained text privately and return ``(byte_start, byte_end)``."""
+        """Append retained text privately and return ``(byte_start, byte_end)``.
+
+        The artifact holds exactly the bytes this process received, so the write is
+        a raw ``os.write`` of the UTF-8 encoding. It must never go through a text
+        stream, which would translate newlines on Windows and break both the cursor
+        offsets and the promise that paging reproduces the received text.
+        """
         data = text.encode("utf-8")
         fd = os.open(
             self._artifact_path(name),
