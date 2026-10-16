@@ -1678,6 +1678,11 @@ class Runtime:
             raise
         output = self.logs(cursor)
         report = parse_report(output, request)
+        client_output = None
+        if request["command"] == "client_lua_run":
+            client_output = self._retain_client_probe(report, request)
+            if client_output is not None:
+                report["client_output"] = client_output["summary"]
         diagnostics = (
             self._client_diagnostic_snapshot(cursor)
             if request["command"] == "client_lua_run" and not report["ok"]
@@ -1697,7 +1702,7 @@ class Runtime:
                 required_outcome=required_outcome,
             )
             output = self.logs(cursor)
-        return {
+        result = {
             "cursor": cursor,
             "output": output,
             "status": report["status"],
@@ -1715,6 +1720,9 @@ class Runtime:
                 "run_id": (cursor or {}).get("run_id"),
             },
         }
+        if client_output is not None:
+            result["client_output"] = client_output["document"]
+        return result
 
     def probe_client_readiness(self, count=1, timeout=30):
         """Prove fresh player command replies without claiming process attribution."""
@@ -1745,7 +1753,7 @@ class Runtime:
     def _client_diagnostic_snapshot(self, cursor):
         """Health and recent errors are context, never proof of a reply."""
         try:
-            snapshot = self.signals()
+            health = self.signals()
             lines = self.logs().splitlines()
             errors = [
                 line[-512:]
@@ -1753,13 +1761,260 @@ class Runtime:
                 if re.search(r"S_ERR|ERROR|ClientError|ClientLuaResult", line)
             ][-8:]
             heartbeats = [line[-512:] for line in lines if "Heartbeat" in line][-16:]
-            return {
-                "readiness_health": snapshot,
+            snapshot = {
+                "readiness_health": health,
                 "recent_diagnostics": errors,
                 "recent_heartbeats": heartbeats,
             }
         except Exception as error:
             return {"unavailable": str(error)[:512]}
+        snapshot.update(self._client_output_snapshot(cursor))
+        return snapshot
+
+    def _client_output_store(self):
+        """Retained attributed client output for this runtime context."""
+        store = getattr(self, "_client_output_retention", None)
+        if store is None:
+            from .client_output import ClientOutputStore
+
+            store = ClientOutputStore(self.context.state_dir / "client_output")
+            self._client_output_retention = store
+        return store
+
+    def _owned_run(self, *, require=True):
+        """The owned server record, refusing another context's session."""
+        record = self._record() or _read(self.state_path)
+        if record is None:
+            if require:
+                raise RuntimeError("No owned server run")
+            return None
+        if not self._owned(record):
+            raise RuntimeError("Client output belongs to another context")
+        return record
+
+    @staticmethod
+    def _client_output_attribution(record):
+        """Exact client identity for one retained record, or an explicit none."""
+        entries = [
+            entry
+            for entry in record.get("entries") or []
+            if (entry.get("client") or {}).get("player") is not None
+        ]
+        players = {(entry["client"]["player"]) for entry in entries}
+        client = None
+        if len(players) == 1:
+            client = next(
+                entry["client"]
+                for entry in entries
+                if entry["client"]["player"] in players
+            )
+        return {
+            "session": record.get("run_id"),
+            "request_id": record.get("request_id"),
+            "command": record.get("command"),
+            "target": record.get("target"),
+            "client": client,
+            "clients": sorted(players),
+            "process_attribution": "unavailable",
+            "per_client_evidence": True,
+            "source": record.get("source") or "server_log_echo",
+        }
+
+    @staticmethod
+    def _bounded_entries(entries):
+        """Keep the entry view bounded; the artifact keeps every retained byte."""
+        from .client_output import MAX_DOCUMENT_ENTRIES
+
+        if len(entries) <= MAX_DOCUMENT_ENTRIES:
+            return entries, 0
+        omitted = len(entries) - MAX_DOCUMENT_ENTRIES
+        return entries[-MAX_DOCUMENT_ENTRIES:], omitted
+
+    def _client_output_document(self, record, page=None):
+        """Publish one retained record; text only travels in an explicit page."""
+        entries, omitted = self._bounded_entries(record.get("entries") or [])
+        from .client_output import truncation_summary
+
+        document = {
+            "kind": record.get("kind"),
+            "run_id": record.get("run_id"),
+            "request_id": record.get("request_id"),
+            "artifact": record.get("artifact"),
+            "entries": entries,
+            "truncation": record.get("truncation") or truncation_summary(entries),
+            "attribution": self._client_output_attribution(record),
+            "not_captured": record.get("not_captured") or [],
+            "retained_bytes": record.get("bytes") or 0,
+        }
+        if omitted:
+            document["entries_omitted"] = omitted
+            document["entries_note"] = (
+                "Older retained entries are omitted from this bounded view; page "
+                "the artifact for every retained byte."
+            )
+        if record.get("kind") == "channel":
+            document["observed"] = record.get("observed")
+            document["scan"] = record.get("scan")
+        if page is not None:
+            document.update(page)
+        return document
+
+    def _client_output_summary(self, record):
+        """Compact in-report view: marks and the cursor, never the entry text."""
+        return {
+            "kind": record.get("kind"),
+            "request_id": record.get("request_id"),
+            "artifact": record.get("artifact"),
+            "entries": record.get("entries") or [],
+            "truncation": record.get("truncation"),
+            "attribution": self._client_output_attribution(record),
+            "not_captured": record.get("not_captured") or [],
+        }
+
+    def _retain_client_probe(self, report, request):
+        """Retain a correlated client probe and mark each entry's truncation.
+
+        Returns ``{"document": ..., "summary": ...}`` or ``None`` when the
+        report cannot be attributed (retention never invents an entry).
+        """
+        from .client_output import MAX_PAGE_BYTES
+
+        clients = report.get("clients")
+        if not isinstance(clients, list):
+            return None
+        try:
+            record = self._owned_run()
+            args = request.get("args") or []
+            target = "all"
+            if len(args) > 1 and (args[0] == "all" or str(args[0]).isdigit()):
+                target = args[0]
+            retained = self._client_output_store().retain_probe(
+                run_id=record["run_id"],
+                request_id=request["id"],
+                command=request["command"],
+                target=target,
+                clients=clients,
+                composite_truncated=report.get("truncated") is True,
+                composite_output=report.get("output")
+                if isinstance(report.get("output"), str)
+                else "",
+            )
+            marks = retained["entries"][1:]
+            addressed = [raw for raw in clients if isinstance(raw, dict)]
+            for raw, mark in zip(addressed, marks):
+                raw["truncated"] = mark["truncated"]
+                raw["truncation_evidence"] = mark["truncation_evidence"]
+                raw["truncation_detail"] = mark["detail"]
+                raw["retained_bytes"] = mark["retained_bytes"]
+                raw["remainder"] = mark["remainder"]
+            page = self._client_output_store().page(
+                retained, max_bytes=min(16384, MAX_PAGE_BYTES), head=True
+            )
+            return {
+                "document": self._client_output_document(retained, page),
+                "summary": self._client_output_summary(retained),
+            }
+        except Exception:
+            # Retention is diagnostic; an unwritable state directory must not
+            # replace the correlated reply the caller asked for.
+            return None
+
+    def _client_output_snapshot(self, cursor, max_bytes=8192):
+        """Bounded attributed client output for a failure/timeout snapshot."""
+        try:
+            record = self._owned_run()
+            channel = self._client_output_store().refresh_channel(
+                run_id=record["run_id"], source=record.get("log")
+            )
+            page = self._client_output_store().page(channel, max_bytes=max_bytes)
+            document = self._client_output_document(channel, page)
+            document["command_cursor"] = cursor
+            return {"client_output": document}
+        except Exception as error:
+            return {
+                "client_output": {
+                    "unavailable": str(error)[:512],
+                    "per_client_evidence": False,
+                }
+            }
+
+    def client_output_channel(self, cursor=None, max_bytes=65536):
+        """Bounded, session-attributed page of client output echoes.
+
+        The channel carries the attributed lines the in-game bridge echoes into
+        the owned server log (client evaluation returns and forwarded client
+        diagnostics). It is refreshed incrementally on every initial call, so a
+        line that arrives after a command completed is still observed. An
+        initial call returns a bounded tail; pass the returned cursor to
+        ``read_client_output_page`` for the continuation.
+        """
+        store = self._client_output_store()
+        if cursor is not None:
+            return self.read_client_output_page(cursor, max_bytes=max_bytes)
+        record = self._owned_run()
+        channel = store.refresh_channel(
+            run_id=record["run_id"], source=record.get("log")
+        )
+        page = store.page(channel, max_bytes=max_bytes)
+        return self._client_output_document(channel, page)
+
+    def client_probe_output(
+        self, cursor=None, max_bytes=65536, player=None, request_id=None
+    ):
+        """Bounded, run-attributed page of one retained client probe result.
+
+        Without a cursor the newest retained probe for this session is selected,
+        optionally narrowed to one exact client identity (player ID) or one
+        request ID. Output for a different client is never substituted. The
+        retained text is paged from its beginning; follow ``cursor`` with
+        ``read_client_output_page`` for the remainder.
+        """
+        if player is not None and (type(player) is not int or player < 1):
+            raise ValueError("Client player must be a positive player ID")
+        if request_id is not None and not isinstance(request_id, str):
+            raise ValueError("Client request id must be a string")
+        store = self._client_output_store()
+        if cursor is not None:
+            page = self.read_client_output_page(cursor, max_bytes=max_bytes)
+            clients = (page.get("attribution") or {}).get("clients") or []
+            if player is not None and player not in clients:
+                raise ValueError(
+                    f"Cursor does not describe client output for player {player}"
+                )
+            if request_id is not None and page.get("request_id") != request_id:
+                raise ValueError("Cursor does not describe the requested client probe")
+            return page
+        record = self._owned_run()
+        probe = store.select_probe(
+            run_id=record["run_id"], player=player, request_id=request_id
+        )
+        if probe is None:
+            raise RuntimeError(
+                "No retained client output for that exact client identity in this session"
+            )
+        page = store.page(probe, max_bytes=max_bytes, head=True)
+        return self._client_output_document(probe, page)
+
+    def read_client_output_page(self, cursor, max_bytes=65536):
+        """Continue a retained client output page from an explicit cursor.
+
+        Cursors are validated exactly like log checkpoints: unknown keys,
+        foreign sessions, pruned artifacts and rotated/truncated files are
+        refused instead of being served from another client's output.
+        """
+        from .client_output import UnretainedArtifact
+
+        if cursor is None:
+            raise ValueError("A client output cursor is required")
+        store = self._client_output_store()
+        record = self._owned_run()
+        try:
+            found, page = store.read(cursor, max_bytes)
+        except UnretainedArtifact as error:
+            raise RuntimeError(str(error)) from error
+        if found.get("run_id") != record["run_id"]:
+            raise RuntimeError("Client output belongs to a different session")
+        return self._client_output_document(found, page)
 
     def client_health(self):
         failures = []

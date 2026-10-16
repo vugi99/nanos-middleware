@@ -381,3 +381,104 @@ class CompletionFileTests(SandboxTestCase):
         with path.open('a', newline='') as stream:
             stream.write('new report path\n')
         self.assertEqual(read_logs.command_tail(path, offset), 'new report path\n')
+
+
+class ClientLogAttributionTests(SandboxTestCase):
+    """Client-target host logs are machine-global and never per-client evidence."""
+
+    def _client_log(self, content):
+        path = os.path.join(self._sandbox_dir, "client.log")
+        with open(path, "wb") as stream:
+            stream.write(content)
+        return path
+
+    def test_client_target_is_labelled_unqualified_global(self):
+        attribution = read_logs.client_log_attribution("client")
+        self.assertEqual(attribution["attribution"], "unqualified_global")
+        self.assertFalse(attribution["per_client_evidence"])
+        self.assertIn("not attributed", attribution["detail"])
+        server = read_logs.client_log_attribution("server")
+        self.assertEqual(server["attribution"], "owned_server_log")
+        self.assertFalse(server["per_client_evidence"])
+
+    def test_client_read_labels_attribution_and_strips_nul_padding(self):
+        path = self._client_log(b"line one\x00\x00\nline two\n")
+        output = io.StringIO()
+        with redirect_stdout(output):
+            read_logs.read_log_file(path, lines=0, target="client")
+        text = output.getvalue()
+        self.assertIn("unqualified global host log", text)
+        self.assertIn("removed 2 NUL padding bytes", text)
+        self.assertIn("line two", text)
+        self.assertNotIn("\x00", text)
+
+    def test_server_read_does_not_claim_client_attribution(self):
+        path = self._client_log(b"server line\n")
+        output = io.StringIO()
+        with redirect_stdout(output):
+            read_logs.read_log_file(path, lines=0, target="server")
+        self.assertNotIn("unqualified global host log", output.getvalue())
+
+    def test_missing_client_file_reports_unavailable_without_output(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            read_logs.read_log_file(
+                os.path.join(self._sandbox_dir, "absent.log"), target="client"
+            )
+        self.assertIn("File not found", output.getvalue())
+
+    def test_client_session_capture_metadata_is_unqualified_and_bounded(self):
+        import json
+        from pathlib import Path
+
+        from nanos_middleware.log_sessions import MARKER_FORMATS
+
+        path = self._client_log(
+            b"SESSION_START id=abc\npayload\x00\x00\nSESSION_FINISH id=abc\n"
+        )
+        destination = os.path.join(self._sandbox_dir, "capture.txt")
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = read_logs.read_session_file(
+                path,
+                "abc",
+                MARKER_FORMATS["generic"],
+                target="client",
+                output=destination,
+            )
+        self.assertEqual(code, 0)
+        metadata = json.loads(
+            Path(destination + ".metadata.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(metadata["attribution"], "unqualified_global")
+        self.assertFalse(metadata["per_client_evidence"])
+        self.assertIn("Unreal buffers writes", metadata["warning"])
+        self.assertEqual(metadata["nul_padding_removed"], 2)
+        self.assertNotIn("\x00", Path(destination).read_text(encoding="utf-8"))
+
+    def test_inaccessible_client_session_source_is_unavailable_not_empty(self):
+        import json
+        from pathlib import Path
+
+        from nanos_middleware.log_sessions import MARKER_FORMATS
+
+        directory = os.path.join(self._sandbox_dir, "unreadable")
+        os.makedirs(directory)
+        destination = os.path.join(self._sandbox_dir, "capture.txt")
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = read_logs.read_session_file(
+                directory,
+                "abc",
+                MARKER_FORMATS["generic"],
+                target="client",
+                output=destination,
+            )
+        self.assertEqual(code, 1)
+        metadata = json.loads(
+            Path(destination + ".metadata.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(metadata["status"], "unavailable")
+        self.assertFalse(metadata["per_client_evidence"])
+        self.assertTrue(metadata["error"])
+        self.assertEqual(Path(destination).read_text(encoding="utf-8"), "")

@@ -529,3 +529,19 @@ class HealthMonitorTests(SandboxTestCase):
                 self.assertFalse(client.start_health_monitor(42, 123.0))
             self.assertIn('QuickEdit', output.getvalue())
             self.assertIn('Enter/Escape', output.getvalue())
+
+
+class ClientOutputFallbackTests(SandboxTestCase):
+    """Attributed client output belongs to the owning runtime, not the host log."""
+
+    def test_default_action_requires_the_owning_runtime_context(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertFalse(client.client_output(player=7))
+        self.assertIn("owning runtime context", output.getvalue())
+
+    def test_default_action_never_reads_the_global_client_log_as_evidence(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            client.client_output(channel=True, cursor='{"run_id":"r"}')
+        self.assertNotIn("NanosWorldCore", output.getvalue())
