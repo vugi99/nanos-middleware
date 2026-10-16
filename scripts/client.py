@@ -708,6 +708,58 @@ def print_auto_stop_notes(verbose=False):
         print(f"Note: {event}")
 
 
+def middleware_client_runtime():
+    """Runtime view of this workspace and client ownership context.
+
+    ``standalone.install()`` overrides the launch-failure commands with its own
+    installed runtime; this default keeps direct ``scripts/client.py`` usage and
+    non-runner callers working with the same context layout.
+    """
+    parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if parent not in sys.path:
+        sys.path.insert(0, parent)
+    from pathlib import Path
+
+    from nanos_middleware import Runtime, RuntimeContext
+
+    root = Path(os.getcwd()).resolve()
+    context = client_context()
+    state_dir = root / ".logs" / ("standalone" if context == "standalone" else os.path.join("contexts", context))
+    return Runtime(RuntimeContext(root, state_dir))
+
+
+def print_launch_failure(block):
+    """Print one recorded launch failure and the recovery it requires."""
+    if block is None:
+        print("No client launch failure is recorded; new launches are not blocked.")
+        return True
+    print(json.dumps(block, indent=2))
+    reprobe = block.get("log_reprobe") or {}
+    if reprobe:
+        print("Client log reprobe: " + json.dumps(reprobe))
+    print("Recovery: " + str(block.get("recovery", "")))
+    print("After recovery, clear the block: " + str(block.get("reset_command", "runner.py client reset-launch-failure")))
+    return False
+
+
+def client_launch_status(middleware_runtime=None):
+    """Report and reprobe a terminal client launch failure.
+
+    Returns False while the recorded failure blocks new launches.
+    """
+    runtime = middleware_runtime or middleware_client_runtime()
+    return print_launch_failure(runtime.client_launch_failure(reprobe=True))
+
+
+def reset_launch_failure(reason="", middleware_runtime=None):
+    """Clear a recorded launch failure so the next launch probes fresh evidence."""
+    runtime = middleware_runtime or middleware_client_runtime()
+    result = runtime.reset_client_launch_failure(reason=reason)
+    print(json.dumps(result, indent=2))
+    print("Next 'client start' performs a fresh launch probe.")
+    return True
+
+
 @serialized
 def client_status(verbose=False):
     processes = client_processes.snapshot()
@@ -785,6 +837,11 @@ def main(argv=None):
     status_parser = subparsers.add_parser("status", help="Check client status")
     status_parser.add_argument("--verbose", action="store_true", help="Show all historical auto-stop notes")
 
+    subparsers.add_parser("launch-status", help="Report a terminal launch failure that blocks new launches")
+
+    reset_parser = subparsers.add_parser("reset-launch-failure", help="Clear a recorded launch failure after operator recovery")
+    reset_parser.add_argument("--reason", type=str, default="", help="What changed (for example: restarted Steam)")
+
     cache_clear_parser = subparsers.add_parser("cache-clear", help="Clear a package's client-side cache so deletions sync on next join")
     cache_clear_parser.add_argument("--package", type=str, default=None, help="Package name to clear (e.g. collider)")
     cache_clear_parser.add_argument("--all", action="store_true", help="Clear the entire client package cache")
@@ -823,6 +880,11 @@ def main(argv=None):
             sys.exit(1)
     elif args.command == "status":
         client_status(verbose=args.verbose)
+    elif args.command == "launch-status":
+        if not client_launch_status():
+            sys.exit(1)
+    elif args.command == "reset-launch-failure":
+        reset_launch_failure(args.reason)
     elif args.command == "cache-clear":
         clear_client_cache(package_name=args.package, all_packages=args.all)
     else:

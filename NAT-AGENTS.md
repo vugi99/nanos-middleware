@@ -265,6 +265,34 @@ dialog and reports `STEAM_NOT_RUNNING` through readiness failure diagnostics.
   control is unavailable; closing/opening Steam will not repair that visibility.
 - For per-invocation PID namespaces, follow [Agent Sandbox Sessions](#agent-sandbox-sessions); keep the Server session and Windows host-access diagnosis separate.
 
+### Steam Auth-Ticket Exhaustion (Client Started, Never Connected)
+A client can start, stay alive and never connect because Steam refused a Web API
+auth ticket. Its log then contains `FATAL Failed to get Steam Auth Ticket for Web
+API! Too many Steam auth tickets may be pending.` `client start` and the client
+readiness wait classify this as `CLIENT_STEAM_AUTH_EXHAUSTED`
+(`client_steam_auth_exhausted`), stop the failed launch, and record the evidence in
+the context state directory (`client_launch_failure.json`). This is a launch
+failure, not an ordinary readiness timeout.
+
+- Report the code, the matched FATAL line and the bounded excerpt. The excerpt is
+  attributed to this launch's `-nanos-session-<run_id>` section, so stale or peer
+  client log lines are not presented as this launch's failure.
+- While the classified block is active, `client start` refuses before spawning;
+  do not retry in a loop or treat repeated attempts as progress.
+- Recovery: ask the user to restart Steam on the Windows host and wait for it to
+  finish signing in. While tickets are pending, reuse an already connected client
+  (`client status`, `client eval --player <id>`) instead of launching more.
+- After recovery, clear the block so the next launch probes again:
+  ```bash
+  python3 nanos-middleware/scripts/runner.py client launch-status
+  python3 nanos-middleware/scripts/runner.py client reset-launch-failure --reason "restarted Steam"
+  python3 nanos-middleware/scripts/runner.py client start --count 1
+  ```
+- `client launch-status` prints the recorded evidence and exits nonzero while a
+  block is active. Lower launch rates are operational guidance, not an engine limit.
+- An unavailable client log is reported as unavailable; it is never treated as
+  proof of exhaustion. Excerpts redact credentials and tokens.
+
 ### Server Not Working / Failures
 If the Nanos World Server fails to start, crashes, exits prematurely, or fails command execution via the IPC daemon:
 - **Collect Error Logs**: Retrieve process output, warnings, and server logs via `python3 nanos-middleware/scripts/runner.py logs --target server`.
@@ -470,6 +498,14 @@ python3 nanos-middleware/scripts/runner.py client stop [--pid PID]
 # the next join):
 python3 nanos-middleware/scripts/runner.py client cache-clear --package <package_name>
 python3 nanos-middleware/scripts/runner.py client cache-clear --all
+
+# Report a terminal launch failure (Steam auth-ticket exhaustion) with its
+# attributed log excerpt; exits nonzero while a block is active:
+python3 nanos-middleware/scripts/runner.py client launch-status
+
+# Clear the recorded launch failure after operator recovery (for example after
+# restarting Steam) so the next launch probes again:
+python3 nanos-middleware/scripts/runner.py client reset-launch-failure --reason "restarted Steam"
 ```
 
 > [!NOTE]
