@@ -283,6 +283,24 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(channel["generation"], 2)
         self.assertEqual([e["client"]["player"] for e in channel["entries"]], [6])
 
+    def test_a_simple_capture_retains_no_carriage_return(self):
+        """Retention normalises newlines, so a page never carries a CR."""
+        record = self.retain("e" * 32, [1], output="line one")
+        pages, page = [], self.store.page(record, max_bytes=512, head=True)
+        while True:
+            pages.append(page["output"])
+            if not page["has_more"]:
+                break
+            page = self.store.read(page["cursor"], 512)[1]
+        retained = "".join(pages)
+        artifacts = sorted(self.directory.glob("probe-*.log"))
+        self.assertTrue(artifacts, "the probe artifact must exist")
+        raw = artifacts[0].read_bytes()
+        self.assertNotIn(
+            "\r", retained, "retained=" + repr(retained) + " raw=" + repr(raw)
+        )
+        self.assertNotIn(b"\r", raw, "raw artifact=" + repr(raw))
+
     def test_replacement_is_detected_by_the_scan_helper_itself(self):
         """The detection rule must fire before any store-level bookkeeping."""
         log = self.directory.parent / "probe.log"
