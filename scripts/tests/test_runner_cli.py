@@ -516,3 +516,46 @@ class NewLifecycleCliTests(unittest.TestCase):
         with patch('runner.server.execute_command') as execute, self.assertRaises(SystemExit):
             run_cli(['exec', 'benchmark', '--wait-for', 'Summary', '--wait-for-file', 'report.json'])
         execute.assert_not_called()
+
+
+class ClientOutputCliTests(unittest.TestCase):
+    def test_client_output_dispatch_uses_explicit_page_options(self):
+        with patch("runner.client.client_output", return_value=True) as m:
+            run_cli(
+                [
+                    "client",
+                    "output",
+                    "--player",
+                    "7",
+                    "--max-bytes",
+                    "256",
+                    "--json",
+                ]
+            )
+        m.assert_called_once_with(
+            player=7,
+            request_id=None,
+            channel=False,
+            cursor=None,
+            max_bytes=256,
+            as_json=True,
+        )
+
+    def test_client_output_channel_and_cursor_are_dispatched(self):
+        cursor = '{"run_id": "r", "artifact": "a.log", "inode": 1, "offset": 0}'
+        with patch("runner.client.client_output", return_value=True) as m:
+            run_cli(["client", "output", "--channel", "--cursor", cursor])
+        m.assert_called_once_with(
+            player=None,
+            request_id=None,
+            channel=True,
+            cursor=cursor,
+            max_bytes=16384,
+            as_json=False,
+        )
+
+    def test_client_output_failure_exits_nonzero(self):
+        with patch("runner.client.client_output", return_value=False):
+            with self.assertRaises(SystemExit) as raised:
+                run_cli(["client", "output"])
+        self.assertEqual(raised.exception.code, 1)

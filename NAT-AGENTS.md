@@ -18,7 +18,8 @@ Read [the explicit runtime/operator guide](docs/parallel-runtime.md) for API con
 - **Client restart diagnosis**: Local client launch records carry the server instance ID. A changed instance produces `DISCONNECTED (server restarted)` in `client status` and fails client-ready/connected waits with `CLIENT_DISCONNECTED` and the `client stop` then `client start` recovery hint. Process liveness remains separate. Multi-client PID-to-player mapping and remote server connections are unknown; do not infer individual readiness from roster counts. Auto-stop notes are bounded; use `client status --verbose` for the full history.
 - **Clients Never Reconnect After a Server Restart**: A client connects exactly once, at launch, through the game's `+connect <host>:<port>` command line. Nothing re-issues it: there is no reconnect API in the middleware or the engine, and a running client process cannot be attached to another server. After any `server start`, previously tracked clients stay alive but disconnected — `client status` reports a disconnected connection state, and readiness waits fail with `CLIENT_DISCONNECTED`. Recover by restarting them: `client stop`, then `client start --count N`, then wait for `client_ready` again. A relaunched client receives a **new, higher player ID** (IDs are never reused), so re-read `list_players` before any `client_lua_run <id>` or other ID-targeted command.
 - **Default Client Target**: `runner.py client start` without `--connect` uses the live server owned by the current standalone runtime, including its selected port. If no live owned server is available, it keeps the `127.0.0.1:7777` fallback; explicit `--connect` always takes precedence.
-- **Client Log Reading (last resort, single-client only)**: Unreal Engine buffers client-side log writes in memory, so client log files are frequently **0 bytes or incomplete** while a client runs, and reading them does **not** work for multiple concurrent clients at all. A graceful `client stop` forces a flush, so a **single** client's log is usually complete and readable after `client stop` (a force-kill still loses buffered output). **Prefer server-side log capture** (`clogs-bridge`) or `client_lua_run` round-trips (which echo results back to the server console) for client diagnostics; use `logs --target client` only as a last resort, and only for a single client after a graceful stop.
+- **Attributed Client Output**: A `client_lua_run` reply now carries a `client_output` block with per-entry truncation marks, a retained artifact and a continuation cursor; read it with `runner.py client output --player <id>` (add `--channel` for the session channel of bridge echoes). **Never claim missing text was captured**: `truncated: null` means completeness could not be established, and text beyond the in-game bridge bound was never transmitted. See [Attributed Client Output](#attributed-client-output-preferred-path) below for the three sources and the return-and-print recipe.
+- **Client Log Reading (last resort, single-client only)**: Unreal Engine buffers client-side log writes in memory, so client log files are frequently **0 bytes or incomplete** while a client runs, and reading them does **not** work for multiple concurrent clients at all. A graceful `client stop` forces a flush, so a **single** client's log is usually complete and readable after `client stop` (a force-kill still loses buffered output). Client-target files are one machine-global Unreal directory, so every `logs --target client` read is labelled `attribution: unqualified_global` and is **never** per-client evidence; NUL padding is removed and reported. **Prefer the attributed channel** (`client output`) for client diagnostics; use `logs --target client` only as a last resort, and only for a single client after a graceful stop.
 - **Explicit Contexts & Targeted Stopping**: Parallel runtimes use `nanos_middleware.Runtime(RuntimeContext(root, state_dir))`. Standalone `runner.py` replaces only its own `.logs/standalone/` server. Stop requires exact process identity; never stop every Nanos process or adopt an unrelated PID. Manager sessions obtain ports from the manager.
 - **Offline Mode Required for Multiple Local Clients**: Steam authenticates a single client per account per machine, so spawning more than one client on the same computer (`client start --count 2`) makes the additional client(s) fail to connect. Start the server with `--offline` (`runner.py server start --offline`) so every local client can connect.
 - **Auto-Stop Timeout**: Server and client instances auto-stop after the specified timeout (server default: 1200s; light client default: 1200s; full client default: 600s). Check the remaining time with `server status` / `client status`, which report `Auto-Stop in: <n>s` so a client does not silently die mid-test.
@@ -265,6 +266,34 @@ dialog and reports `STEAM_NOT_RUNNING` through readiness failure diagnostics.
   control is unavailable; closing/opening Steam will not repair that visibility.
 - For per-invocation PID namespaces, follow [Agent Sandbox Sessions](#agent-sandbox-sessions); keep the Server session and Windows host-access diagnosis separate.
 
+### Steam Auth-Ticket Exhaustion (Client Started, Never Connected)
+A client can start, stay alive and never connect because Steam refused a Web API
+auth ticket. Its log then contains `FATAL Failed to get Steam Auth Ticket for Web
+API! Too many Steam auth tickets may be pending.` `client start` and the client
+readiness wait classify this as `CLIENT_STEAM_AUTH_EXHAUSTED`
+(`client_steam_auth_exhausted`), stop the failed launch, and record the evidence in
+the context state directory (`client_launch_failure.json`). This is a launch
+failure, not an ordinary readiness timeout.
+
+- Report the code, the matched FATAL line and the bounded excerpt. The excerpt is
+  attributed to this launch's `-nanos-session-<run_id>` section, so stale or peer
+  client log lines are not presented as this launch's failure.
+- While the classified block is active, `client start` refuses before spawning;
+  do not retry in a loop or treat repeated attempts as progress.
+- Recovery: ask the user to restart Steam on the Windows host and wait for it to
+  finish signing in. While tickets are pending, reuse an already connected client
+  (`client status`, `client eval --player <id>`) instead of launching more.
+- After recovery, clear the block so the next launch probes again:
+  ```bash
+  python3 nanos-middleware/scripts/runner.py client launch-status
+  python3 nanos-middleware/scripts/runner.py client reset-launch-failure --reason "restarted Steam"
+  python3 nanos-middleware/scripts/runner.py client start --count 1
+  ```
+- `client launch-status` prints the recorded evidence and exits nonzero while a
+  block is active. Lower launch rates are operational guidance, not an engine limit.
+- An unavailable client log is reported as unavailable; it is never treated as
+  proof of exhaustion. Excerpts redact credentials and tokens.
+
 ### Server Not Working / Failures
 If the Nanos World Server fails to start, crashes, exits prematurely, or fails command execution via the IPC daemon:
 - **Collect Error Logs**: Retrieve process output, warnings, and server logs via `python3 nanos-middleware/scripts/runner.py logs --target server`.
@@ -324,8 +353,9 @@ python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua package ru
 > **Diagnostic size bounds and probe staging**:
 > - Evaluated diagnostic arguments are strictly limited to **8192 UTF-8 bytes** total.
 > - Encoded diagnostic transport requests are strictly limited to **9000 bytes (18,000 hex characters)**.
-> - Exceeding these bounds raises `InputValidationError` locally *before* dispatch to the console. This is a local input rejection, NOT an engine runtime failure.
+> - Exceeding these bounds raises `InputValidationError` locally *before* dispatch to the console. This is a local input rejection, NOT an engine runtime failure. The message names the received byte length, the limit, the cut position and a bounded redacted excerpt.
 > - These limits are deliberate transport bounds; never attempt to expand them for large inline source.
+> - **Never read `unfinished string near <eof>` as proof of bad Lua.** It means the source the engine parsed ended mid-construct: check `report["input_diagnostic"]` (`LUA_INPUT_TRUNCATED`, `received_bytes`/`submitted_bytes`, `limit`, `location`, `excerpt`) or the CLI's `[input diagnostic] ...` line before rewriting the probe.
 > - To run probes or test scripts larger than 8192 bytes, stage the script inside the package directory (e.g. `Packages/<pkg>/Server/Probe.lua`) and run a short diagnostic loader:
 >   ```bash
 >   python3 nanos-middleware/scripts/runner.py eval --package <pkg> 'return Package.Require("Server/Probe.lua")'
@@ -335,6 +365,9 @@ python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua package ru
 >   runtime.execute_report('lua_run return Package.Require("Server/Probe.lua")', package="<pkg>")
 >   ```
 >   This preserves authentication, package scoping, and the bounded transport contract.
+> - **Scope matters.** A plain `lua_run` evaluates in the middleware's own environment and cannot see another package's exported globals (`_G["_<pkg>_ENV"]` is nil there) — that is scope, not a missing package. Use `--package <pkg>` for package-scoped evaluation.
+> - **`Package.LoadFile(path)` returns a compiled chunk, never the file's value.** Call it (`Package.LoadFile(path)()`) to run the body; a file ending in `return function() ... end` needs a second call. `Package.Require(path)` runs the file and returns its values (cached). A probe whose value is a callable is reported as `incomplete: true` with `probe.executed == false` (`PROBE_RETURNED_CALLABLE`) — never treat that reply as a passing probe.
+> - **The `File` class is an instance API.** There is no static `File.Read`/`File.Write`; use `File(path, truncate)` plus `:Read()`, `:Write()`, `:Flush()`, `:Close()` and check `:IsGood()`. Only `.txt .dat .json .toml .xml .csv .log .png .jpg .jpeg .webp .webm .mp3 .wav .ogg .mp4` can be opened (reads and writes alike), so `.lua` and `.md` cannot be read from Lua. Server paths are relative to the server folder (`Config.toml` is refused); client writes go only inside `Packages/.transient/`.
 
 ### Running Tests & Commands
 ```bash
@@ -355,7 +388,7 @@ python3 nanos-middleware/scripts/runner.py server stop
 ```
 
 > [!NOTE]
-> **`--wait-for` only matches lines logged *after* the command is issued.** Source echo lines (`CONSOLE:`, diagnostic `Executing:`, and `[echo]`) are excluded. The wait is anchored to the server log's size at command-issue time, so a pattern that already exists in the log (e.g. a previous run's `Summary:` line) can never end the wait early and make you misjudge whether the command actually completed.
+> **`--wait-for` only matches lines logged *after* the command is issued, and it is a literal substring match.** Source echo lines (`CONSOLE:`, diagnostic `Executing:`, `[client_lua_run] Executing local client code:`, `[echo]`, their relayed `[clogs-bridge]` client form and the unstamped continuation lines of a multiline chunk) are excluded, and completion JSON (`COMMAND_END <id> {...}`) never satisfies an ordinary marker wait. The wait is anchored to the server log's size at command-issue time, so a pattern that already exists in the log (e.g. a previous run's `Summary:` line) can never end the wait early and make you misjudge whether the command actually completed. Matching is case-insensitive but **not** a regular expression and not order-aware: wait for `COLLIDER_FOCUSED_RESULT` with `outcome=complete`/`"outcome":"complete"` rather than for a JSON fragment whose key order you assume. When a wait times out, the error names the pattern, states the literal semantics and lists the closest command-era lines — compare those before extending the timeout.
 
 > [!WARNING]
 > **Never use `--wait-for "Finished in"`.** Collider does not emit that string. For `collider ptest`, use a fresh `--session-id` and wait for `PTEST_SESSION_FINISH id=<id>`; generic `Summary:` or `Testing Session Finished` markers can match nested fixture output before the root suite ends. A manual `collider clientfile` has no ptest lifecycle marker, so wait for its server-side `Summary:` line, written after client reports are aggregated. Do not wait for `Client test run finished`, which is a client log and can precede aggregation.
@@ -470,6 +503,14 @@ python3 nanos-middleware/scripts/runner.py client stop [--pid PID]
 # the next join):
 python3 nanos-middleware/scripts/runner.py client cache-clear --package <package_name>
 python3 nanos-middleware/scripts/runner.py client cache-clear --all
+
+# Report a terminal launch failure (Steam auth-ticket exhaustion) with its
+# attributed log excerpt; exits nonzero while a block is active:
+python3 nanos-middleware/scripts/runner.py client launch-status
+
+# Clear the recorded launch failure after operator recovery (for example after
+# restarting Steam) so the next launch probes again:
+python3 nanos-middleware/scripts/runner.py client reset-launch-failure --reason "restarted Steam"
 ```
 
 > [!NOTE]
@@ -518,6 +559,82 @@ python3 nanos-middleware/scripts/runner.py logs --clean
 > [!WARNING]
 > **Treat `logs --target client` as a last resort, single-client only.** Client logs are buffered in Unreal Engine memory, are frequently 0 bytes or incomplete while a client runs, and reading them does **not** work for multiple concurrent clients. A graceful `client stop` forces a flush, so a **single** client's log is usually complete and readable after `client stop` (force-kill still loses buffered output). For client diagnostics, prefer server-side log capture via `clogs-bridge` (in development) or `client_lua_run` round-trips, whose results are echoed back to the server console.
 
+#### Attributed Client Output (preferred path)
+
+Client-originated text reaches the middleware in three distinct ways; do not
+conflate them:
+
+| Source | Attribution | Command |
+| --- | --- | --- |
+| Collected evaluation returns from `client_lua_run` | Exact player ID from the correlated report | `client eval --player <id> ...`, then `client output --player <id>` |
+| Bridge-forwarded client output echoed into the server console (`ClientLuaResult ...`, `Client runtime error from <name> (ID: n):`) | Exact echoed player ID; raw client `Console.Log` is **not** forwarded by the middleware bridge | `client output --channel` |
+| Native Unreal client log files on the host | None (machine-global); single-client, last resort | `logs --target client` |
+
+Each `client_lua_run` reply carries `client_output` with `entries`, `truncation`,
+`attribution`, `not_captured`, `artifact`, `cursor`, `output` and `has_more`, and
+every report entry gains `truncated`, `truncation_evidence` and `remainder`.
+`truncated: true` means the retained text is provably incomplete; `null` means it
+cannot be proven complete (the entry reached the bridge bound, or the composite
+reply reported truncation without naming an entry); `false` means the entry is
+below the bound. Treat `null` as "unknown", never as "captured everything", and
+never present a retained page as a complete value.
+
+Paging mirrors server logs: start with `client output --player <id>` (or
+`client output --channel`), then follow the `--cursor` printed on stderr until it
+is absent. A cursor that does not belong to the requested client or session is
+refused instead of substituted. Clients whose bridge is disabled are reported as
+`bridge_forwarded: not_observed`; that is not proof the client produced no
+output.
+
+Return-and-print recipe for a loaded file chunk (inline source is capped at 8192
+UTF-8 bytes, so stage larger probes in a package file):
+
+```lua
+-- Packages/<pkg>/Client/Probe.lua
+local probe = {}
+function probe.Run()
+    -- Return a bounded value: client `print` is not a supported transport.
+    return string.format("total=%d", 42)
+end
+return probe
+```
+
+```bash
+python3 nanos-middleware/scripts/runner.py exec "package reload all"
+python3 nanos-middleware/scripts/runner.py signals wait --client-ready --count 1 --timeout 90
+python3 nanos-middleware/scripts/runner.py client eval --player 7 'return Package.Require("Client/Probe.lua").Run()'
+python3 nanos-middleware/scripts/runner.py client output --player 7 --json
+```
+
+If a measurement exceeds the bridge bound, write it to a file from Lua and return
+the path plus a short summary; read the full text from that file.
+
+The same recipe, corrected for the chunk/returned-function contract:
+
+```lua
+-- Packages/<pkg>/Server/Probe.lua — the body runs on the first call.
+local probe = {}
+function probe.Run()
+    return string.format("total=%d", 42)
+end
+return probe
+```
+
+```bash
+# File body runs once and Require returns the file's value (cached).
+python3 nanos-middleware/scripts/runner.py eval --package <pkg> 'return Package.Require("Server/Probe.lua").Run()'
+
+# LoadFile returns the compiled chunk: the first call runs the body and returns
+# the file's value, so a file returning a function needs a second call.
+python3 nanos-middleware/scripts/runner.py eval --package <pkg> 'return Package.LoadFile("Server/Probe.lua")()'
+python3 nanos-middleware/scripts/runner.py eval --package <pkg> 'return Package.LoadFile("Server/Probe.lua")()(arg)'
+```
+
+A reply whose value is `function: 0x...` means the probe body never ran. The
+middleware flags it as `incomplete: true` with `probe.executed == false` and
+`probe.code == "PROBE_RETURNED_CALLABLE"`; do not cite such a reply as evidence
+that the probe passed. See [probe scope, staging and the File API](README.md#return-and-print-recipe-for-loaded-file-chunks).
+
 #### Server Log Sources (logs vs signals divergence)
 `runner.py logs --target server` and standalone signals both inspect the owned run log in `.logs/standalone/`. The session-aware API uses its explicit state directory and never selects an archived or unrelated log. Use the cursor returned by command execution to require fresh post-reload readiness.
 
@@ -532,7 +649,7 @@ python3 nanos-middleware/scripts/runner.py logs --clean
 
 > **Note:** `--client-ready` depends on the `middleware` package being loaded. `agent-tools` is optional. It reports a per-player **ready state** (idempotent per player), not a raw count of ready events.
 
-File-based completion is available with `exec --wait-for-file PATH [--wait-for-file-max-age SECONDS] --timeout SECONDS`. Existing files require an mtime advance after command issue. `--wait-for` remains a literal substring, not regex alternation; waits are mutually exclusive. Timeouts print recent command-era output. See [completion files](README.md#completion-files-and-timeout-diagnostics).
+File-based completion is available with `exec --wait-for-file PATH [--wait-for-file-max-age SECONDS] --timeout SECONDS`. Existing files require an mtime advance after command issue. `--wait-for` remains a case-insensitive literal substring, not regex alternation; waits are mutually exclusive. Timeouts print recent command-era output plus the pattern, the literal-match semantics and the closest command-era lines. See [completion files](README.md#completion-files-and-timeout-diagnostics).
 
 
 ### Expected fixture errors and structured completion
@@ -552,3 +669,9 @@ For suites containing intentional invalid Lua fixtures, pass `--no-fail-fast` to
   `--require-outcome`. Passing `--require-outcome` to an unstructured summary marker fails
   with an explanation that the matched marker has no outcome field. Generic pattern waits
   only require a substring match when `--require-outcome` is omitted.
+- **Collider JSON result markers (`COLLIDER_FOCUSED_RESULT {...}`)**:
+  Emit a JSON payload whose key order is alphabetical and is **not** a contract. Wait for
+  `COLLIDER_FOCUSED_RESULT` with `--require-outcome complete`: the outcome is read from the
+  JSON `"outcome"` field, so a reordered payload still validates. Never wait for a JSON
+  fragment such as `{"version":1,"session_id":` — that assumes an order and stalls until
+  the timeout.

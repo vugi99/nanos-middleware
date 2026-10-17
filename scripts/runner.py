@@ -105,7 +105,8 @@ def _verify_handoff_target(handoff, argv, workspace, host_dir):
         from session_handoff import client_bindings
         from session_route import context_directory
 
-        if argv[:2] not in (["client", "status"], ["client", "stop"]):
+        if argv[:2] not in (["client", "status"], ["client", "stop"],
+                            ["client", "launch-status"], ["client", "reset-launch-failure"]):
             raise ValueError("HANDOFF_REFUSED: invalid client lifecycle request")
         context = os.environ.get("NANOS_CLIENT_CONTEXT", "standalone")
         state_dir = context_directory(workspace, context).resolve()
@@ -199,7 +200,7 @@ def _verify_handoff_target(handoff, argv, workspace, host_dir):
     except (ValueError, KeyError, TypeError) as exc:
         raise ValueError("HANDOFF_REFUSED: owner status did not return a server identity") from exc
     stopped_status = (
-        (argv in (["status"], ["server", "status"]) or argv[:2] in (["server", "start"], ["client", "status"], ["client", "stop"]))
+        (argv in (["status"], ["server", "status"]) or argv[:2] in (["server", "start"], ["client", "status"], ["client", "stop"], ["client", "launch-status"], ["client", "reset-launch-failure"]))
         and server.get("state") == "STOPPED"
         and session.get("recorded_id") == run_id
     )
@@ -339,7 +340,7 @@ def main(argv=None):
     server_exec.add_argument("cmd", nargs="*", help="Console command to execute")
     server_exec.add_argument("--file", "-f", type=str, default=None, help="Execute commands or Lua code from a file")
     server_exec.add_argument("--lua", "-l", action="store_true", help="Treat input as Lua source (default command: lua_run)")
-    server_exec.add_argument("--wait-for", type=str, default=None, help="After executing, wait for this literal substring (not a regex) in the server log")
+    server_exec.add_argument("--wait-for", type=str, default=None, help="After executing, wait for this case-insensitive literal substring (not a regex) written after the command checkpoint; source echoes are excluded")
     server_exec.add_argument("--wait-for-file", help="Wait for a completion file to appear or advance its mtime")
     server_exec.add_argument("--wait-for-file-max-age", type=float, help="Maximum age in seconds for the completion file")
     server_exec.add_argument("--timeout", type=int, default=120, help="Timeout in seconds for --wait-for (default: 120)")
@@ -361,7 +362,7 @@ def main(argv=None):
     exec_parser.add_argument("cmd", nargs="*", help="Console command to execute")
     exec_parser.add_argument("--file", "-f", type=str, default=None, help="Execute commands or Lua code from a file")
     exec_parser.add_argument("--lua", "-l", action="store_true", help="Treat input as Lua source (default command: lua_run)")
-    exec_parser.add_argument("--wait-for", type=str, default=None, help="After executing, wait for this literal substring (not a regex) in the server log")
+    exec_parser.add_argument("--wait-for", type=str, default=None, help="After executing, wait for this case-insensitive literal substring (not a regex) written after the command checkpoint; source echoes are excluded")
     exec_parser.add_argument("--wait-for-file", help="Wait for a completion file to appear or advance its mtime")
     exec_parser.add_argument("--wait-for-file-max-age", type=float, help="Maximum age in seconds for the completion file")
     exec_parser.add_argument("--timeout", type=int, default=120, help="Timeout in seconds for --wait-for (default: 120)")
@@ -370,7 +371,7 @@ def main(argv=None):
         command_parser.add_argument('--no-fail-fast', dest='fail_fast', action='store_false',
                                     help='Keep waiting through native Lua compile errors from expected fixtures')
         command_parser.add_argument('--require-outcome', dest='required_outcome',
-                                    help='Require outcome=VALUE on the matched --wait-for line; other or missing outcomes fail (use for structured markers such as PTEST_SESSION_FINISH; do not use for unstructured testfile/testdir summaries)')
+                                    help='Require exactly one structured outcome on the matched --wait-for line, written as outcome=VALUE or JSON "outcome":"VALUE" (order-independent); other or missing outcomes fail (use for structured markers such as PTEST_SESSION_FINISH or COLLIDER_FOCUSED_RESULT; do not use for unstructured testfile/testdir summaries)')
 
     # Lua evaluation always uses the correlated diagnostics route, even for one line.
     for parent in (subparsers, server_sub):
@@ -437,9 +438,25 @@ def main(argv=None):
     client_status = client_sub.add_parser("status", help="Check NanosWorld client status")
     client_status.add_argument("--verbose", action="store_true", help="Show all historical auto-stop notes")
 
+    client_sub.add_parser("launch-status", help="Report a terminal client launch failure that blocks new launches")
+
+    client_launch_reset = client_sub.add_parser("reset-launch-failure", help="Clear a recorded client launch failure after operator recovery")
+    client_launch_reset.add_argument("--reason", type=str, default="", help="What changed (for example: restarted Steam)")
+
     client_cache_clear = client_sub.add_parser("cache-clear", help="Clear a package's client-side cache so deletions sync on next join")
     client_cache_clear.add_argument("--package", type=str, default=None, help="Package name to clear (e.g. collider)")
     client_cache_clear.add_argument("--all", action="store_true", help="Clear the entire client package cache")
+
+    client_output = client_sub.add_parser(
+        "output",
+        help="Read attributed client probe output (bounded, paged, with per-entry truncation)",
+    )
+    client_output.add_argument("--player", type=int, default=None, help="Exact client player ID")
+    client_output.add_argument("--request-id", dest="request_id", default=None, help="Retained client probe request ID")
+    client_output.add_argument("--channel", action="store_true", help="Read the session channel of client output echoes instead of a retained probe")
+    client_output.add_argument("--cursor", default=None, help="Continuation cursor (JSON) from a previous page")
+    client_output.add_argument("--max-bytes", dest="max_bytes", type=int, default=16384, help="Page size in bytes (default: 16384)")
+    client_output.add_argument("--json", action="store_true", help="Print the full page object as JSON")
 
     # --- Signals Subcommand ---
     signals_parser = subparsers.add_parser("signals", help="Inspect and wait for runtime signals")
@@ -762,6 +779,22 @@ def main(argv=None):
             signals.collect_signals()
         elif args.action == "status":
             client.client_status(verbose=args.verbose)
+        elif args.action == "launch-status":
+            if not client.client_launch_status():
+                sys.exit(1)
+        elif args.action == "reset-launch-failure":
+            if not client.reset_launch_failure(reason=args.reason):
+                sys.exit(1)
+        elif args.action == "output":
+            if not client.client_output(
+                player=args.player,
+                request_id=args.request_id,
+                channel=args.channel,
+                cursor=args.cursor,
+                max_bytes=args.max_bytes,
+                as_json=args.json,
+            ):
+                sys.exit(1)
         elif args.action == "cache-clear":
             if not client.clear_client_cache(package_name=args.package, all_packages=args.all):
                 sys.exit(1)
@@ -823,7 +856,7 @@ def main(argv=None):
                 client_log, status = read_logs.get_client_log_path()
                 print(f"\n[CLIENT LOG] Status: {status}, Path: {client_log}")
                 if client_log:
-                    read_logs.read_log_file(client_log, lines=50 if args.lines is None else args.lines, grep_pattern=args.grep, since=args.since)
+                    read_logs.read_log_file(client_log, lines=50 if args.lines is None else args.lines, grep_pattern=args.grep, since=args.since, target="client")
     else:
         parser.print_help()
 
