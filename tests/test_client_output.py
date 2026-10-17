@@ -283,6 +283,31 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(channel["generation"], 2)
         self.assertEqual([e["client"]["player"] for e in channel["entries"]], [6])
 
+    def test_the_writer_stores_exactly_the_bytes_it_is_given(self):
+        """os.write fidelity: the artifact must hold the exact encoded bytes."""
+        payload = "a" + chr(10) + "b" + chr(13) + chr(10) + "c"
+        start, end = self.store._append("fidelity.log", payload)
+        raw = (self.store.directory / "fidelity.log").read_bytes()
+        self.assertEqual(start, 0)
+        self.assertEqual(end, len(payload.encode("utf-8")))
+        self.assertEqual(raw, payload.encode("utf-8"), "raw=" + repr(raw))
+
+    def test_normalisation_strips_a_carriage_return_from_a_capture(self):
+        """A CRLF capture is retained as LF by the entry boundary."""
+        record = self.store.retain_probe(
+            run_id="run-a",
+            request_id="f" * 32,
+            command="client_lua_run",
+            target="all",
+            clients=[{"player": 1, "ok": True, "output": "alpha" + chr(13) + chr(10) + "beta"}],
+            composite_output="first" + chr(13) + chr(10),
+        )
+        entry = record["entries"][0]
+        artifacts = sorted(self.store.directory.glob("probe-*.log"))
+        raw = artifacts[0].read_bytes()
+        self.assertNotIn(b"\r", raw, "raw=" + repr(raw))
+        self.assertEqual(entry["retained_bytes"], len("first" + chr(10)))
+
     def test_a_simple_capture_retains_no_carriage_return(self):
         """Retention normalises newlines, so a page never carries a CR."""
         record = self.retain("e" * 32, [1], output="line one")
