@@ -150,7 +150,7 @@ class StoreTests(unittest.TestCase):
                 break
             page = self.store.read(page["cursor"], 512)[1]
         retained = "".join(pages)
-        expected = "command output\n" + "x" * 4000 + "\n"
+        expected = "command output" + chr(10) + "x" * 4000 + chr(10)
         # Paging must reproduce what was received. The comparison normalises CRLF and
         # the length check accounts for exactly those two extra characters, so a
         # platform newline convention is neither required nor able to hide truncation.
@@ -461,9 +461,14 @@ class RuntimeClientOutputTests(unittest.TestCase):
         self.assertTrue(retained.startswith("c" * 100))
         self.assertIn("small", retained)
         self.assertIn("z" * CLIENT_ENTRY_CHAR_LIMIT, retained)
-        self.assertEqual(
-            len(retained), 40000 + 1 + len("small\n") + CLIENT_ENTRY_CHAR_LIMIT + 1
+        # Retained bytes are normalised to LF, so the length is expressed with
+        # explicit characters; a checkout's line-ending convention cannot shift it.
+        expected = (
+            "c" * 40000 + chr(10)
+            + "small" + chr(10)
+            + "z" * CLIENT_ENTRY_CHAR_LIMIT + chr(10)
         )
+        self.assertEqual(retained, expected)
 
     def test_probe_selection_by_exact_client_never_substitutes_another(self):
         self.run_client([{"player": 7, "ok": True, "output": "seven"}])
