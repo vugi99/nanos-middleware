@@ -71,8 +71,7 @@ _ECHO_PREFIX = re.compile(
 )
 _STAMPED = re.compile(
     r"^(?:\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}"
-    r"|\[[^\[\]]{1,64}\]"
-    r"|(?:" + _LOG_WORDS + r")\b)"
+    r"|\[\d{4}\.\d{2}\.\d{2}-[^\]]+\])"
 )
 _SOURCE_LINE_LIMIT = 4096
 _PREFIX_LIMIT = 24

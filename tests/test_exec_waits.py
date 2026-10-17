@@ -96,7 +96,7 @@ class ExecWaitTests(WaitFixture, unittest.TestCase):
             )
             with self.assertRaises(TimeoutError):
                 self.runtime.wait("pattern", pattern="LIFE|done", timeout=0)
-            self.output += "\nLOG LIFE|done\n"
+            self.output += "\n2026-10-17 00:44:05 LOG LIFE|done\n"
             self.runtime.wait("pattern", pattern="LIFE|done", timeout=0)
 
     def test_completion_report_may_contain_echo_text_in_its_payload(self):
@@ -266,6 +266,19 @@ class EchoExclusionTests(WaitFixture, unittest.TestCase):
         self.assertEqual(receipt["matched_line_count"], 1)
         self.assertGreaterEqual(receipt["excluded_echo_lines"], 3)
         self.assertEqual(receipt["wait_window"], "retained-history")
+
+    def test_lua_table_key_cannot_satisfy_a_marker_wait(self):
+        self.output = (
+            "2026-10-17 00:44:04 SCRIPT [middleware] Executing: local t = {\n"
+            '["READY"] = true\n}\nLOG "READY"\n'
+        )
+        with self.assertRaises(TimeoutError):
+            self.runtime.wait("pattern", pattern="READY", timeout=0)
+        self.output += "2026-10-17 00:44:05 SCRIPT [middleware] READY\n"
+        receipt = self.runtime.wait("pattern", pattern="READY", timeout=0)
+        self.assertEqual(
+            receipt["matched_line"], "2026-10-17 00:44:05 SCRIPT [middleware] READY"
+        )
 
     def test_captured_source_ends_at_the_next_stamped_record(self):
         self.output = self.MULTILINE_ECHO + (

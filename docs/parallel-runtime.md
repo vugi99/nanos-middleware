@@ -280,11 +280,11 @@ as focused `collider testfile` runs) must be awaited without `required_outcome`.
 
 ### Command waits and failure evidence
 
-Pattern waits with a command cursor inspect output after the dispatch checkpoint. Command console echoes (`CONSOLE:`, `Executing:`, `[client_lua_run] Executing local client code:`, `[echo]`, relayed client frames, and unstamped multiline continuation lines) and completion frames (`COMMAND_END <id> {...}`) are excluded from ordinary marker waits.
+Pattern waits with a command cursor inspect output after the dispatch checkpoint. Command console echoes (`CONSOLE:`, `Executing:`, `[client_lua_run] Executing local client code:`, `[echo]`, relayed client frames, and unstamped multiline continuation lines) and completion frames (`COMMAND_END <id> {...}`) are excluded from ordinary marker waits. Completion waits must pin the request ID; a generic `COMMAND_END` pattern is insufficient.
 
-Matching is a **case-insensitive literal substring, not a regex**. Successful waits return `matched_line`, `matched_line_index`, `matched_line_count`, `scanned_lines`, `excluded_echo_lines`, `wait_semantics`, `wait_window` (`post-dispatch` with cursor, `retained-history` without), `checkpoint` and `run_id`. `execute_report` also returns `completion` with the matched `COMMAND_END` frame.
+Matching is a **case-insensitive literal substring, not a regex**. Successful waits return `matched_line`, `matched_line_index`, `matched_line_count`, `scanned_lines`, `excluded_echo_lines`, `wait_semantics`, `wait_window` (`post-dispatch` with cursor, `retained-history` without), `checkpoint` and `run_id`. `execute_report` also returns `completion` with the matched `COMMAND_END` frame. Always pass the dispatch cursor to avoid matching retained history, and use a fresh PTest caller ID for each invocation.
 
-Command rejection (`Usage:`, `Unknown command:`, `Command not found:`) fails the wait with `CONSOLE_COMMAND_REJECTED`. Wait failures include `command_context` (checkpoint, server `run_id`, `log_path`, up to 64 KiB current output, awaited `pattern`, `wait_semantics`, `hint`, `closest_lines`, and `truncated_before`).
+Command rejection (`Usage:`, `Unknown command:`, `Command not found:`) fails the wait with `CONSOLE_COMMAND_REJECTED`; nested usage lines from running PTest suites are excluded. Wait failures include `command_context` (checkpoint, server `run_id`, `log_path`, up to 64 KiB current output, awaited `pattern`, `wait_semantics`, `hint`, `closest_lines`, and `truncated_before`).
 
 For complete long-run capture, start `read_log_page` from the command's cursor
 and follow its returned cursor while `has_more` is true. Without a cursor the
@@ -355,9 +355,9 @@ print(entry["truncated"], entry["truncation_evidence"], entry["remainder"])
 
 `client_output` contains `entries`, `truncation`, `attribution`, `not_captured`,
 `artifact`, `cursor`, `output`, `truncated_before` and `has_more`. The in-game
-bridge cuts each client entry before transmission, so `truncated` is `True` only
+bridge cuts each client entry before transmission at 512 UTF-8 bytes (trimming incomplete code points), so `truncated` is `True` only
 when incompleteness is proven (its ` [truncated]` marker or a NUL-padded record),
-`None` when the entry reached the bridge bound or the composite reply reported
+`None` when the entry is within three bytes of the bridge bound or the composite reply reported
 truncation without naming an entry, and `False` when the entry is below the
 bound. `None` is not "captured everything"; `not_captured` states that text
 beyond the bridge bound was never transmitted and cannot be recovered here.

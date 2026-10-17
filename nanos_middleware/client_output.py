@@ -20,7 +20,7 @@ process:
   labels them ``unqualified_global``; they are never per-client evidence.
 
 The in-game bridge bounds one client entry before transmission
-(:data:`CLIENT_ENTRY_CHAR_LIMIT`) and reports a single composite ``truncated``
+(:data:`CLIENT_ENTRY_BYTE_LIMIT`) and reports a single composite ``truncated``
 flag. This module marks truncation on each client entry, retains whatever text
 was actually received, and pages it with the same cursor shape as
 ``Runtime.read_log_page``. Text that was never transmitted is reported as not
@@ -37,9 +37,12 @@ import threading
 import time
 from pathlib import Path
 
-#: Characters the in-game bridge retains per client entry before it reports a
+from .commands import is_stamped
+
+#: UTF-8 bytes the in-game bridge retains per client entry before it reports a
 #: single composite truncation flag (``BoundedText(result, 512)``).
-CLIENT_ENTRY_CHAR_LIMIT = 512
+CLIENT_ENTRY_BYTE_LIMIT = 512
+CLIENT_ENTRY_CHAR_LIMIT = CLIENT_ENTRY_BYTE_LIMIT  # Compatibility alias.
 #: Bytes the client transports per reply before the bridge sees it.
 CLIENT_REPLY_BYTE_LIMIT = 8192
 #: Marker the bridge appends to a client error entry it had to cut.
@@ -62,6 +65,10 @@ CURSOR_KEYS = frozenset({"run_id", "artifact", "inode", "offset"})
 CLIENT_LUA_RESULT_RE = re.compile(
     r"ClientLuaResult (?P<request>[0-9a-fA-F]{32}) player=(?P<player>\d+) "
     r"ok=(?P<ok>true|false) (?P<body>\{.*\})\s*$"
+)
+ENGINE_PREFIX_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\s+"
+    r"(?:S_ERR|S_WARN|SCRIPT|INFO|WARNING|ERROR|LOG)\s+(?:\[middleware\]\s*)?"
 )
 CLIENT_BLOCK_HEADER_RE = re.compile(
     r"^(?P<label>Client (?:runtime|load|reload) error|Expected client diagnostic) "
@@ -117,12 +124,13 @@ def mark_truncation(
             "nul_padded_record",
             "The record was NUL padded; the padding was dropped and is not captured output.",
         )
-    if entry_bound and len(text) >= CLIENT_ENTRY_CHAR_LIMIT:
+    # A cut through a four-byte code point can trim up to three bytes.
+    if entry_bound and len(text.encode("utf-8")) >= CLIENT_ENTRY_BYTE_LIMIT - 3:
         return (
             None,
             "at_or_above_bridge_entry_limit",
             "The entry reached the "
-            f"{CLIENT_ENTRY_CHAR_LIMIT}-character bridge bound; it may have been "
+            f"{CLIENT_ENTRY_BYTE_LIMIT}-byte bridge bound (including UTF-8 boundary trimming); it may have been "
             "cut and the bridge does not mark it.",
         )
     if composite_truncated:
@@ -195,7 +203,9 @@ def client_blocks(lines):
     index = 0
     cleaned = [strip_nul_padding(line) for line in lines]
     while index < len(cleaned):
-        header = CLIENT_BLOCK_HEADER_RE.match(cleaned[index][0])
+        header = CLIENT_BLOCK_HEADER_RE.match(
+            ENGINE_PREFIX_RE.sub("", cleaned[index][0])
+        )
         if not header:
             index += 1
             continue
@@ -204,7 +214,11 @@ def client_blocks(lines):
         cursor = index + 1
         while cursor < len(cleaned) and len(body) < MAX_BLOCK_LINES:
             candidate, nul = cleaned[cursor]
-            if CLIENT_BLOCK_HEADER_RE.match(candidate) or BOUNDARY_RE.match(candidate):
+            if (
+                CLIENT_BLOCK_HEADER_RE.match(ENGINE_PREFIX_RE.sub("", candidate))
+                or BOUNDARY_RE.match(candidate)
+                or is_stamped(candidate)
+            ):
                 break
             if not candidate.strip():
                 break
@@ -541,14 +555,14 @@ class ClientOutputStore:
                 # start, the entries that described the replaced bytes are dropped so
                 # two sources are never mixed, and the cursor of the old artifact is
                 # refused because the bytes it described are gone.
-                scan = self._rotate_channel(channel)
+                scan = self._rotate_channel(channel, scan)
             entries = list(channel.get("entries") or [])
             try:
                 size = self._artifact_path(channel["artifact"]).stat().st_size
             except OSError:
                 size = 0
             if size > CHANNEL_BYTE_LIMIT:
-                scan = self._rotate_channel(channel)
+                scan = self._rotate_channel(channel, scan)
                 entries = []
             for parsed in attribute_lines(text):
                 entry = self._channel_entry(channel["artifact"], parsed)
@@ -601,7 +615,7 @@ class ClientOutputStore:
             "attribution_source": "server_log_echo",
         }
 
-    def _rotate_channel(self, channel):
+    def _rotate_channel(self, channel, scan):
         """Start a new channel generation; rotated-away bytes are not claimed."""
         old = channel.get("artifact")
         if isinstance(old, str) and Path(old).name == old:
@@ -614,9 +628,8 @@ class ClientOutputStore:
         channel["artifact"] = f"channel-{_token(channel['run_id'])}-g{generation}.log"
         channel["entries"] = []
         channel["rotated_at"] = time.time()
-        scan = dict(channel.get("scan") or {})
+        scan = dict(scan)
         scan["rotations"] = int(scan.get("rotations") or 0) + 1
-        scan["scanned_bytes"] = 0
         channel["scan"] = scan
         return scan
 
@@ -900,13 +913,13 @@ def _scan_source(scan, source):
     scanned = int(scan.get("scanned_bytes") or 0)
     # The recorded digest covers the previously existing bytes only, so the same
     # window is digested here and compared like for like.
-    overlap = min(scanned, WINDOW_BYTES)
+    overlap = min(offset, WINDOW_BYTES)
     window = _read_window(path, overlap)
     owned = _window_key(None if window is None else window[:overlap])
     replaced = bool(scan.get("window") and overlap and owned != scan["window"])
     # The digest recorded after this scan must describe the bytes that will exist
     # then, otherwise the next scan would have nothing to compare against.
-    follow = min(offset + 1, stat.st_size)
+    follow = min(offset, WINDOW_BYTES, stat.st_size)
     if (
         scan.get("inode") not in (None, stat.st_ino)
         or stat.st_size < offset
@@ -914,6 +927,7 @@ def _scan_source(scan, source):
     ):
         rotated = True
         offset = 0
+        follow = 0
     if stat.st_size == offset:
         scan.update(
             inode=stat.st_ino,
@@ -946,8 +960,7 @@ def _scan_source(scan, source):
             offset=offset,
         )
         return "", scan, rotated
-    scanned_after = int(scan.get("scanned_bytes") or 0) + len(data[: newline + 1])
-    follow = min(scanned_after, WINDOW_BYTES, stat.st_size)
+    follow = min(offset + newline + 1, WINDOW_BYTES, stat.st_size)
     complete = data[: newline + 1]
     # NUL padding is counted here and removed per attributed record, so a
     # padded record is marked incomplete instead of silently presented.
