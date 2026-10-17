@@ -150,12 +150,12 @@ class StoreTests(unittest.TestCase):
                 break
             page = self.store.read(page["cursor"], 512)[1]
         retained = "".join(pages)
-        received = "command output\n" + "x" * 4000 + "\n"
-        # Paging must reproduce exactly what was received. The host's own newline
-        # convention is irrelevant to that contract, so compare canonical forms and
-        # prove the length is intact.
-        self.assertEqual(retained.replace("\r\n", "\n"), received)
-        self.assertEqual(len(retained), len(received) + retained.count("\r\n") * 2)
+        expected = "command output\n" + "x" * 4000 + "\n"
+        # Paging must reproduce what was received; normalise CRLF so the assertion
+        # describes the capture rather than the host's newline convention, and keep
+        # the payload intact so a truncated page cannot pass.
+        self.assertEqual(retained.replace("\r\n", "\n"), expected)
+        self.assertIn("x" * 4000, retained)
         self.assertFalse(
             self.store.page(record, max_bytes=512, head=True)["truncated_before"]
         )
