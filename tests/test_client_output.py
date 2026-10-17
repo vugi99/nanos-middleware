@@ -299,7 +299,13 @@ class StoreTests(unittest.TestCase):
             request_id="f" * 32,
             command="client_lua_run",
             target="all",
-            clients=[{"player": 1, "ok": True, "output": "alpha" + chr(13) + chr(10) + "beta"}],
+            clients=[
+                {
+                    "player": 1,
+                    "ok": True,
+                    "output": "alpha" + chr(13) + chr(10) + "beta",
+                }
+            ],
             composite_output="first" + chr(13) + chr(10),
         )
         entry = record["entries"][0]
@@ -507,9 +513,12 @@ class RuntimeClientOutputTests(unittest.TestCase):
         # Retained bytes are normalised to LF, so the length is expressed with
         # explicit characters; a checkout's line-ending convention cannot shift it.
         expected = (
-            "c" * 40000 + chr(10)
-            + "small" + chr(10)
-            + "z" * CLIENT_ENTRY_CHAR_LIMIT + chr(10)
+            "c" * 40000
+            + chr(10)
+            + "small"
+            + chr(10)
+            + "z" * CLIENT_ENTRY_CHAR_LIMIT
+            + chr(10)
         )
         self.assertEqual(retained, expected)
 
