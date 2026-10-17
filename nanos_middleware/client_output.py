@@ -838,6 +838,25 @@ def _observed_sources(scan):
     }
 
 
+#: Bytes of a log prefix hashed to detect a replacement that reused its inode.
+#: The digest is judged together with the file size, because a replacement can
+#: open with identical bytes and an append always keeps the prefix.
+PREFIX_BYTES = 512
+
+
+def _read_prefix(path, length=PREFIX_BYTES):
+    """Read a bounded prefix of a log for replacement detection, or None."""
+    try:
+        with path.open("rb") as file:
+            data = file.read(length)
+    except OSError:
+        return None
+    if not data:
+        return ""
+    # Hex text so the recorded scan state stays JSON-serializable.
+    return hashlib.sha256(data).hexdigest()
+
+
 def _scan_source(scan, source):
     """Read new bytes from the owned server log; returns ``(text, scan, rotated)``."""
     if not source:
@@ -851,11 +870,33 @@ def _scan_source(scan, source):
         return "", scan, False
     rotated = False
     offset = int(scan.get("offset") or 0)
-    if scan.get("inode") not in (None, stat.st_ino) or stat.st_size < offset:
+    # A replaced log usually gets a new inode or shrinks below the recorded offset.
+    # A small temporary filesystem can reuse the inode and grow the replacement, so
+    # the digested prefix of the previously scanned bytes is the tie-breaker: an
+    # append leaves it untouched, a replacement changes it.
+    prefix = _read_prefix(path)
+    previous_prefix = scan.get("prefix")
+    previous_size = scan.get("size")
+    same_prefix = previous_prefix is None or prefix is None or previous_prefix == prefix
+    # An append keeps the prefix and only grows; a replacement can keep the size and
+    # only move the prefix. Requiring both to match separates the two cases even
+    # when a reused inode hides the replacement.
+    replaced = not same_prefix and previous_size == stat.st_size
+    if (
+        scan.get("inode") not in (None, stat.st_ino)
+        or stat.st_size < offset
+        or replaced
+    ):
         rotated = True
         offset = 0
     if stat.st_size == offset:
-        scan.update(inode=stat.st_ino, offset=offset, truncated_scan=False)
+        scan.update(
+            inode=stat.st_ino,
+            prefix=prefix,
+            size=stat.st_size,
+            offset=offset,
+            truncated_scan=False,
+        )
         return "", scan, rotated
     if stat.st_size - offset > MAX_SCAN_BYTES:
         # Only the bounded tail is scanned; the skipped prefix is not claimed.
@@ -871,7 +912,7 @@ def _scan_source(scan, source):
     newline = data.rfind(b"\n")
     if newline < 0:
         # A partial line is left for the next scan rather than parsed early.
-        scan.update(inode=stat.st_ino, offset=offset)
+        scan.update(inode=stat.st_ino, prefix=prefix, size=stat.st_size, offset=offset)
         return "", scan, rotated
     complete = data[: newline + 1]
     # NUL padding is counted here and removed per attributed record, so a
@@ -880,6 +921,8 @@ def _scan_source(scan, source):
     text = complete.decode("utf-8", errors="replace")
     scan.update(
         inode=stat.st_ino,
+        prefix=prefix,
+        size=stat.st_size,
         offset=offset + newline + 1,
         scanned_bytes=int(scan.get("scanned_bytes") or 0) + len(complete),
     )
