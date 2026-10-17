@@ -6,9 +6,15 @@ Steam restarts that clear an exhausted Web API auth-ticket pool. It is
 `unsupported_platform` refusal and never fakes a restart, even when a Windows
 host bridge is available for clients.
 
+It is **orchestrator/operator-only**. Worker agents must not invoke it: a worker
+reports a host-wide client failure to its coordinator, and NAT worker runbooks
+and seat briefs carry that prohibition explicitly.
+
 This page documents the configuration, the safety and cooldown contract, the
 receipt, the exact orchestrator usage, and the manual native Windows gate that
-still has to be run by an operator.
+still has to be run by an operator. The parallel-run orchestrator guidance points
+here from
+[nanos-agent-tools/docs/parallel-agents.md](https://github.com/vugi99/nanos-agent-tools/blob/master/docs/parallel-agents.md#steam-recovery-orchestrator-only).
 
 ## Commands
 
