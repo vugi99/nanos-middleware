@@ -395,3 +395,37 @@ the 1.160.0 `Re-Spawning Entity ID #` layout. Unknown preflight results explain
 `version_policy=reject_unknown` and the operator's `version_policy=allow_unknown`
 option; this option never allows a known version mismatch or changed running
 installation identity.
+
+### Isolated staging and asset links
+
+`runtime_e2e.py` is the only middleware-owned harness that stages a private
+server root. It continues to copy `middleware`/`collider` package scripts and
+stages the engine binaries and libraries used by the platform path, but it no
+longer recursively copies the operator's `Assets/` library on any platform:
+
+- POSIX stages a directory symlink at `<output>/server/Assets`.
+- Native Windows stages an NTFS junction created with `cmd.exe /d /c mklink /J`,
+  which requires no administrator or Developer Mode privilege and resolves the
+  same shared files. Junctions require a local filesystem target; that is the
+  supported placement for the private output root.
+- With no `Assets/` directory, no asset entry is staged.
+
+A failed link raises `ASSET_LINK_FAILED` with the platform mechanism, the
+underlying diagnostic, and the remedy. The gate never silently falls back to a
+full copy. `--copy-assets` is the explicit opt-in for operators who need a real
+copy on a filesystem where links are unavailable; it is documented as slow and
+duplicative, not as the default.
+
+Staging writes an ownership marker, `<output>/staged-session.json`, recording
+the root name, platform and asset mode. A later failure rolls back only
+`<output>/server`; `--prune-staged` removes that root and the marker after a run
+while retaining `report.json` and runtime logs. Both paths unlink symlinks and
+junctions instead of entering them, and prune refuses a missing or tampered
+marker, so the operator's `Assets/` directory is never traversed for deletion
+or modification.
+
+Only `runtime_e2e.py` had a full asset copy. `live_e2e.py` and `server_e2e.py`
+run in place against the operator workspace and swap `Config.toml` temporarily
+without staging a root or copying assets; `wsl_e2e.py` delegates session roots
+to `nanos-session-manager`, whose independent asset copy is tracked separately
+(session-manager issue #37).

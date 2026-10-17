@@ -3,7 +3,9 @@
 
 Run in one retained host invocation. --output must be a new private directory;
 shared Config.toml, package sources and other runtime ownership are untouched.
-A missing bridge is a failed gate, never a successful server-only run.
+The operator Assets/ library is linked into the private root, never copied
+recursively; --copy-assets is the explicit opt-in for a real copy. A missing
+bridge is a failed gate, never a successful server-only run.
 """
 
 import argparse
@@ -11,6 +13,8 @@ import json
 import os
 import re
 import shutil
+import stat
+import subprocess
 import sys
 import time
 import uuid
@@ -22,6 +26,225 @@ from support import TEST_CONFIG_TOML, reserved_test_port
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from nanos_middleware import Runtime, RuntimeContext
 from nanos_middleware.versions import installation
+
+STAGED_MARKER = "staged-session.json"
+STAGED_ROOT_NAME = "server"
+ASSET_DIRECTORY = "Assets"
+JUNCTION_REPARSE_TAG = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", None)
+
+
+class StagingError(RuntimeError):
+    """Isolated staging refused to continue; the message names the remedy."""
+
+
+def _is_directory_link(path):
+    """True when *path* is itself a symlink/junction, never its target."""
+    path = Path(path)
+    try:
+        if path.is_symlink():
+            return True
+        attributes = os.lstat(path)
+    except OSError:
+        return False
+    return (
+        JUNCTION_REPARSE_TAG is not None
+        and getattr(attributes, "st_reparse_tag", None) == JUNCTION_REPARSE_TAG
+    )
+
+
+def _remove_link(path):
+    """Delete a link/junction itself; never enter the directory it names."""
+    try:
+        os.unlink(path)
+    except (IsADirectoryError, PermissionError):
+        os.rmdir(path)
+
+
+def _remove_owned_tree(path):
+    """Remove *path* without following any link out of the staged root."""
+    path = Path(path)
+    if _is_directory_link(path):
+        _remove_link(path)
+        return
+    if path.is_dir():
+        for child in path.iterdir():
+            _remove_owned_tree(child)
+        path.rmdir()
+    elif os.path.lexists(path):
+        path.unlink()
+
+
+def discard_staged_root(root):
+    """Remove one staged session root and return whether it existed.
+
+    The traversal unlinks links and junctions instead of entering them, so an
+    operator asset library linked into the root is never deleted or modified.
+    """
+    root = Path(root)
+    if not root.is_absolute():
+        root = root.absolute()
+    if root.name in ("", ".", "..") or root == Path(root.anchor):
+        raise StagingError(
+            f"STAGED_ROOT_REFUSED: refusing to remove filesystem root {root}"
+        )
+    if not os.path.lexists(root):
+        return False
+    _remove_owned_tree(root)
+    return True
+
+
+def prune_staged_root(output):
+    """Remove only the gate's staged ``server/`` root; evidence is retained.
+
+    The marker the gate writes next to the root proves ownership. A missing,
+    unreadable or unexpected marker refuses the removal instead of guessing.
+    """
+    output = Path(output)
+    marker_path = output / STAGED_MARKER
+    if not marker_path.is_file():
+        raise StagingError(
+            f"STAGED_ROOT_REFUSED: {output} has no {STAGED_MARKER}; refusing to "
+            "remove a root this gate did not stage"
+        )
+    try:
+        marker = json.loads(marker_path.read_text())
+    except (OSError, ValueError) as error:
+        raise StagingError(
+            f"STAGED_ROOT_REFUSED: unreadable {marker_path}: {error}"
+        ) from error
+    if not isinstance(marker, dict) or marker.get("root") != STAGED_ROOT_NAME:
+        raise StagingError(
+            f"STAGED_ROOT_REFUSED: {marker_path} does not name the expected "
+            f"{STAGED_ROOT_NAME!r} root"
+        )
+    root = output / STAGED_ROOT_NAME
+    if _is_directory_link(root):
+        raise StagingError(
+            f"STAGED_ROOT_REFUSED: {root} is a link; refusing to remove a linked root"
+        )
+    removed = discard_staged_root(root)
+    marker_path.unlink(missing_ok=True)
+    return {**marker, "removed": removed, "path": str(root)}
+
+
+def staging_evidence(output):
+    """The staged-session marker, or None when staging produced none."""
+    try:
+        return json.loads((Path(output) / STAGED_MARKER).read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _create_windows_junction(source, destination):
+    """Create an NTFS junction, the Windows directory link without a privilege."""
+    result = subprocess.run(
+        ["cmd.exe", "/d", "/c", "mklink", "/J", str(destination), str(source)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if result.returncode != 0 or not os.path.isdir(destination):
+        if os.path.lexists(destination):
+            _remove_link(destination)
+        detail = " ".join((result.stderr or result.stdout or "").split())
+        raise OSError(
+            f"mklink /J exited {result.returncode}"
+            + (f": {detail}" if detail else "")
+        )
+    if not os.path.samefile(source, destination):
+        _remove_link(destination)
+        raise OSError("created junction does not resolve to the operator directory")
+
+
+def _create_directory_link(source, destination):
+    if sys.platform == "win32":
+        _create_windows_junction(source, destination)
+    else:
+        destination.symlink_to(source, target_is_directory=True)
+
+
+def _asset_link_error(source, destination, error):
+    if sys.platform == "win32":
+        mechanism = (
+            "native Windows staging uses an NTFS junction created with mklink /J, "
+            "which needs a local filesystem target and no administrator privilege"
+        )
+        remedy = (
+            "re-run with --copy-assets to stage an explicit copy, or choose an "
+            "output root on a local NTFS volume"
+        )
+    else:
+        mechanism = "POSIX staging uses a directory symlink"
+        remedy = (
+            "re-run with --copy-assets to stage an explicit copy, or choose an "
+            "output root whose filesystem supports symlinks"
+        )
+    return StagingError(
+        f"ASSET_LINK_FAILED: could not link {source} into the isolated server root "
+        f"at {destination} ({mechanism}): {error}. The gate never falls back to a "
+        f"full asset copy silently; {remedy}."
+    )
+
+
+def stage_assets(server_root, root, copy_assets=False):
+    """Link the operator Assets/ directory into the staged root.
+
+    Assets are shared read-only development data, so a link avoids duplicating
+    the library. A real copy is only allowed through the explicit operator
+    opt-in; a failed link raises an actionable error instead of copying.
+    """
+    source = server_root / ASSET_DIRECTORY
+    if not source.exists():
+        return {"mode": "absent", "source": None}
+    if not source.is_dir():
+        raise StagingError(
+            f"ASSET_STAGING_REFUSED: {source} is not a directory; only an asset "
+            "directory can be linked into an isolated session"
+        )
+    destination = root / ASSET_DIRECTORY
+    if copy_assets:
+        shutil.copytree(source, destination)
+        return {"mode": "copy", "source": str(source)}
+    try:
+        _create_directory_link(source, destination)
+        if not os.path.samefile(source, destination):
+            raise OSError(
+                "created directory link does not resolve to the operator asset directory"
+            )
+    except OSError as error:
+        if os.path.lexists(destination):
+            _remove_link(destination)
+        raise _asset_link_error(source, destination, error) from error
+    return {"mode": "link", "source": str(source)}
+
+
+def _stage_engine_entries(server_root, root):
+    """Stage binaries/libraries exactly as before; only Assets/ is linked."""
+    for name in (
+        "NanosWorldServer",
+        "NanosWorldServer.sh",
+        "NanosWorldServer.exe",
+        "linux64",
+        "steamclient.so",
+        "libsteamwebrtc.so",
+        "crashpad_handler",
+    ):
+        source = server_root / name
+        if not source.exists():
+            continue
+        destination = root / name
+        if sys.platform == "win32":
+            if source.is_dir():
+                shutil.copytree(source, destination)
+            else:
+                shutil.copy2(source, destination)
+        else:
+            destination.symlink_to(source, target_is_directory=source.is_dir())
+    if sys.platform == "win32":
+        for source in server_root.glob("*.dll"):
+            shutil.copy2(source, root / source.name)
 
 
 def suites_passed(output):
@@ -40,71 +263,63 @@ def suites_passed(output):
     )
 
 
-def stage(server_root, output):
-    root = output / "server"
+def stage(server_root, output, copy_assets=False):
+    root = output / STAGED_ROOT_NAME
     root.mkdir()
-    for name in (
-        "NanosWorldServer",
-        "NanosWorldServer.sh",
-        "NanosWorldServer.exe",
-        "linux64",
-        "steamclient.so",
-        "libsteamwebrtc.so",
-        "crashpad_handler",
-        "Assets",
-    ):
-        source = server_root / name
-        if source.exists():
-            destination = root / name
-            if sys.platform == "win32":
-                if source.is_dir():
-                    shutil.copytree(source, destination)
-                else:
-                    shutil.copy2(source, destination)
-            else:
-                destination.symlink_to(source, target_is_directory=source.is_dir())
-    if sys.platform == "win32":
-        for source in server_root.glob("*.dll"):
-            shutil.copy2(source, root / source.name)
-    packages = root / "Packages"
-    packages.mkdir()
-    for name in ("middleware", "collider"):
-        shutil.copytree(
-            server_root / "Packages" / name,
-            packages / name,
-            ignore=shutil.ignore_patterns(".git", ".agents", "__pycache__"),
+    try:
+        _stage_engine_entries(server_root, root)
+        assets = stage_assets(server_root, root, copy_assets=copy_assets)
+        packages = root / "Packages"
+        packages.mkdir()
+        for name in ("middleware", "collider"):
+            shutil.copytree(
+                server_root / "Packages" / name,
+                packages / name,
+                ignore=shutil.ignore_patterns(".git", ".agents", "__pycache__"),
+            )
+        probe = packages / "live-probe"
+        for side in ("Shared", "Server", "Client"):
+            (probe / side).mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(packages / "middleware/Package.toml", probe / "Package.toml")
+        (probe / "Shared/Index.lua").write_text('Package.Export("_" .. Package.GetName() .. "_ENV", _ENV)\n')
+        marker = "live-shared-" + uuid.uuid4().hex
+        (probe / "Shared/Probe.lua").write_text('return "' + marker + '"\n')
+        for side in ("Server", "Client"):
+            (probe / side / "Index.lua").write_text('Package.Require("Shared/Probe.lua")\n')
+        with (
+            reserved_test_port(udp=True) as game_port,
+            reserved_test_port(udp=True) as query_port,
+        ):
+            config = TEST_CONFIG_TOML.replace("port = 7777", f"port = {game_port}").replace(
+                "query_port = 7778", f"query_port = {query_port}"
+            )
+        config = config.replace(
+            "packages = [\n    ]", 'packages = ["middleware", "collider", "live-probe"]'
         )
-    probe = packages / "live-probe"
-    for side in ("Shared", "Server", "Client"):
-        (probe / side).mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(packages / "middleware/Package.toml", probe / "Package.toml")
-    (probe / "Shared/Index.lua").write_text('Package.Export("_" .. Package.GetName() .. "_ENV", _ENV)\n')
-    marker = "live-shared-" + uuid.uuid4().hex
-    (probe / "Shared/Probe.lua").write_text('return "' + marker + '"\n')
-    for side in ("Server", "Client"):
-        (probe / side / "Index.lua").write_text('Package.Require("Shared/Probe.lua")\n')
-    with (
-        reserved_test_port(udp=True) as game_port,
-        reserved_test_port(udp=True) as query_port,
-    ):
-        config = TEST_CONFIG_TOML.replace("port = 7777", f"port = {game_port}").replace(
-            "query_port = 7778", f"query_port = {query_port}"
+        exe = root / (
+            "NanosWorldServer.exe" if sys.platform == "win32" else "NanosWorldServer"
         )
-    config = config.replace(
-        "packages = [\n    ]", 'packages = ["middleware", "collider", "live-probe"]'
-    )
-    exe = root / (
-        "NanosWorldServer.exe" if sys.platform == "win32" else "NanosWorldServer"
-    )
-    version = tuple(
-        map(int, (installation(exe, "server").get("version") or "0.0.0").split("."))
-    )
-    if version >= (1, 158, 0):
-        config = config.replace("[discover]", "[server]").replace(
-            "[server]", '[server]\npassword=""\nmax_players=64\nlog_level=1', 1
+        version = tuple(
+            map(int, (installation(exe, "server").get("version") or "0.0.0").split("."))
         )
-        config += '\n[world]\nmap="default-blank-map"\ngame_mode=""\npackages=["middleware","collider","live-probe"]\nassets=[]\nloading_screen=""\n'
-    (root / "Config.toml").write_text(config)
+        if version >= (1, 158, 0):
+            config = config.replace("[discover]", "[server]").replace(
+                "[server]", '[server]\npassword=""\nmax_players=64\nlog_level=1', 1
+            )
+            config += '\n[world]\nmap="default-blank-map"\ngame_mode=""\npackages=["middleware","collider","live-probe"]\nassets=[]\nloading_screen=""\n'
+        (root / "Config.toml").write_text(config)
+        staged = {
+            "root": STAGED_ROOT_NAME,
+            "platform": sys.platform,
+            "assets": assets,
+            "copy_assets": bool(copy_assets),
+        }
+        (output / STAGED_MARKER).write_text(json.dumps(staged, indent=2))
+    except BaseException:
+        # A partial link/copy set belongs to this session only; roll it back
+        # without traversing any link into the operator's workspace.
+        discard_staged_root(root)
+        raise
     return root, game_port, marker
 
 
@@ -151,7 +366,12 @@ def run(args):
         evidence = preflight.preflight_clients()
         check("server build metadata recognized", evidence.get("server", {}).get("status") == "known", evidence)
         check("client installation compatible", evidence["allowed"], evidence)
-        root, port, marker = stage(args.server_root, output)
+        root, port, marker = stage(
+            args.server_root,
+            output,
+            copy_assets=getattr(args, "copy_assets", False),
+        )
+        report["staging"] = staging_evidence(output)
         runtime = Runtime(
             RuntimeContext(root, output / "runtime", windows_host_dir=args.host_dir)
         )
@@ -264,6 +484,19 @@ def run(args):
                         {"target": name, "confirmed_dead": False, "error": str(error)}
                     )
                     report["status"] = "failed"
+        if getattr(args, "prune_staged", False):
+            # Pruning is opt-in: the staged root carries the evidence of how
+            # assets were shared, while the report and runtime logs stay.
+            try:
+                pruned = prune_staged_root(output)
+                report["cleanup"].append(
+                    {"target": "staged-root", "removed": pruned["removed"]}
+                )
+            except Exception as error:
+                report["cleanup"].append(
+                    {"target": "staged-root", "removed": False, "error": str(error)}
+                )
+                report["status"] = "failed"
         (output / "report.json").write_text(
             json.dumps(report, indent=2, ensure_ascii=False)
         )
@@ -279,6 +512,23 @@ def main():
     parser.add_argument("--server-root", type=Path, required=True)
     parser.add_argument("--host-dir", type=Path)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--copy-assets",
+        action="store_true",
+        help=(
+            "Copy the operator Assets/ library into the isolated root instead of "
+            "linking it. Explicit and slow; use only when a directory link is "
+            "unavailable."
+        ),
+    )
+    parser.add_argument(
+        "--prune-staged",
+        action="store_true",
+        help=(
+            "After the run, remove only the gate's staged server/ root and its "
+            "marker. report.json and runtime logs are retained."
+        ),
+    )
     return run(parser.parse_args())
 
 

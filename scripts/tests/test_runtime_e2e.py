@@ -1,8 +1,13 @@
-"""Live gate regressions use fake runtimes, never the operator workspace."""
+"""Live gate and isolated-staging regressions; never the operator workspace."""
 
 import argparse
 import io
 import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -14,12 +19,281 @@ import support  # noqa: F401
 from support import SandboxTestCase
 
 
+class StagedAssetTests(unittest.TestCase):
+    """Temporary trees exercise the real staging, linking and pruning code."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="mw-staged-")
+        self.addCleanup(self.temporary.cleanup)
+        base = Path(self.temporary.name)
+        self.operator = base / "operator"
+        self.output = base / "evidence"
+        self.output.mkdir()
+        assets = self.operator / "Assets"
+        (assets / "passage-assets").mkdir(parents=True)
+        (assets / "passage-assets" / "deep.txt").write_text("operator asset data")
+        (assets / ".cache").mkdir()
+        (self.operator / "linux64").mkdir()
+        (self.operator / "linux64" / "libengine.so").write_text("engine library")
+        (self.operator / "NanosWorldServer").write_text("server binary")
+        (self.operator / "steamclient.so").write_text("steam client library")
+        for name in ("middleware", "collider"):
+            package = self.operator / "Packages" / name
+            package.mkdir(parents=True)
+            (package / "Package.toml").write_text(f"[package]\nname='{name}'\n")
+
+    def assets(self):
+        return self.operator / "Assets"
+
+    def marker(self):
+        return json.loads((self.output / runtime_e2e.STAGED_MARKER).read_text())
+
+    def test_assets_are_linked_not_copied(self):
+        with patch.object(
+            runtime_e2e.shutil, "copytree", wraps=shutil.copytree
+        ) as copytree:
+            root, _, _ = runtime_e2e.stage(self.operator, self.output)
+        staged = root / "Assets"
+        self.assertTrue(os.path.samefile(staged, self.assets()))
+        self.assertEqual(
+            (staged / "passage-assets" / "deep.txt").read_text(),
+            "operator asset data",
+        )
+        destinations = {Path(call.args[1]) for call in copytree.call_args_list}
+        self.assertFalse(
+            [path for path in destinations if path.name == "Assets"],
+            "default staging recursively copied Assets/",
+        )
+        marker = self.marker()
+        self.assertEqual(marker["root"], "server")
+        self.assertEqual(marker["assets"]["mode"], "link")
+        self.assertFalse(marker["copy_assets"])
+        self.assertEqual(marker["assets"]["source"], str(self.assets()))
+
+    def test_platform_link_mechanism_is_symlink_or_junction(self):
+        root, _, _ = runtime_e2e.stage(self.operator, self.output)
+        staged = root / "Assets"
+        self.assertTrue(runtime_e2e._is_directory_link(staged))
+        if sys.platform == "win32":
+            isjunction = getattr(os.path, "isjunction", None)
+            if isjunction is not None:
+                self.assertTrue(isjunction(staged))
+        else:
+            self.assertTrue(staged.is_symlink())
+
+    def test_engine_entries_and_packages_still_stage(self):
+        root, _, _ = runtime_e2e.stage(self.operator, self.output)
+        self.assertTrue((root / "linux64" / "libengine.so").is_file())
+        self.assertTrue((root / "NanosWorldServer").exists())
+        self.assertTrue((root / "steamclient.so").exists())
+        self.assertTrue((root / "Packages/middleware/Package.toml").is_file())
+        self.assertTrue((root / "Packages/collider/Package.toml").is_file())
+        self.assertTrue((root / "Packages/live-probe/Shared/Probe.lua").is_file())
+
+    def test_link_failure_is_actionable_and_never_copies(self):
+        with (
+            patch.object(
+                runtime_e2e,
+                "_create_directory_link",
+                side_effect=OSError("junction is not supported on this volume"),
+            ),
+            patch.object(
+                runtime_e2e.shutil, "copytree", wraps=shutil.copytree
+            ) as copytree,
+        ):
+            with self.assertRaises(runtime_e2e.StagingError) as caught:
+                runtime_e2e.stage(self.operator, self.output)
+        message = str(caught.exception)
+        self.assertIn("ASSET_LINK_FAILED", message)
+        self.assertIn("--copy-assets", message)
+        self.assertIn("junction is not supported", message)
+        destinations = {Path(call.args[1]) for call in copytree.call_args_list}
+        self.assertFalse([path for path in destinations if path.name == "Assets"])
+        self.assertFalse((self.output / "server").exists(), "failed staging was not rolled back")
+        self.assertIsNone(runtime_e2e.staging_evidence(self.output))
+        self.assertEqual(
+            (self.assets() / "passage-assets" / "deep.txt").read_text(),
+            "operator asset data",
+        )
+
+    def test_staging_rollback_after_a_later_failure_unlinks_assets(self):
+        original = shutil.copytree
+
+        def fail_on_middleware(source, destination, **kwargs):
+            if Path(source).name == "middleware":
+                raise OSError("staging disk full")
+            return original(source, destination, **kwargs)
+
+        with patch.object(
+            runtime_e2e.shutil, "copytree", side_effect=fail_on_middleware
+        ):
+            with self.assertRaises(OSError):
+                runtime_e2e.stage(self.operator, self.output)
+        self.assertFalse((self.output / "server").exists())
+        self.assertFalse((self.output / runtime_e2e.STAGED_MARKER).exists())
+        self.assertEqual(
+            (self.assets() / "passage-assets" / "deep.txt").read_text(),
+            "operator asset data",
+        )
+        self.assertTrue((self.operator / "NanosWorldServer").is_file())
+
+    def test_asset_path_that_is_not_a_directory_is_refused(self):
+        shutil.rmtree(self.assets())
+        (self.operator / "Assets").write_text("not a directory")
+        with self.assertRaises(runtime_e2e.StagingError) as caught:
+            runtime_e2e.stage(self.operator, self.output)
+        self.assertIn("ASSET_STAGING_REFUSED", str(caught.exception))
+        self.assertFalse((self.output / "server").exists())
+        self.assertEqual(
+            (self.operator / "Assets").read_text(), "not a directory"
+        )
+
+    def test_link_that_resolves_somewhere_else_is_refused(self):
+        other = Path(self.temporary.name) / "other-assets"
+        other.mkdir()
+        (other / "wrong.txt").write_text("wrong target")
+
+        def wrong_link(source, destination):
+            if sys.platform == "win32":
+                runtime_e2e._create_windows_junction(other, destination)
+            else:
+                destination.symlink_to(other, target_is_directory=True)
+
+        with patch.object(
+            runtime_e2e, "_create_directory_link", side_effect=wrong_link
+        ):
+            with self.assertRaises(runtime_e2e.StagingError) as caught:
+                runtime_e2e.stage(self.operator, self.output)
+        self.assertIn("ASSET_LINK_FAILED", str(caught.exception))
+        self.assertIn("does not resolve", str(caught.exception))
+        self.assertFalse((self.output / "server").exists())
+        self.assertTrue((other / "wrong.txt").is_file())
+        self.assertTrue(
+            (self.assets() / "passage-assets" / "deep.txt").is_file()
+        )
+
+    def test_explicit_copy_opt_in_stages_a_real_copy(self):
+        root, _, _ = runtime_e2e.stage(
+            self.operator, self.output, copy_assets=True
+        )
+        staged = root / "Assets"
+        self.assertFalse(os.path.samefile(staged, self.assets()))
+        self.assertEqual(
+            (staged / "passage-assets" / "deep.txt").read_text(),
+            "operator asset data",
+        )
+        self.assertEqual(self.marker()["assets"]["mode"], "copy")
+        self.assertTrue(self.marker()["copy_assets"])
+        self.assertEqual(
+            (self.assets() / "passage-assets" / "deep.txt").read_text(),
+            "operator asset data",
+        )
+
+    def test_asset_free_session_stages_no_asset_entry(self):
+        shutil.rmtree(self.assets())
+        root, _, _ = runtime_e2e.stage(self.operator, self.output)
+        self.assertFalse(os.path.lexists(root / "Assets"))
+        self.assertEqual(self.marker()["assets"], {"mode": "absent", "source": None})
+
+    def test_prune_removes_only_the_staged_root(self):
+        root, _, _ = runtime_e2e.stage(self.operator, self.output)
+        (self.output / "report.json").write_text("{}")
+        (self.output / "runtime").mkdir()
+        (self.output / "runtime" / "run.log").write_text("evidence")
+        pruned = runtime_e2e.prune_staged_root(self.output)
+        self.assertTrue(pruned["removed"])
+        self.assertFalse((self.output / "server").exists())
+        self.assertTrue((self.output / "report.json").is_file())
+        self.assertTrue((self.output / "runtime" / "run.log").is_file())
+        self.assertFalse((self.output / runtime_e2e.STAGED_MARKER).exists())
+        self.assertTrue((self.assets() / "passage-assets" / "deep.txt").is_file())
+        self.assertTrue((self.assets() / ".cache").is_dir())
+        self.assertTrue((self.operator / "NanosWorldServer").is_file())
+        self.assertFalse(os.path.lexists(root))
+
+    def test_prune_refuses_a_root_the_gate_did_not_stage(self):
+        (self.output / "server").mkdir()
+        (self.output / "server" / "keep.txt").write_text("not ours")
+        with self.assertRaises(runtime_e2e.StagingError) as caught:
+            runtime_e2e.prune_staged_root(self.output)
+        self.assertIn("STAGED_ROOT_REFUSED", str(caught.exception))
+        self.assertTrue((self.output / "server" / "keep.txt").is_file())
+
+    def test_prune_refuses_a_tampered_marker(self):
+        (self.output / runtime_e2e.STAGED_MARKER).write_text(
+            json.dumps({"root": "../../operator/Assets"})
+        )
+        with self.assertRaises(runtime_e2e.StagingError) as caught:
+            runtime_e2e.prune_staged_root(self.output)
+        self.assertIn("STAGED_ROOT_REFUSED", str(caught.exception))
+        self.assertTrue((self.assets() / "passage-assets" / "deep.txt").is_file())
+
+    def test_cleanup_unlinks_a_replaced_asset_link_without_traversing_it(self):
+        root, _, _ = runtime_e2e.stage(self.operator, self.output)
+        victim = Path(self.temporary.name) / "victim-assets"
+        victim.mkdir()
+        (victim / "keep.txt").write_text("must survive cleanup")
+        staged = root / "Assets"
+        runtime_e2e._remove_link(staged)
+        try:
+            runtime_e2e._create_directory_link(victim, staged)
+        except OSError as error:
+            self.skipTest(f"directory links unavailable for adversarial cleanup: {error}")
+        self.assertTrue(runtime_e2e.discard_staged_root(root))
+        self.assertTrue((victim / "keep.txt").is_file())
+        self.assertFalse(os.path.lexists(root))
+        self.assertTrue((self.assets() / "passage-assets" / "deep.txt").is_file())
+
+    def test_windows_junction_creation_uses_mklink_without_privilege(self):
+        completed = Mock(returncode=0, stdout="Junction created", stderr="")
+        with (
+            patch.object(runtime_e2e.sys, "platform", "win32"),
+            patch.object(runtime_e2e.subprocess, "run", return_value=completed) as run,
+            patch.object(runtime_e2e.os.path, "isdir", return_value=True),
+            patch.object(runtime_e2e.os.path, "samefile", return_value=True),
+        ):
+            runtime_e2e._create_windows_junction(
+                Path("C:/operator/Assets"), Path("C:/session/server/Assets")
+            )
+        command = run.call_args.args[0]
+        self.assertEqual(command[:5], ["cmd.exe", "/d", "/c", "mklink", "/J"])
+        self.assertEqual(command[5:], ["C:/session/server/Assets", "C:/operator/Assets"])
+
+    def test_windows_junction_failure_reports_mklink_diagnostic(self):
+        completed = Mock(
+            returncode=1,
+            stdout="",
+            stderr="The system cannot find the path specified.",
+        )
+        with patch.object(runtime_e2e.subprocess, "run", return_value=completed):
+            with self.assertRaises(OSError) as caught:
+                runtime_e2e._create_windows_junction(
+                    Path("C:/operator/Assets"), Path("C:/session/server/Assets")
+                )
+        self.assertIn("mklink /J exited 1", str(caught.exception))
+        self.assertIn("The system cannot find the path specified.", str(caught.exception))
+
+    def test_windows_junction_is_created_instead_of_a_symlink(self):
+        with (
+            patch.object(runtime_e2e.sys, "platform", "win32"),
+            patch.object(runtime_e2e, "_create_windows_junction") as junction,
+            patch.object(runtime_e2e.Path, "symlink_to") as symlink,
+        ):
+            runtime_e2e._create_directory_link(
+                Path("C:/operator/Assets"), Path("C:/session/server/Assets")
+            )
+        junction.assert_called_once()
+        symlink.assert_not_called()
+
+
 class LiveGateTests(SandboxTestCase):
     def args(self):
         return argparse.Namespace(
             server_root=Path.cwd(),
             host_dir=Path.cwd() / "bridge",
             output=Path.cwd() / "evidence",
+            copy_assets=False,
+            prune_staged=False,
         )
 
     def run_gate(self, args):
@@ -175,3 +449,72 @@ class LiveGateTests(SandboxTestCase):
         ):
             with self.subTest(output=output):
                 self.assertFalse(runtime_e2e.suites_passed(output))
+
+    def test_gate_passes_the_explicit_copy_opt_in_to_staging(self):
+        preflight, runtime = self.fixture()
+        runtime.execute.side_effect = ["players-cursor", "reload-cursor"]
+        args = self.args()
+        args.copy_assets = True
+        with (
+            patch.object(runtime_e2e, "Runtime", side_effect=[preflight, runtime]),
+            patch.object(
+                runtime_e2e, "stage", return_value=(Path.cwd(), 7777, "marker")
+            ) as stage,
+        ):
+            code, _ = self.run_gate(args)
+        self.assertEqual(code, 0)
+        stage.assert_called_once_with(
+            args.server_root, args.output.resolve(), copy_assets=True
+        )
+
+    def test_prune_staged_records_cleanup_and_keeps_the_report(self):
+        preflight, runtime = self.fixture()
+        runtime.execute.side_effect = ["players-cursor", "reload-cursor"]
+        args = self.args()
+        args.prune_staged = True
+        with (
+            patch.object(runtime_e2e, "Runtime", side_effect=[preflight, runtime]),
+            patch.object(
+                runtime_e2e, "stage", return_value=(Path.cwd(), 7777, "marker")
+            ),
+            patch.object(
+                runtime_e2e,
+                "prune_staged_root",
+                return_value={"removed": True},
+            ) as prune,
+        ):
+            code, report = self.run_gate(args)
+        self.assertEqual(code, 0)
+        prune.assert_called_once_with(args.output.resolve())
+        self.assertIn(
+            {"target": "staged-root", "removed": True}, report["cleanup"]
+        )
+        self.assertTrue((args.output / "report.json").is_file())
+
+    def test_refused_prune_fails_the_gate(self):
+        preflight, runtime = self.fixture()
+        runtime.execute.side_effect = ["players-cursor", "reload-cursor"]
+        args = self.args()
+        args.prune_staged = True
+        with (
+            patch.object(runtime_e2e, "Runtime", side_effect=[preflight, runtime]),
+            patch.object(
+                runtime_e2e, "stage", return_value=(Path.cwd(), 7777, "marker")
+            ),
+            patch.object(
+                runtime_e2e,
+                "prune_staged_root",
+                side_effect=runtime_e2e.StagingError(
+                    "STAGED_ROOT_REFUSED: no marker"
+                ),
+            ),
+        ):
+            code, report = self.run_gate(args)
+        self.assertEqual(code, 1)
+        entry = next(
+            entry
+            for entry in report["cleanup"]
+            if entry["target"] == "staged-root"
+        )
+        self.assertFalse(entry["removed"])
+        self.assertIn("STAGED_ROOT_REFUSED", entry["error"])
