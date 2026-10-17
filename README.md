@@ -93,6 +93,11 @@ python3 nanos-middleware/scripts/runner.py signals wait --client-disconnected --
 python3 nanos-middleware/scripts/runner.py logs --target server [--lines 50 | --tail 50] [--grep PATTERN] [--since "YYYY-MM-DD HH:MM:SS"]
 python3 nanos-middleware/scripts/runner.py logs --list
 python3 nanos-middleware/scripts/runner.py logs --clean
+
+# Attributed client output (bounded, paged, per-entry truncation)
+python3 nanos-middleware/scripts/runner.py client output --player 7 [--json]
+python3 nanos-middleware/scripts/runner.py client output --channel [--json]
+python3 nanos-middleware/scripts/runner.py client output --cursor '{"run_id": "...", "artifact": "...", "inode": 1, "offset": 0}'
 ```
 
 With no `--connect`, client start targets the live server owned by this standalone runtime; if none is available, it keeps the `127.0.0.1:7777` fallback. The default auto-stop timeout is 1200 seconds for light clients and 600 seconds for full clients.
@@ -117,8 +122,152 @@ The same flags are available on `server exec`. Prefer the exact `PTEST_SESSION_F
 
 `server start` records an owned process identity and returns a nonzero status on an observed launch failure. If the engine exits during startup or a readiness wait, diagnostics include its recorded exit code when available and a bounded tail of the owned server log; helper startup failures also include the helper log tail. Runtime state and logs are retained for diagnosis. Use `signals wait --server-ready --timeout 120` before runtime commands; launch acknowledgment alone does not establish readiness. `server stop --kill` immediately stops only the verified owned engine and checks helper/group cleanup.
 
+> **Client logs (single-client only, last resort).** `logs --target client` exists but is a last resort: Unreal Engine buffers client log output in memory, files are frequently 0 bytes/incomplete while a client runs, and reading does not work for multiple clients. A graceful `client stop` forces a flush, so a **single** client's log is usually complete after `client stop` (force-kill still loses output). These files are one machine-global Unreal directory, so every client-target read is labelled `attribution: unqualified_global` / `per_client_evidence: false` and must never be presented as one client's evidence. NUL padding left by a rotation or crash is removed and reported rather than returned as data.
 
-> **Client logs (single-client only, last resort).** `logs --target client` exists but is a last resort: Unreal Engine buffers client log output in memory, files are frequently 0 bytes/incomplete while a client runs, and reading does not work for multiple clients. A graceful `client stop` forces a flush, so a **single** client's log is usually complete after `client stop` (force-kill still loses output). Prefer server-side capture (`clogs-bridge`) or `client_lua_run` round-trips (results echo back to the server console).
+### Attributed client output
+
+Three different things are easily confused. Only the first two reach this process and can be attributed to an exact client:
+
+| Source | What it is | Attribution | How to read it |
+| --- | --- | --- | --- |
+| Collected evaluation returns | The value a `client_lua_run` probe returns, one entry per addressed client | Exact: the report names the player ID that answered | `client eval` / `exec 'client_lua_run <id> ...'`, then `client output --player <id>` |
+| Bridge-forwarded client output | The in-game middleware bridge echoes a client's evaluation returns (`ClientLuaResult ...`) and error-level client diagnostics (`Client runtime error from <name> (ID: n):`) into the **server** console | Exact: the echoed player ID. Raw `Console.Log` lines are **not** forwarded by the middleware bridge; that is `clogs-bridge`'s job | `client output --channel` |
+| Native Windows client logs | Unreal Engine log files on the host filesystem | None: machine-global, buffered, rotated and NUL padded | `logs --target client` (last resort, single client) |
+
+Every `client_lua_run` reply now carries a `client_output` block with `artifact`, `cursor`, per-entry marks and a `not_captured` list, and each entry in the report is marked individually:
+
+- `"truncated": true` -- the retained text is provably incomplete (the bridge's ` [truncated]` marker, or a NUL-padded record).
+- `"truncated": null` -- completeness cannot be established (the entry reached the bridge's 512-character bound, or the composite reply reported truncation without naming the entry). Never read this as "everything was captured".
+- `"truncated": false` -- the entry is below the bridge bound.
+
+The text that was actually transmitted is retained under the runtime state directory and paged with the same cursor shape as `Runtime.read_log_page`: `client output --player 7` starts at the beginning of the retained result, and each page prints its continuation `--cursor` on stderr. Text beyond the bridge bound was never transmitted to this process; the reply says so instead of pretending the value is complete.
+
+`client output --player <id>` refuses to substitute another client's output: a cursor whose retained record does not contain that player is rejected. The `--channel` form pages the session channel of bridge echoes, and reports `bridge_forwarded: not_observed` (never "no output") when no forwarded line was seen, because a disabled bridge and buffered client writes are indistinguishable from silence.
+
+#### Return-and-print recipe for loaded file chunks
+
+Inline evaluation source is capped at 8192 UTF-8 bytes, so larger probes are staged in a package file and loaded with `Package.Require`. A staged chunk should **return** a bounded value; a client `print` is not a supported transport (only error-level client output is forwarded).
+
+```lua
+-- Packages/<pkg>/Client/Probe.lua
+local probe = {}
+
+function probe.Run()
+    local total = 0
+    for index = 1, 1000 do total = total + index end
+    -- Return one short value; longer results are cut at the bridge bound.
+    return string.format("total=%d", total)
+end
+
+return probe
+```
+
+```bash
+# 1. Load the staged file on the clients and wait for readiness.
+python3 scripts/runner.py exec "package reload all"
+python3 scripts/runner.py signals wait --client-ready --count 1 --timeout 90
+
+# 2. Run the loaded chunk on one client and return its value.
+python3 scripts/runner.py client eval --player 7 'return Package.Require("Client/Probe.lua").Run()'
+
+# 3. Page the retained, attributed result for that exact client.
+python3 scripts/runner.py client output --player 7 --json
+python3 scripts/runner.py client output --cursor '<cursor from the previous page>'
+```
+
+If a measurement is larger than the bridge bound, write it from Lua to a file inside the package/staging directory and return the path plus a short summary; the full text is then read from that file instead of being cut in transport.
+
+##### Execution scope of a loaded probe
+
+The probe runs wherever the evaluation command runs, and the scope decides what the chunk can see:
+
+| Command | Evaluates on | Environment |
+| --- | --- | --- |
+| `lua_run <source>` | Server | The middleware console environment (`_ENV`), **not** any package's exported globals |
+| `lua_run --package <pkg> <source>` | Server | The target package's environment export (`_<pkg>_ENV`); package-relative `Package.Require`/`Package.LoadFile` resolve against that package |
+| `client_lua_run [id\|all] <source>` | Client(s) | The client's own environment; only `Client/` and `Shared/` files were downloaded there |
+
+A plain `lua_run` that reads `_G["_<pkg>_ENV"]` therefore returns `nil` even for a loaded package: that is the evaluation scope, not a missing package. Ask for package scope explicitly with `--package <pkg>` (or the `package=` argument of `Runtime.execute_report`) before concluding that a package export is absent. Existing package imports keep their cache; only this chunk's direct `Package` calls are scoped.
+
+##### Chunk versus returned function
+
+`Package.LoadFile(path)` **compiles** the file and returns the chunk function; it does not run the body and never returns the file's value. `Package.Require(path)` runs the file and returns the file's own return values (cached after the first call). A file that returns a function needs a second call:
+
+```lua
+-- File body runs once, the value is the file's return value (cached).
+return Package.Require("Server/Probe.lua")
+
+-- LoadFile returns the compiled chunk: call it to run the body.
+return Package.LoadFile("Server/Probe.lua")()
+
+-- A file ending in `return function() ... end` returns a second callable.
+return Package.LoadFile("Server/Probe.lua")()(arg)
+```
+
+A probe whose evaluated value is a callable is **not** a completed probe: either the chunk was never called, or the function the file returned was never invoked. The middleware reports that case explicitly instead of returning a silent success:
+
+```json
+{
+  "status": "completed",
+  "incomplete": true,
+  "probe": {
+    "code": "PROBE_RETURNED_CALLABLE",
+    "executed": false,
+    "callable": "function: 0x63f838e8eb20",
+    "artifact": "Packages/<pkg>/Server/Probe.lua",
+    "message": "The probe evaluated to a callable (...) instead of a result: Package.LoadFile(path) compiles the file and returns its chunk, so the chunk was never run. ..."
+  }
+}
+```
+
+The correlated engine verdict (`ok`/`status`) is preserved verbatim beside it: `incomplete: true` is the middleware's verdict that the probe body did not run, and the CLI prints the same warning on stderr as `[probe] ...`. Both are reported rather than rewritten because returning a chunk is also how a compile-only probe is written (`return Package.LoadFile(path)` inside `pcall`); the flag states what happened, not what the probe intended.
+
+##### Supported staging paths
+
+| Probe side | Staged path | Notes |
+| --- | --- | --- |
+| Server | `Packages/<pkg>/Server/Probe.lua` | Server-only source never leaves the server |
+| Client | `Packages/<pkg>/Client/Probe.lua` | Only `Client/` and `Shared/` files are downloaded to clients |
+| Both | `Packages/<pkg>/Shared/Probe.lua` | Shared source is available on both sides |
+
+`.lua` is the only loadable extension. Run `package reload all` after adding or editing a staged file and wait for client readiness again before a client probe: a connected client keeps its cached copy of a package until a reload.
+
+##### Checked loading under package scope
+
+Under `--package <pkg>` the middleware replaces the `Package` table of the evaluated chunk with a checked wrapper, so the staged path is verified instead of silently loading nothing:
+
+- Package-relative candidates are resolved in order (`<pkg>/Server/<path>`, `<pkg>/Shared/<path>`, `<pkg>/<path>`, then the path as given), so a probe may pass `"Server/Probe.lua"` for a package file.
+- A missing file raises with the searcher list; an engine build that returns its C loader after logging a compile failure is converted into `LUA_COMPILE_ERROR` with `Required Lua file could not compile: <path>` instead of a stub function.
+- `Package.Require(<path>.lua)` runs the same check first and then defers to the cached require, so a broken staged file is reported even when a previous probe already imported it.
+
+The wrapper is installed only for the chunk under evaluation, so wrap an existence probe in `pcall`; outside package scope the engine's own `Package.LoadFile` can still return a stub for a file that failed to compile. A rejected staged file is reported through the same `input_diagnostic` block, with the file named as the `artifact` pointer.
+
+##### Writing probe data with the Lua File API
+
+The `File` class is an **instance** API. There is no static `File.Read` and no static `File.Write`; both are instance methods reached through a constructed object, and the documented constructor signature is `File(file_path, truncate)`:
+
+```lua
+-- Server: read a whitelisted data file shipped inside a package.
+local file = File("Packages/<pkg>/Server/data.json", false)
+if file:IsGood() then
+    local text = file:Read()
+    file:Close()
+end
+
+-- Client: write a report. Client writes are allowed only inside Packages/.transient/.
+local report = File("Probe/report.json", true)
+report:Write(JSON.stringify({ passes = 1 }))
+report:Flush()
+report:Close()
+```
+
+`Read`, `Write`, `ReadLine`, `ReadJSON`, `IsGood`, `IsBad`, `IsEOF`, `HasFailed`, `Size`, `Tell`, `Seek`, `Skip`, `Flush` and `Close` are instance methods; `File.Exists`, `File.GetFiles`, `File.GetDirectories`, `File.CreateDirectory`, `File.Remove`, `File.Rename`, `File.IsDirectory`, `File.IsRegularFile`, `File.GetFullPath` and `File.Time` are the static helpers. Only these extensions can be accessed at all, for reads and writes alike:
+
+```
+.txt .dat .json .toml .xml .csv .log .png .jpg .jpeg .webp .webm .mp3 .wav .ogg .mp4
+```
+
+`.lua` and `.md` are **not** whitelisted, so a probe cannot read its own source or a Markdown file through `File`; a documentation link check belongs in a workspace Python script. The server can reach any path inside the server folder except `Config.toml`; clients read from their cached `Packages/` tree and write only inside `Packages/.transient/`. `io.*`/`os.*` file helpers stay disabled unless the server was started with `--enable_unsafe_libs`.
 
 The server uses the Playtest App ID by default. To start it with the normal game App ID, pass the server option through `--extra-args`:
 
@@ -615,6 +764,53 @@ returns `CLIENT_CHILD_EXIT_PENDING` with its PID/role and a retry hint. PID reus
 foreign executable changes or failed inspection preserve ownership. Reservations
 are released only after the complete owned tree is proven dead.
 
+### Client launch failure and Steam auth-ticket exhaustion
+
+A Windows client can start, stay alive and never connect because Steam refused a
+Web API auth ticket. The client log then contains:
+
+```
+FATAL Failed to get Steam Auth Ticket for Web API! Too many Steam auth tickets may be pending.
+```
+
+`start_clients` and the client readiness wait classify that condition as
+`CLIENT_STEAM_AUTH_EXHAUSTED` (`client_steam_auth_exhausted`) instead of reporting
+only a readiness timeout, stop the failed launch, and record the failure in the
+context state directory as `client_launch_failure.json`. While that record is
+active, new launches are refused before any process is spawned, so an agent cannot
+burn time and tickets on blind retries.
+
+The reported evidence is a bounded excerpt of the client log **attributed to this
+launch**: the run marker `-nanos-session-<run_id>`, the spawn time and the log
+file identity select the section, which ends at the next launch marker. A FATAL
+line in an older section (a previous client or a peer) is never reported as the
+current launch's failure, and rotated, NUL-padded or UTF-16LE records are decoded
+before matching. Evidence carries only the log path, the section bounds and the
+redacted excerpt, so no credential or token is printed.
+
+Client logs are discovered like `logs --target client`: `NANOS_CLIENT_LOG_DIR`
+overrides discovery, otherwise `LOCALAPPDATA` and the mounted Windows user
+profiles under `/mnt/c/Users/*/AppData/Local/NanosWorld/Saved/Logs` are used.
+Unavailable or unreadable logs are reported as such and never guessed at.
+
+Recovery is operational: restart Steam on the Windows host (this clears the
+pending-ticket state), reuse an already connected client for further work when one
+exists, then clear the block and let the next launch probe again:
+
+```bash
+python3 scripts/runner.py client launch-status
+python3 scripts/runner.py client reset-launch-failure --reason "restarted Steam"
+python3 scripts/runner.py client start --count 1
+```
+
+`Runtime.client_launch_failure(reprobe=True)` and
+`Runtime.reset_client_launch_failure(reason=...)` provide the same report and
+reset to managers; `Runtime.start_clients(..., launch_failure_probe=0)` skips the
+bounded post-spawn log probe (default 3 seconds; it only waits once a log section
+is attributed to the launch). A failed launch raises `ClientLaunchError` carrying
+`evidence`; other launch failures keep their original error and gain an
+attribution note. Launch-rate advice is operational guidance, not an engine limit.
+
 ### Live WSL verification
 
 Install the session manager from the matching source branch, bootstrap the durable
@@ -644,16 +840,33 @@ For structured terminal markers, `--require-outcome VALUE` requires exactly one
 `outcome=VALUE` field on the matched log line. A different, missing, unknown or
 duplicate outcome returns exit code 1 and prints the command output and matched
 marker. This option requires `--wait-for`; command echoes cannot satisfy it.
-When a matched line lacks an `outcome=` token, the command fails with a hint
-explaining that `--require-outcome` is only for structured markers such as
-`PTEST_SESSION_FINISH`. Focused single-test runs such as `collider testfile`
-or `collider testdir` finish with unstructured summary lines (e.g. `Summary: ...`)
-without an `outcome=` token; wait for their normal summary marker without
-`--require-outcome`. Use a session-specific marker so an unrelated suite cannot
-satisfy the wait. Generic `--wait-for` retains its pattern-appearance semantics
-when this option is omitted. Console source echo lines (`CONSOLE:`, diagnostic
-`Executing:`, and `[echo]`) are excluded from every pattern wait. The pattern
-is a literal substring, not a regular expression.
+Two structured forms are accepted and neither depends on JSON key order: an
+attribute field (`outcome=complete`) and a JSON field (`"outcome":"complete"`,
+as emitted by `COLLIDER_FOCUSED_RESULT`). When a matched line carries no outcome
+token at all, the command fails with a hint explaining that `--require-outcome`
+is only for structured markers such as `PTEST_SESSION_FINISH`. Focused
+single-test runs such as `collider testfile` or `collider testdir` finish with
+unstructured summary lines (e.g. `Summary: ...`) without an outcome token; wait
+for their normal summary marker without `--require-outcome`. Use a
+session-specific marker so an unrelated suite cannot satisfy the wait. Generic
+`--wait-for` retains its pattern-appearance semantics when this option is
+omitted. The pattern is a **case-insensitive literal substring, not a regular
+expression**, and it is matched only against lines written after the command's
+own dispatch checkpoint.
+
+Console and diagnostic source echo is never eligible for a pattern wait. The
+excluded frames are the native console echo (`CONSOLE: '...'`), the middleware
+diagnostic echo (`Executing: <source>`, `[client_lua_run] Executing local client
+code: <source>`), and `[echo]` — including relayed client frames
+(`[clogs-bridge] ... Scripting [<player>] ...`) and the unstamped continuation
+lines of a multiline chunk. Completion JSON (`COMMAND_END <id> {...}`) is
+protocol data: it never satisfies an ordinary marker wait, and a pattern that
+pins a request id is satisfied only by that request's own frame. Because the
+match is literal, text that disagrees with the log — a missing `side=`, a JSON
+fragment that assumes a key order, or a typo — waits for the full timeout. On
+timeout the error prints the pattern, the literal-match semantics and, when a
+checkpoint was supplied, the closest lines from the command era so the near miss
+is visible without extending the timeout.
 
 ```sh
 # Structured test session wait: requires outcome=complete
@@ -672,6 +885,13 @@ fail_fast=False, required_outcome="complete")` and
 required_outcome="complete")`. Use the command's returned cursor for fresh waits.
 For unstructured summary waits in Python, call `Runtime.wait("pattern", pattern="Summary:", timeout=60)`
 or `Runtime.execute_report(command, wait_for="Summary:")` without `required_outcome`.
+A successful pattern wait returns `matched_line`, `matched_line_index`,
+`matched_line_count`, `scanned_lines`, `excluded_echo_lines`, `wait_semantics`,
+`wait_window`, `checkpoint` and `run_id`. `wait_window` is `post-dispatch` when a
+cursor was supplied and `retained-history` otherwise; a retained-history wait is
+not anchored to a command checkpoint and can match an older marker, so always
+pass the cursor returned by the dispatch. `execute_report` additionally returns
+`completion` with the matched `COMMAND_END` frame, its checkpoint and `run_id`.
 
 ### Evaluating in a package environment
 
@@ -765,10 +985,14 @@ Middleware diagnostic commands (`lua_run`, `client_lua_run`, `eval`) enforce
 strict transport size bounds:
 - **Diagnostic argument limit:** The total UTF-8 byte length across evaluated
   command arguments cannot exceed **8192 bytes**. Exceeding this limit raises
-  `InputValidationError: Middleware diagnostic arguments exceed 8192 bytes`.
+  `InputValidationError: Middleware diagnostic arguments exceed 8192 bytes`,
+  extended with the received byte count, the cut position and a redacted excerpt
+  (see [below](#local-limits-and-truncation-are-never-reported-as-lua-syntax-errors)).
 - **Encoded request limit:** The hex-encoded JSON request cannot exceed
   **18,000 hex characters (9000 bytes)**. Exceeding this limit raises
-  `InputValidationError: Encoded middleware diagnostic exceeds 9000 bytes`.
+  `InputValidationError: Encoded middleware diagnostic exceeds 9000 bytes`,
+  extended with the encoded byte length, the hex-character count and the
+  submitted source size.
 
 These bounds are deliberate transport contracts to prevent IPC buffer exhaustion
 and unbounded console payloads; do not attempt to increase them to fit large
@@ -795,7 +1019,42 @@ result = runtime.execute_report(
 ```
 
 This pattern preserves authentication, package scoping, and the bounded transport
-contract while allowing larger probe logic to execute reliably.
+contract while allowing larger probe logic to execute reliably. The scope,
+chunk-versus-returned-function contract, supported staging paths and the File API
+limits are documented under [the probe recipe](#return-and-print-recipe-for-loaded-file-chunks).
+
+#### Local limits and truncation diagnostics
+
+Input rejections are diagnosed explicitly before dispatch rather than surfacing as engine syntax errors:
+
+- **Local argument limit overflow:** Names the received byte count, limit (8192 UTF-8 bytes), cut position, and a bounded redacted excerpt, confirming the request was rejected locally and never dispatched.
+- **Encoded request limit overflow:** Reports encoded byte length, hex-character count against the 18,000 limit, and submitted source size.
+
+A parse rejection returned by the game runtime carries `report["input_diagnostic"]`
+(and the same block at the top level of the result) with the diagnosis, the byte
+counts, the parser location and a source pointer:
+
+| Field | Meaning |
+| --- | --- |
+| `code` | `LUA_INPUT_TRUNCATED` or `LUA_SYNTAX_ERROR` |
+| `truncated` | `true` when the parser stopped at `<eof>` or the engine echoed fewer bytes than were submitted |
+| `received_bytes` / `submitted_bytes` | Bytes the engine echoed back / bytes this process submitted |
+| `limit` | The 8192-byte diagnostic argument bound |
+| `location` | `{"chunk": "lua_run", "line": 3}` when the engine named one |
+| `source_line` | The bounded, redacted text of that line |
+| `excerpt` | Bounded, redacted head and tail of the submitted source |
+| `artifact` | `Packages/<pkg>/...` pointer when the probe loads a staged file |
+| `message` | One-line actionable sentence, also printed by the CLI as `[input diagnostic] ...` |
+
+`truncated: true` is only claimed from evidence: the engine parser reporting
+`<eof>`, or an engine echo shorter than the submitted source. The raw parser text
+is preserved in `engine_error` as evidence; the operator-facing `message` never
+reduces to it. Excerpts always pass through the same secret redaction as client
+launch diagnostics, so a quoted source line cannot leak a credential.
+
+The `_wait` fail-fast compile path (`LUA_COMPILE_ERROR (observed after command)`)
+appends the same diagnosis, so a command whose correlated report never arrives is
+still diagnosed as truncation with the byte count the engine echoed.
 
 ### Required agent live verification
 

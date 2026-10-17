@@ -137,6 +137,8 @@ with replacement characters. Signals inspect the full selected range and return 
 snapshots. Checkpointed readiness waits require newly emitted ready lines; a ready
 line preceding package reload cannot satisfy them. Pattern waits accept `count`
 and require that many matching log lines after the supplied checkpoint.
+Client-originated output uses the same cursor shape through `client_output`; see
+[Attributed client output](#attributed-client-output).
 
 ## Standalone workflow
 
@@ -261,42 +263,28 @@ Native host monitoring supplies crash/modal/Steam diagnostics and protects clien
 
 `Runtime.execute_report(command, wait_for=None, timeout=30)` sends middleware diagnostics with unique IDs and awaits their exact completion signal. It returns failed Lua results as failed reports and raises on a missing completion/transport timeout. Native engine commands return `sent`, or `observed` following the requested fresh log wait. Loading the Lua `middleware` package is sufficient; agent-tools is a legacy API shim.
 
-Diagnostic arguments are bounded to 8192 UTF-8 bytes total, and the encoded JSON transport request is bounded to 9000 bytes (18,000 hex characters). Exceeding these limits raises `InputValidationError` locally before console dispatch. This local validation rejection is distinct from game runtime failures. For larger Lua probes or extensive data fixtures, stage the probe in a package source file (e.g. `Packages/<pkg>/Server/Probe.lua`) and execute a short loader: `runtime.execute_report('lua_run return Package.Require("Server/Probe.lua")', package="<pkg>")`.
+Diagnostic arguments are bounded to 8192 UTF-8 bytes total, and the encoded JSON transport request is bounded to 9000 bytes (18,000 hex characters). Exceeding these limits raises `InputValidationError` locally before console dispatch. For larger probes, stage the script in a package source file (e.g. `Packages/<pkg>/Server/Probe.lua`) and execute a short loader: `runtime.execute_report('lua_run return Package.Require("Server/Probe.lua")', package="<pkg>")`.
+
+Engine parse rejections return `report["input_diagnostic"]` (mirrored at top-level) containing `code` (`LUA_INPUT_TRUNCATED` or `LUA_SYNTAX_ERROR`), `truncated`, `received_bytes`, `submitted_bytes`, `limit`, `location`, `source_line`, `excerpt`, `artifact`, and `message`. Probes evaluating to callables carry `incomplete: true` and `probe` (`executed: false`, `PROBE_RETURNED_CALLABLE`, artifact pointer).
 
 Failed middleware diagnostics return `status="failed"` and the complete correlated
 report in `result["report"]`. Its `code` field preserves stable failure codes such
-as `LUA_COMPILE_ERROR` (invalid Lua source) and `LUA_RUNTIME_ERROR` (an error during
-evaluation), alongside the report's error details. A failed terminal report
-returns immediately, without waiting for an optional `wait_for` success marker
-or its `required_outcome`. Callers can use `report.code` to distinguish failures
-without parsing human-readable error text.
+as `LUA_COMPILE_ERROR` and `LUA_RUNTIME_ERROR`. A failed terminal report returns
+immediately without waiting for an optional `wait_for` success marker.
 
-When using `required_outcome`, the matched line must have a structured `outcome=TOKEN`
-field (such as `PTEST_SESSION_FINISH id=<id> selector=<pkg> outcome=complete`). If
-`required_outcome` is requested for an unstructured summary marker (such as a focused
-`collider testfile` summary with no `outcome=` field), the wait fails with a
-`TERMINAL_OUTCOME` error explaining that the matched marker has no outcome field. Callers
-running focused testfiles or testdirs must wait for their summary without `required_outcome`.
+When using `required_outcome`, the matched line must have a structured outcome
+field (`outcome=TOKEN` or `"outcome":"TOKEN"`). Unstructured summary markers (such
+as focused `collider testfile` runs) must be awaited without `required_outcome`.
 
 `Runtime.preflight_clients(policy=...)` returns and persists selected server/client installations and exact engine build comparison evidence. Managed callers use `reject_unknown`; standalone contexts default to `allow_unknown`. Metadata detection uses engine-specific binary literals, never arbitrary version strings or Unreal file product versions. Unknown layouts remain unknown; no automatic updates occur. Checks are repeated before client launch and changed running server installation identities require an owned restart. Windows bridge hosts expose the read-only `runtime_installation` action for their configured client installation.
 
 ### Command waits and failure evidence
 
-Pattern waits with a command cursor inspect only output after the helper's actual
-stdin-dispatch checkpoint. Successful waits return `matched_line`, `checkpoint`
-and `run_id`, including when no `required_outcome` was requested. Native and Lua
-`execute_report(..., wait_for=...)` results expose this receipt as `wait`. Echoed
-source and diagnostic JSON payloads cannot satisfy an ordinary marker wait.
-Use a fresh PTest caller ID for each invocation even when the summary is identical.
+Pattern waits with a command cursor inspect output after the dispatch checkpoint. Command console echoes (`CONSOLE:`, `Executing:`, `[client_lua_run] Executing local client code:`, `[echo]`, relayed client frames, and unstamped multiline continuation lines) and completion frames (`COMMAND_END <id> {...}`) are excluded from ordinary marker waits. Completion waits must pin the request ID; a generic `COMMAND_END` pattern is insufficient.
 
-A command-era `Usage:`, `Unknown command:` or `Command not found:` response fails
-the wait with `CONSOLE_COMMAND_REJECTED`. Running PTest suites can intentionally
-exercise invalid input, so their nested usage lines are not terminal rejections.
-Wait failures retain their existing exception classes and include
-`command_context` in the exception and its message: the original checkpoint,
-server `run_id`, complete `log_path` and at most 64 KiB of current-command output.
-`truncated_before` identifies an omitted prefix. These diagnostics remain visible
-when the manager serializes the exception message.
+Matching is a **case-insensitive literal substring, not a regex**. Successful waits return `matched_line`, `matched_line_index`, `matched_line_count`, `scanned_lines`, `excluded_echo_lines`, `wait_semantics`, `wait_window` (`post-dispatch` with cursor, `retained-history` without), `checkpoint` and `run_id`. `execute_report` also returns `completion` with the matched `COMMAND_END` frame. Always pass the dispatch cursor to avoid matching retained history, and use a fresh PTest caller ID for each invocation.
+
+Command rejection (`Usage:`, `Unknown command:`, `Command not found:`) fails the wait with `CONSOLE_COMMAND_REJECTED`; nested usage lines from running PTest suites are excluded. Wait failures include `command_context` (checkpoint, server `run_id`, `log_path`, up to 64 KiB current output, awaited `pattern`, `wait_semantics`, `hint`, `closest_lines`, and `truncated_before`).
 
 For complete long-run capture, start `read_log_page` from the command's cursor
 and follow its returned cursor while `has_more` is true. Without a cursor the
@@ -332,6 +320,69 @@ Windows process replied. This proof concerns the observed instant and must be
 repeated after reload/reconnect. Failure to reply is distinct from an unavailable
 native monitor. Health warnings remain in signal snapshots for diagnosis while
 `CLIENT_HEALTH_UNAVAILABLE` alone does not abort connection/readiness waits.
+
+A client that starts, stays alive and never connects can still have failed at
+launch. Steam auth-ticket exhaustion in the launch's own attributed client log is
+classified as `CLIENT_STEAM_AUTH_EXHAUSTED` (`client_steam_auth_exhausted`):
+`start_clients` and the command-readiness gate raise `ClientLaunchError` with
+bounded evidence instead of reporting only a timeout, and the recorded block
+refuses new launches until the operator resets it. Stale or peer log sections are
+never attributed to this launch. See
+[Client launch failure and Steam auth-ticket exhaustion](../README.md#client-launch-failure-and-steam-auth-ticket-exhaustion).
+
+### Attributed client output
+
+Three sources must not be conflated, and only two of them carry an exact client
+identity into this process. Collected **evaluation returns** come from a
+correlated `client_lua_run` report and name the player that answered.
+**Bridge-forwarded** client output is the echo the in-game middleware writes into
+the server console (`ClientLuaResult ...`, `Client runtime error from <name>
+(ID: n):`); its identity is the echoed player ID and its source is a log echo.
+Raw client `Console.Log` lines are not forwarded by the middleware bridge.
+Native **Windows client logs** are machine-global Unreal files with no player or
+process attribution; `logs --target client` labels them `unqualified_global` and
+they are never per-client evidence.
+
+Every `client_lua_run` result carries `client_output`:
+
+```python
+result = runtime.execute_report('client_lua_run all return "value"')
+page = result["client_output"]
+print(page["attribution"]["clients"], page["truncation"])
+entry = result["report"]["clients"][0]
+print(entry["truncated"], entry["truncation_evidence"], entry["remainder"])
+```
+
+`client_output` contains `entries`, `truncation`, `attribution`, `not_captured`,
+`artifact`, `cursor`, `output`, `truncated_before` and `has_more`. The in-game
+bridge cuts each client entry before transmission at 512 UTF-8 bytes (trimming incomplete code points), so `truncated` is `True` only
+when incompleteness is proven (its ` [truncated]` marker or a NUL-padded record),
+`None` when the entry is within three bytes of the bridge bound or the composite reply reported
+truncation without naming an entry, and `False` when the entry is below the
+bound. `None` is not "captured everything"; `not_captured` states that text
+beyond the bridge bound was never transmitted and cannot be recovered here.
+
+Retention and paging mirror server logs. `read_client_output_page(cursor,
+max_bytes=65536)` returns `{output, cursor, truncated_before, has_more}` with the
+same strictly validated cursor (`run_id`, `artifact`, `inode`, `offset`),
+1 MiB page bound and refusal of foreign sessions, unretained artifacts and
+rotated/truncated files. `client_probe_output(player=..., request_id=...)` starts
+at the beginning of the newest retained probe and never substitutes another
+client's output; `client_output_channel(cursor=None, max_bytes=65536)` pages the
+session channel of bridge echoes and refreshes it incrementally, so a line that
+arrives after the command completed is still observed. Probes are retained for
+the most recent 32 requests per context and the channel artifact rotates at 4 MiB;
+a cursor whose artifact was pruned or rotated is refused rather than served from
+another session. The channel also starts a new generation when the owned server log
+is **replaced** rather than appended to -- a replacement can reuse the inode, so the
+previously scanned bytes are compared as well -- and entries describing the replaced
+bytes are dropped rather than carried into the new generation. Absence of forwarded lines is reported as `not_observed`, which
+is not proof that a client produced no output -- a disabled bridge and Unreal's
+buffered client writes look identical.
+
+`Runtime._client_diagnostic_snapshot(cursor)` (used by timeout and failure
+diagnostics) now also carries a bounded `client_output` document, so a failed
+client probe includes attributed context instead of only global error tails.
 
 ### Live server version regression
 

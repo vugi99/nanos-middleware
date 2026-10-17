@@ -1,0 +1,10 @@
+# Checkout line endings must not change what a test observes. The suites assert
+# exact captured bytes (client-output as well as wait and log fixtures), so every
+# text file keeps LF on every platform; without this a Windows checkout injects CR
+# and the byte-level assertions describe the checkout rather than the code.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary

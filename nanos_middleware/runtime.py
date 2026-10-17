@@ -24,6 +24,15 @@ from datetime import datetime
 from functools import wraps
 from pathlib import Path
 
+from .client_launch import (
+    DEFAULT_LAUNCH_PROBE_SECONDS,
+    LAUNCH_BLOCK_FILENAME,
+    RECOVERY_COMMAND,
+    attribute_launch_log,
+    client_log_directory,
+    compose_launch_failure,
+    log_signature,
+)
 from .console import format_console_command
 from .server_diagnostics import (
     PORT_CONFLICT_MESSAGE,
@@ -77,6 +86,14 @@ def _exclusive_launch_state(operation):
 
 
 class ClientPreflightError(RuntimeError):
+    def __init__(self, evidence, message):
+        super().__init__(message)
+        self.evidence = evidence
+
+
+class ClientLaunchError(RuntimeError):
+    """A client launch failed with classified, launch-scoped log evidence."""
+
     def __init__(self, evidence, message):
         super().__init__(message)
         self.evidence = evidence
@@ -1541,15 +1558,30 @@ class Runtime:
     ):
         """Await a nonce-bound diagnostic result; native dispatch is separately labelled.
 
-        Diagnostic argument bytes are capped at 8192 UTF-8 bytes and encoded
-        requests are capped at 9000 bytes (18,000 hex characters). Violations raise
-        InputValidationError locally before dispatch, distinguishing local input
-        rejection from failures reported by the game runtime. For larger probes
-        exceeding transport bounds, stage the script in a package source file
-        (e.g. Packages/<pkg>/Server/Probe.lua) and execute it via a short scoped
-        call: Package.Require("Server/Probe.lua").
+        Matches the protocol frame `COMMAND_END <request id>`, excluding command
+        echoes. `wait_for` is a case-insensitive literal substring match evaluated
+        after a successful report. Optional `required_outcome` accepts structured
+        `outcome=TOKEN` or JSON `"outcome":"TOKEN"` fields.
+
+        Enforces transport bounds (8192 UTF-8 bytes for arguments, 9000 bytes /
+        18,000 hex characters for encoded requests) locally before dispatch,
+        raising InputValidationError on overflow. For larger probes, stage them
+        in a package source file and execute via Package.Require.
+
+        Rejected reports carry `report["input_diagnostic"]` (code, truncation
+        flags, byte counts, location, redacted excerpt, actionable message). Probes
+        evaluating to callables carry `report["probe"]` with executed=False and
+        `report["incomplete"]=True`.
         """
-        from .commands import diagnostic_request, parse_report
+        from .commands import (
+            DIAGNOSTIC_HEX_LIMIT,
+            compile_diagnostic,
+            diagnostic_request,
+            echoed_source,
+            encoded_limit_error,
+            parse_report,
+            probe_diagnostic,
+        )
         from .errors import InputValidationError
 
         if required_outcome is not None and not wait_for:
@@ -1573,6 +1605,7 @@ class Runtime:
                 "status": "observed" if wait_for else "sent",
                 "command": command,
                 "wait": wait_result,
+                "completion": None,
             }
         deadline = time.monotonic() + timeout
         if (
@@ -1622,19 +1655,23 @@ class Runtime:
             .encode("utf-8")
             .hex()
         )
-        if len(encoded) > 18000:
-            raise InputValidationError(
-                "Encoded middleware diagnostic exceeds 9000 bytes"
+        if len(encoded) > DIAGNOSTIC_HEX_LIMIT:
+            raise encoded_limit_error(
+                request["args"], len(encoded) // 2, len(encoded), package=package
             )
         cursor = self.execute(
             "middleware_command " + encoded, **({"verbose": True} if verbose else {})
         )
+        completion = {}
         try:
-            self.wait(
-                "pattern",
-                pattern="COMMAND_END " + request["id"] + " ",
-                cursor=cursor,
-                timeout=max(0, deadline - time.monotonic()),
+            completion = (
+                self.wait(
+                    "pattern",
+                    pattern="COMMAND_END " + request["id"] + " ",
+                    cursor=cursor,
+                    timeout=max(0, deadline - time.monotonic()),
+                )
+                or {}
             )
         except TimeoutError as error:
             if request["command"] == "client_lua_run":
@@ -1646,6 +1683,29 @@ class Runtime:
             raise
         output = self.logs(cursor)
         report = parse_report(output, request)
+        source = request["args"][-1] if request["args"] else ""
+        if not report["ok"] and report.get("code") == "LUA_COMPILE_ERROR":
+            # A parse rejection is diagnosed from evidence: the `<eof>` parser
+            # position, the byte count the engine echoed back against the bytes
+            # submitted, the engine's source line, and a bounded redacted excerpt.
+            received = None
+            echoed = echoed_source(report.get("output") or "", tag=request["command"])
+            if echoed is not None and source and source.startswith(echoed):
+                received = len(echoed.encode("utf-8"))
+            failure_text = str(report.get("error") or report.get("output") or "")
+            failure_text += "".join(
+                "\n" + str(client.get("output") or "")
+                for client in report.get("clients") or []
+                if isinstance(client, dict) and client.get("ok") is False
+            )
+            report["input_diagnostic"] = compile_diagnostic(
+                failure_text, source=source, received=received, package=package
+            )
+        client_output = None
+        if request["command"] == "client_lua_run":
+            client_output = self._retain_client_probe(report, request)
+            if client_output is not None:
+                report["client_output"] = client_output["summary"]
         diagnostics = (
             self._client_diagnostic_snapshot(cursor)
             if request["command"] == "client_lua_run" and not report["ok"]
@@ -1654,6 +1714,25 @@ class Runtime:
         if diagnostics is not None:
             report["diagnostics"] = diagnostics
             output += "\nClient diagnostic snapshot: " + json.dumps(diagnostics)
+        probe = None
+        if report["ok"] and source:
+            # A callable result means the probe body never ran, so the correlated
+            # `completed` verdict must not be readable as a completed probe.
+            probe = probe_diagnostic(
+                "\n".join(
+                    [str(report.get("output") or "")]
+                    + [
+                        str(client.get("output") or "")
+                        for client in report.get("clients") or []
+                        if isinstance(client, dict)
+                    ]
+                ),
+                source=source,
+                package=package,
+            )
+            if probe is not None:
+                report["probe"] = probe
+                report["incomplete"] = True
         wait_result = None
         if report["ok"] and wait_for:
             wait_result = self.wait(
@@ -1665,13 +1744,32 @@ class Runtime:
                 required_outcome=required_outcome,
             )
             output = self.logs(cursor)
-        return {
+        result = {
             "cursor": cursor,
             "output": output,
             "status": report["status"],
             "report": report,
             "wait": wait_result,
+            # Structured completion contract: the id-bound protocol frame, never
+            # a JSON key order or a source echo. `parse_report` validates the
+            # payload fields (id/command/ok/status) independently.
+            "completion": {
+                "protocol": "COMMAND_END <id> <json>",
+                "id": request["id"],
+                "command": request["command"],
+                "matched_line": completion.get("matched_line"),
+                "checkpoint": cursor,
+                "run_id": (cursor or {}).get("run_id"),
+            },
         }
+        if client_output is not None:
+            result["client_output"] = client_output["document"]
+        if "input_diagnostic" in report:
+            result["input_diagnostic"] = report["input_diagnostic"]
+        if probe is not None:
+            result["probe"] = probe
+            result["incomplete"] = True
+        return result
 
     def probe_client_readiness(self, count=1, timeout=30):
         """Prove fresh player command replies without claiming process attribution."""
@@ -1702,7 +1800,7 @@ class Runtime:
     def _client_diagnostic_snapshot(self, cursor):
         """Health and recent errors are context, never proof of a reply."""
         try:
-            snapshot = self.signals()
+            health = self.signals()
             lines = self.logs().splitlines()
             errors = [
                 line[-512:]
@@ -1710,19 +1808,279 @@ class Runtime:
                 if re.search(r"S_ERR|ERROR|ClientError|ClientLuaResult", line)
             ][-8:]
             heartbeats = [line[-512:] for line in lines if "Heartbeat" in line][-16:]
-            return {
-                "readiness_health": snapshot,
+            snapshot = {
+                "readiness_health": health,
                 "recent_diagnostics": errors,
                 "recent_heartbeats": heartbeats,
             }
         except Exception as error:
             return {"unavailable": str(error)[:512]}
+        snapshot.update(self._client_output_snapshot(cursor))
+        return snapshot
+
+    def _client_output_store(self):
+        """Retained attributed client output for this runtime context."""
+        store = getattr(self, "_client_output_retention", None)
+        if store is None:
+            from .client_output import ClientOutputStore
+
+            store = ClientOutputStore(self.context.state_dir / "client_output")
+            self._client_output_retention = store
+        return store
+
+    def _owned_run(self, *, require=True):
+        """The owned server record, refusing another context's session."""
+        record = self._record() or _read(self.state_path)
+        if record is None:
+            if require:
+                raise RuntimeError("No owned server run")
+            return None
+        if not self._owned(record):
+            raise RuntimeError("Client output belongs to another context")
+        return record
+
+    @staticmethod
+    def _client_output_attribution(record):
+        """Exact client identity for one retained record, or an explicit none."""
+        entries = [
+            entry
+            for entry in record.get("entries") or []
+            if (entry.get("client") or {}).get("player") is not None
+        ]
+        players = {(entry["client"]["player"]) for entry in entries}
+        client = None
+        if len(players) == 1:
+            client = next(
+                entry["client"]
+                for entry in entries
+                if entry["client"]["player"] in players
+            )
+        return {
+            "session": record.get("run_id"),
+            "request_id": record.get("request_id"),
+            "command": record.get("command"),
+            "target": record.get("target"),
+            "client": client,
+            "clients": sorted(players),
+            "process_attribution": "unavailable",
+            "per_client_evidence": True,
+            "source": record.get("source") or "server_log_echo",
+        }
+
+    @staticmethod
+    def _bounded_entries(entries):
+        """Keep the entry view bounded; the artifact keeps every retained byte."""
+        from .client_output import MAX_DOCUMENT_ENTRIES
+
+        if len(entries) <= MAX_DOCUMENT_ENTRIES:
+            return entries, 0
+        omitted = len(entries) - MAX_DOCUMENT_ENTRIES
+        return entries[-MAX_DOCUMENT_ENTRIES:], omitted
+
+    def _client_output_document(self, record, page=None):
+        """Publish one retained record; text only travels in an explicit page."""
+        entries, omitted = self._bounded_entries(record.get("entries") or [])
+        from .client_output import truncation_summary
+
+        document = {
+            "kind": record.get("kind"),
+            "run_id": record.get("run_id"),
+            "request_id": record.get("request_id"),
+            "artifact": record.get("artifact"),
+            "entries": entries,
+            "truncation": record.get("truncation") or truncation_summary(entries),
+            "attribution": self._client_output_attribution(record),
+            "not_captured": record.get("not_captured") or [],
+            "retained_bytes": record.get("bytes") or 0,
+        }
+        if omitted:
+            document["entries_omitted"] = omitted
+            document["entries_note"] = (
+                "Older retained entries are omitted from this bounded view; page "
+                "the artifact for every retained byte."
+            )
+        if record.get("kind") == "channel":
+            document["observed"] = record.get("observed")
+            document["scan"] = record.get("scan")
+        if page is not None:
+            document.update(page)
+        return document
+
+    def _client_output_summary(self, record):
+        """Compact in-report view: marks and the cursor, never the entry text."""
+        return {
+            "kind": record.get("kind"),
+            "request_id": record.get("request_id"),
+            "artifact": record.get("artifact"),
+            "entries": record.get("entries") or [],
+            "truncation": record.get("truncation"),
+            "attribution": self._client_output_attribution(record),
+            "not_captured": record.get("not_captured") or [],
+        }
+
+    def _retain_client_probe(self, report, request):
+        """Retain a correlated client probe and mark each entry's truncation.
+
+        Returns ``{"document": ..., "summary": ...}`` or ``None`` when the
+        report cannot be attributed (retention never invents an entry).
+        """
+        from .client_output import MAX_PAGE_BYTES
+
+        clients = report.get("clients")
+        if not isinstance(clients, list):
+            return None
+        try:
+            record = self._owned_run()
+            args = request.get("args") or []
+            target = "all"
+            if len(args) > 1 and (args[0] == "all" or str(args[0]).isdigit()):
+                target = args[0]
+            retained = self._client_output_store().retain_probe(
+                run_id=record["run_id"],
+                request_id=request["id"],
+                command=request["command"],
+                target=target,
+                clients=clients,
+                composite_truncated=report.get("truncated") is True,
+                composite_output=report.get("output")
+                if isinstance(report.get("output"), str)
+                else "",
+            )
+            marks = retained["entries"][1:]
+            addressed = [raw for raw in clients if isinstance(raw, dict)]
+            for raw, mark in zip(addressed, marks):
+                raw["truncated"] = mark["truncated"]
+                raw["truncation_evidence"] = mark["truncation_evidence"]
+                raw["truncation_detail"] = mark["detail"]
+                raw["retained_bytes"] = mark["retained_bytes"]
+                raw["remainder"] = mark["remainder"]
+            page = self._client_output_store().page(
+                retained, max_bytes=min(16384, MAX_PAGE_BYTES), head=True
+            )
+            return {
+                "document": self._client_output_document(retained, page),
+                "summary": self._client_output_summary(retained),
+            }
+        except Exception:
+            # Retention is diagnostic; an unwritable state directory must not
+            # replace the correlated reply the caller asked for.
+            return None
+
+    def _client_output_snapshot(self, cursor, max_bytes=8192):
+        """Bounded attributed client output for a failure/timeout snapshot."""
+        try:
+            record = self._owned_run()
+            channel = self._client_output_store().refresh_channel(
+                run_id=record["run_id"], source=record.get("log")
+            )
+            page = self._client_output_store().page(channel, max_bytes=max_bytes)
+            document = self._client_output_document(channel, page)
+            document["command_cursor"] = cursor
+            return {"client_output": document}
+        except Exception as error:
+            return {
+                "client_output": {
+                    "unavailable": str(error)[:512],
+                    "per_client_evidence": False,
+                }
+            }
+
+    def client_output_channel(self, cursor=None, max_bytes=65536):
+        """Bounded, session-attributed page of client output echoes.
+
+        The channel carries the attributed lines the in-game bridge echoes into
+        the owned server log (client evaluation returns and forwarded client
+        diagnostics). It is refreshed incrementally on every initial call, so a
+        line that arrives after a command completed is still observed. An
+        initial call returns a bounded tail; pass the returned cursor to
+        ``read_client_output_page`` for the continuation.
+        """
+        store = self._client_output_store()
+        if cursor is not None:
+            return self.read_client_output_page(cursor, max_bytes=max_bytes)
+        record = self._owned_run()
+        channel = store.refresh_channel(
+            run_id=record["run_id"], source=record.get("log")
+        )
+        page = store.page(channel, max_bytes=max_bytes)
+        return self._client_output_document(channel, page)
+
+    def client_probe_output(
+        self, cursor=None, max_bytes=65536, player=None, request_id=None
+    ):
+        """Bounded, run-attributed page of one retained client probe result.
+
+        Without a cursor the newest retained probe for this session is selected,
+        optionally narrowed to one exact client identity (player ID) or one
+        request ID. Output for a different client is never substituted. The
+        retained text is paged from its beginning; follow ``cursor`` with
+        ``read_client_output_page`` for the remainder.
+        """
+        if player is not None and (type(player) is not int or player < 1):
+            raise ValueError("Client player must be a positive player ID")
+        if request_id is not None and not isinstance(request_id, str):
+            raise ValueError("Client request id must be a string")
+        store = self._client_output_store()
+        if cursor is not None:
+            page = self.read_client_output_page(cursor, max_bytes=max_bytes)
+            clients = (page.get("attribution") or {}).get("clients") or []
+            if player is not None and player not in clients:
+                raise ValueError(
+                    f"Cursor does not describe client output for player {player}"
+                )
+            if request_id is not None and page.get("request_id") != request_id:
+                raise ValueError("Cursor does not describe the requested client probe")
+            return page
+        record = self._owned_run()
+        probe = store.select_probe(
+            run_id=record["run_id"], player=player, request_id=request_id
+        )
+        if probe is None:
+            raise RuntimeError(
+                "No retained client output for that exact client identity in this session"
+            )
+        page = store.page(probe, max_bytes=max_bytes, head=True)
+        return self._client_output_document(probe, page)
+
+    def read_client_output_page(self, cursor, max_bytes=65536):
+        """Continue a retained client output page from an explicit cursor.
+
+        Cursors are validated exactly like log checkpoints: unknown keys,
+        foreign sessions, pruned artifacts and rotated/truncated files are
+        refused instead of being served from another client's output.
+        """
+        from .client_output import UnretainedArtifact
+
+        if cursor is None:
+            raise ValueError("A client output cursor is required")
+        store = self._client_output_store()
+        record = self._owned_run()
+        try:
+            found, page = store.read(cursor, max_bytes)
+        except UnretainedArtifact as error:
+            raise RuntimeError(str(error)) from error
+        if found.get("run_id") != record["run_id"]:
+            raise RuntimeError("Client output belongs to a different session")
+        return self._client_output_document(found, page)
 
     def client_health(self):
         failures = []
         server_run = (self._record() or {}).get("run_id")
         for record in self.owned_clients():
             status = self.process_status(record)
+            launch_failure = record.get("launch_failure")
+            if isinstance(launch_failure, dict) and launch_failure.get("code"):
+                # A launch that never obtained a Steam auth ticket stays alive
+                # without ever connecting; report the classified reason, not the
+                # ordinary liveness status.
+                failures.append(
+                    {
+                        **launch_failure,
+                        "pid": record.get("pid"),
+                        "process_status": status,
+                    }
+                )
+                continue
             if status != "alive":
                 failures.append(
                     {
@@ -1885,9 +2243,15 @@ class Runtime:
             else [],
         }
 
-    def _wait_evidence(self, cursor, max_bytes=65536):
+    def _wait_evidence(self, cursor, max_bytes=65536, pattern=None):
         """Bounded command-era tail with the location of the complete owned log."""
+        from .commands import WAIT_HINT, WAIT_SEMANTICS, closest_lines
+
         evidence = {"checkpoint": cursor, "run_id": (cursor or {}).get("run_id")}
+        if pattern is not None:
+            evidence.update(
+                pattern=pattern, wait_semantics=WAIT_SEMANTICS, hint=WAIT_HINT
+            )
         try:
             record = self._record() or {}
             if record and not self._owned(record):
@@ -1915,6 +2279,8 @@ class Runtime:
                 )
         except (OSError, RuntimeError, AttributeError, KeyError) as error:
             evidence["unavailable"] = str(error)
+        if pattern is not None and evidence.get("output"):
+            evidence["closest_lines"] = closest_lines(evidence["output"], pattern)
         return evidence
 
     def wait(
@@ -1928,6 +2294,20 @@ class Runtime:
         failure_pattern=None,
         required_outcome=None,
     ):
+        """Wait for a signal; `pattern` waits match a case-insensitive literal substring.
+
+        Pass the cursor returned by the command dispatch. On success a pattern
+        wait returns `matched_line`, `matched_line_index`, `matched_line_count`,
+        `scanned_lines`, `excluded_echo_lines`, `wait_semantics`, `wait_window`,
+        `checkpoint` and `run_id`. `wait_window` is `post-dispatch` when a cursor
+        was supplied and `retained-history` otherwise, so callers can see when a
+        wait was not anchored to a command checkpoint. Console and diagnostic
+        source echoes (`CONSOLE:`, `Executing:`, `Executing local client code:`,
+        `[echo]`, including their multiline captured source) and completion JSON
+        are never eligible. On timeout, `command_context` carries bounded command
+        -era output, the pattern, the literal-match semantics, a hint and the
+        closest lines when a cursor was supplied.
+        """
         try:
             if signal == "client_command_ready":
                 if type(count) is not int or count < 1 or timeout < 0:
@@ -1941,6 +2321,11 @@ class Runtime:
                         if item.get("code") != "CLIENT_HEALTH_UNAVAILABLE"
                     ]
                     if health["process_status"] != "alive" or failures:
+                        failure = self._detect_client_launch_failure()
+                        if failure:
+                            raise ClientLaunchError(
+                                failure, self._launch_failure_message(failure)
+                            )
                         raise RuntimeError(
                             "Client command readiness health failure: "
                             + json.dumps(health)
@@ -1951,6 +2336,11 @@ class Runtime:
                     if receipt["command_ready"]:
                         return dict(health, client_command_readiness=receipt)
                     if time.monotonic() >= deadline:
+                        failure = self._detect_client_launch_failure()
+                        if failure:
+                            raise ClientLaunchError(
+                                failure, self._launch_failure_message(failure)
+                            )
                         raise TimeoutError(
                             "Client command readiness not observed: "
                             + json.dumps(receipt)
@@ -1969,7 +2359,7 @@ class Runtime:
         except (TimeoutError, RuntimeError) as error:
             if cursor is None:
                 raise
-            evidence = self._wait_evidence(cursor)
+            evidence = self._wait_evidence(cursor, pattern=pattern)
             error.command_context = evidence
             error.args = (str(error) + "; command context: " + json.dumps(evidence),)
             raise
@@ -2011,18 +2401,50 @@ class Runtime:
         if count < 1 or timeout < 0:
             raise ValueError("count must be positive and timeout non-negative")
         deadline = time.monotonic() + timeout
+        if signal == "pattern":
+            from .commands import (
+                COMMAND_END_MARKER,
+                WAIT_SEMANTICS,
+                EchoFilter,
+                completion_frame_pattern,
+                completion_id,
+            )
+            from .commands import strip_ansi as _strip
+
         while True:
+            # One command-era snapshot per poll: every check below must judge the
+            # same bytes, and a pattern wait scans the whole era.
+            window = None
+            if signal == "pattern":
+                window = self.logs(cursor, max_bytes=None)
+            elif failure_pattern or fail_fast:
+                window = self.logs(cursor)
             if failure_pattern:
-                for line in self.logs(cursor, max_bytes=None).splitlines():
+                for line in window.splitlines():
                     if failure_pattern in line:
                         raise RuntimeError(line.strip())
             if fail_fast:
-                from .commands import compilation_failure
+                from .commands import (
+                    compilation_failure,
+                    compile_diagnostic,
+                    echoed_source,
+                )
 
-                error = compilation_failure(self.logs(cursor))
+                error = compilation_failure(window)
                 if error:
+                    # The correlated report may never arrive on this path, so the
+                    # diagnosis is built from the engine echo in the same window:
+                    # a `<eof>` parse position is reported as truncation with the
+                    # byte count the engine received, never as a bare syntax error.
+                    echoed = echoed_source(window)
+                    diagnostic = compile_diagnostic(
+                        error, received=len(echoed.encode("utf-8")) if echoed else None
+                    )
                     raise RuntimeError(
-                        "LUA_COMPILE_ERROR (observed after command): " + error
+                        "LUA_COMPILE_ERROR (observed after command): "
+                        + error
+                        + "; diagnosis: "
+                        + diagnostic["message"]
                     )
             snapshot = self.signals(
                 cursor,
@@ -2052,32 +2474,48 @@ class Runtime:
                 if failures:
                     raise RuntimeError("Client health failure: " + json.dumps(failures))
             matched_lines = []
+            match_count = 0
+            excluded_echoes = 0
+            scanned_lines = 0
             if signal == "pattern":
-                for line in self.logs(cursor, max_bytes=None).splitlines():
-                    clean = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", line)
-                    if re.search(
-                        r"^(?:\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\s+\w+\s+)?"
-                        r"(?:\[middleware\]\s+)?(?:\[(?:lua_run|client_lua_run)\]\s+)?"
-                        r"(?:CONSOLE:|Executing:|\[echo\])",
-                        clean,
-                    ):
+                completion = completion_id(pattern)
+                echoes = EchoFilter()
+                # Keep at least the lines `required_outcome` must inspect.
+                keep = max(count, 8)
+                for index, line in enumerate(window.splitlines()):
+                    scanned_lines += 1
+                    clean = _strip(line)
+                    # Supported echo frames and their captured multiline source
+                    # are never deferred user marker output.
+                    if echoes.rejects(clean):
                         continue
-                    # Completion JSON can embed the echoed source in its output.
-                    # It is protocol data, not deferred user marker output.
-                    if "COMMAND_END " in clean and not pattern.startswith(
-                        "COMMAND_END "
-                    ):
-                        continue
+                    if COMMAND_END_MARKER in clean:
+                        # Completion JSON embeds the echoed source in its payload.
+                        # It is protocol data: an ordinary marker wait never
+                        # inspects it, and a pattern that pins one request id is
+                        # never satisfied by another request's payload.
+                        if not completion_frame_pattern(pattern):
+                            excluded_echoes += 1
+                            continue
+                        own = (
+                            COMMAND_END_MARKER + completion + " " if completion else ""
+                        ).lower()
+                        if own and own not in clean.lower():
+                            excluded_echoes += 1
+                            continue
                     if pattern.lower() in clean.lower():
-                        matched_lines.append(clean)
+                        match_count += 1
+                        if len(matched_lines) < keep:
+                            matched_lines.append((index, clean))
+                excluded_echoes += echoes.excluded
             if signal == "pattern" and cursor is not None and not matched_lines:
                 from .commands import console_rejection
 
-                rejection = console_rejection(self.logs(cursor))
+                rejection = console_rejection(window)
                 if rejection:
                     raise RuntimeError("CONSOLE_COMMAND_REJECTED: " + rejection)
             value = (
-                len(matched_lines)
+                match_count
                 if signal == "pattern"
                 else snapshot.get(
                     {
@@ -2099,12 +2537,14 @@ class Runtime:
                 else value
             ):
                 if required_outcome is not None:
-                    for line in matched_lines[:count]:
-                        outcomes = re.findall(r"(?:^|\s)outcome=([^\s]+)", line)
+                    from .commands import structured_outcomes
+
+                    for _, line in matched_lines[:count]:
+                        outcomes = structured_outcomes(line)
                         if outcomes != [required_outcome]:
                             if not outcomes:
                                 raise RuntimeError(
-                                    "TERMINAL_OUTCOME: matched marker has no outcome field (required_outcome is for structured markers such as PTEST_SESSION_FINISH; focused testfile/testdir callers should inspect their normal summary without required_outcome); matched: "
+                                    'TERMINAL_OUTCOME: matched marker has no outcome field (required_outcome is for structured markers such as PTEST_SESSION_FINISH or JSON markers with an "outcome" field; focused testfile/testdir callers should inspect their normal summary without required_outcome); matched: '
                                     + line
                                 )
                             raise RuntimeError(
@@ -2114,9 +2554,20 @@ class Runtime:
                                 + line
                             )
                 if signal == "pattern":
+                    index, line = matched_lines[count - 1]
                     snapshot = dict(
                         snapshot,
-                        matched_line=matched_lines[count - 1],
+                        matched_line=line,
+                        matched_line_index=index,
+                        matched_line_count=match_count,
+                        scanned_lines=scanned_lines,
+                        excluded_echo_lines=excluded_echoes,
+                        wait_semantics=WAIT_SEMANTICS,
+                        wait_window=(
+                            "post-dispatch"
+                            if cursor is not None
+                            else "retained-history"
+                        ),
                         checkpoint=cursor,
                         run_id=(cursor or {}).get("run_id"),
                     )
@@ -2130,7 +2581,20 @@ class Runtime:
                     + json.dumps(snapshot["client_connection_errors"])
                 )
             if time.monotonic() >= deadline:
-                raise TimeoutError(f"Timed out waiting for {signal}: {snapshot}")
+                raise TimeoutError(
+                    f"Timed out waiting for {signal}: {snapshot}"
+                    + (
+                        "; pattern "
+                        + repr(pattern)
+                        + " not found ("
+                        + WAIT_SEMANTICS
+                        + "; "
+                        + str(excluded_echoes)
+                        + " echo frame line(s) excluded)"
+                        if signal == "pattern"
+                        else ""
+                    )
+                )
             time.sleep(min(0.1, max(0, deadline - time.monotonic())))
 
     def _client_path(self):
@@ -2223,6 +2687,273 @@ class Runtime:
             )
         return evidence
 
+    def client_launch_failure(self, *, reprobe=False):
+        """Active terminal client launch failure, or None when none is recorded.
+
+        ``reprobe`` re-attributes the recorded launch's client log so an operator
+        can inspect the evidence that blocked further launches.
+        """
+        block = _read(self.context.state_dir / LAUNCH_BLOCK_FILENAME)
+        if (
+            not isinstance(block, dict)
+            or not block.get("code")
+            or not block.get("blocked")
+        ):
+            return None
+        if reprobe:
+            return dict(block, log_reprobe=self._reprobe_client_launch_log(block))
+        return block
+
+    def reset_client_launch_failure(self, *, reason=""):
+        """Forget a recorded launch failure after the operator restored Steam.
+
+        The recorded evidence is retained for diagnosis, the launch block is
+        released and tracked client records stop reporting the old failure. The
+        next launch probes fresh evidence.
+        """
+        if not isinstance(reason, str):
+            raise ValueError("Reset reason must be text")
+        path = self.context.state_dir / LAUNCH_BLOCK_FILENAME
+        recorded = _read(path)
+        if not isinstance(recorded, dict):
+            recorded = None
+        cleared_at = time.time()
+        _write(
+            path,
+            {
+                "blocked": False,
+                "cleared_at": cleared_at,
+                "reason": reason.strip(),
+                "recorded": recorded,
+            },
+        )
+        records = _read(self.clients_path, [])
+        changed = False
+        for index, record in enumerate(records):
+            if isinstance(record.get("launch_failure"), dict):
+                record = dict(record)
+                record.pop("launch_failure", None)
+                records[index] = record
+                changed = True
+        if changed:
+            _write(self.clients_path, records)
+        return {
+            "cleared": bool(recorded and recorded.get("code")),
+            "cleared_at": cleared_at,
+            "recorded": recorded,
+            "records_updated": changed,
+            "reason": reason.strip(),
+        }
+
+    def _reprobe_client_launch_log(self, block):
+        """Re-attribute the blocked launch's log section for operator inspection."""
+        run_id = block.get("run_id")
+        spawn_time = block.get("spawn_time")
+        if not isinstance(run_id, str) or type(spawn_time) not in (int, float):
+            return {"available": False, "reason": "recorded_launch_missing"}
+        try:
+            evidence = attribute_launch_log(client_log_directory(), run_id, spawn_time)
+        except OSError as error:
+            return {
+                "available": False,
+                "reason": "client_log_unavailable",
+                "detail": str(error)[:256],
+            }
+        if not evidence.get("attributed"):
+            return {
+                "available": False,
+                "reason": evidence.get("reason", "no_attributed_log"),
+                "candidates": evidence.get("candidates", []),
+            }
+        return {
+            "available": True,
+            "reason": "run_marker",
+            "path": evidence.get("path"),
+            "excerpt": evidence.get("excerpt", []),
+            "still_present": compose_launch_failure(evidence) is not None,
+        }
+
+    def _launch_failure_floor(self):
+        """Spawn time before which launch records were already resolved."""
+        state = _read(self.context.state_dir / LAUNCH_BLOCK_FILENAME)
+        if not isinstance(state, dict):
+            return 0.0
+        cleared_at = state.get("cleared_at")
+        return cleared_at if type(cleared_at) in (int, float) else 0.0
+
+    def _client_launch_log_evidence(self, records, directory=None):
+        """Bounded log section attributed to the freshest of these launches."""
+        directory = client_log_directory() if directory is None else directory
+        best = None
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            run_id = record.get("run_id")
+            spawn_time = record.get("spawn_time")
+            if not isinstance(run_id, str) or type(spawn_time) not in (int, float):
+                continue
+            if best is not None and spawn_time <= best[0]:
+                continue
+            try:
+                evidence = attribute_launch_log(directory, run_id, spawn_time)
+            except OSError as error:
+                evidence = {
+                    "attributed": False,
+                    "reason": "client_log_unavailable",
+                    "detail": str(error)[:256],
+                }
+            best = (spawn_time, evidence)
+        if best is None:
+            return {"attributed": False, "reason": "no_launch_records"}
+        return best[1]
+
+    def _record_client_launch_failure(self, failure):
+        """Persist launch-failure evidence on the client record and context block."""
+        block_path = self.context.state_dir / LAUNCH_BLOCK_FILENAME
+        existing = _read(block_path)
+        if not (
+            isinstance(existing, dict)
+            and existing.get("blocked")
+            and existing.get("code")
+        ):
+            _write(
+                block_path,
+                {
+                    **failure,
+                    "detected_at": time.time(),
+                    "blocked": True,
+                    "reset_command": RECOVERY_COMMAND,
+                },
+            )
+        records = _read(self.clients_path, [])
+        changed = False
+        for index, record in enumerate(records):
+            if record.get("run_id") == failure.get("run_id"):
+                records[index] = {**record, "launch_failure": dict(failure)}
+                changed = True
+        if changed:
+            _write(self.clients_path, records)
+
+    def _pending_launch_records(self, records):
+        """Launch records that still need terminal-failure classification.
+
+        Records that already carry a failure are left alone: their evidence was
+        reported once, and re-reporting it after an operator reset would block a
+        recovered host. Records spawned before an operator reset are resolved.
+        """
+        floor = self._launch_failure_floor()
+        return [
+            record
+            for record in records
+            if isinstance(record, dict)
+            and not isinstance(record.get("launch_failure"), dict)
+            and type(record.get("spawn_time")) in (int, float)
+            and record.get("spawn_time") > floor
+        ]
+
+    def _record_launch_failure(self, evidence):
+        """Classify attributed launch evidence and persist any failure."""
+        failure = compose_launch_failure(evidence)
+        if failure:
+            self._record_client_launch_failure(failure)
+        return failure
+
+    def _detect_client_launch_failure(
+        self, records=None, *, probe_seconds=0.0, interval=0.25
+    ):
+        """Detect a terminal launch failure, waiting at most ``probe_seconds``.
+
+        The bounded wait only starts once a client log section is attributed to
+        one of these launches, so a missing or unreadable log never delays a
+        launch. Candidate logs are re-read only when they changed, and probing
+        stops after a bounded number of polls even if a clock is unavailable.
+        """
+        if records is None:
+            records = self.recorded_clients()
+        records = [record for record in records if isinstance(record, dict)]
+        directory = client_log_directory()
+        pending = self._pending_launch_records(records)
+        evidence = self._client_launch_log_evidence(pending, directory)
+        failure = self._record_launch_failure(evidence)
+        if failure or probe_seconds <= 0 or not evidence.get("attributed"):
+            return failure
+        deadline = time.monotonic() + probe_seconds
+        polls = max(1, int(probe_seconds / interval) + 2)
+        signature = log_signature(directory)
+        while polls > 0:
+            polls -= 1
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(interval, remaining))
+            try:
+                current = log_signature(directory)
+            except OSError:
+                current = None
+            if current == signature:
+                continue
+            signature = current
+            failure = self._record_launch_failure(
+                self._client_launch_log_evidence(pending, directory)
+            )
+            if failure:
+                return failure
+        return failure
+
+    @staticmethod
+    def _launch_failure_message(failure):
+        """Structured message so CLI and manager callers see the exact reason."""
+        return (
+            str(failure.get("code", "CLIENT_LAUNCH_FAILED"))
+            + " ("
+            + str(failure.get("reason", "client_launch_failed"))
+            + "): "
+            + json.dumps(failure)
+        )
+
+    @staticmethod
+    def _blocked_launch_message(block):
+        """Explain the blocked retry and the supported recovery entry point."""
+        return (
+            str(block.get("code", "CLIENT_LAUNCH_BLOCKED"))
+            + " ("
+            + str(block.get("reason", "client_launch_blocked"))
+            + "): automatic client launch is blocked until operator recovery; "
+            + RECOVERY_COMMAND
+            + "; recorded evidence: "
+            + json.dumps(block)
+        )
+
+    def _annotate_client_launch_error(self, error, records):
+        """Attach launch-scoped log evidence to a launch failure.
+
+        Terminal evidence becomes a ClientLaunchError; otherwise the original
+        error gains a bounded diagnostic note (or a note that the client log for
+        this launch is unavailable) and stays unchanged. Preflight refusals keep
+        their own error contract: no launch was attempted for them.
+        """
+        if isinstance(error, (ClientLaunchError, ClientPreflightError)):
+            return error
+        evidence = self._client_launch_log_evidence(
+            self._pending_launch_records(records)
+        )
+        failure = self._record_launch_failure(evidence)
+        if failure:
+            return ClientLaunchError(failure, self._launch_failure_message(failure))
+        if evidence.get("attributed"):
+            error.add_note(
+                "Client log attributed to this launch ("
+                + str(evidence.get("path"))
+                + "): "
+                + " | ".join(evidence.get("excerpt", [])[-4:])
+            )
+        else:
+            error.add_note(
+                "No client log could be attributed to this launch: "
+                + str(evidence.get("reason", "unknown"))
+            )
+        return error
+
     @_exclusive_launch_state
     def start_clients(
         self,
@@ -2234,9 +2965,22 @@ class Runtime:
         extra_args="",
         *,
         skip_steam_check=False,
+        launch_failure_probe=DEFAULT_LAUNCH_PROBE_SECONDS,
     ):
         if count < 1 or timeout < 0 or not 1 <= int(game_port) <= 65535:
             raise ValueError("Invalid client count, timeout or port")
+        if (
+            isinstance(launch_failure_probe, bool)
+            or not isinstance(launch_failure_probe, (int, float))
+            or not math.isfinite(launch_failure_probe)
+            or not 0 <= launch_failure_probe <= 60
+        ):
+            raise ValueError(
+                "launch_failure_probe must be a finite number from 0 to 60 seconds"
+            )
+        block = self.client_launch_failure()
+        if block:
+            raise ClientLaunchError(block, self._blocked_launch_message(block))
         preflight = self._checked_client_preflight()
         exe = (
             self._client_path()
@@ -2421,13 +3165,21 @@ class Runtime:
                         stderr=subprocess.DEVNULL,
                         start_new_session=True,
                     )
+            failure = self._detect_client_launch_failure(
+                records, probe_seconds=launch_failure_probe
+            )
+            if failure:
+                raise ClientLaunchError(failure, self._launch_failure_message(failure))
             return spawned
         except Exception as error:
             try:
                 self.stop_clients(spawned)
             except Exception as cleanup_error:
                 error.add_note("Client batch cleanup failed: " + str(cleanup_error))
-            raise
+            annotated = self._annotate_client_launch_error(error, records)
+            if annotated is error:
+                raise
+            raise annotated from error
 
     def recover_clients(self):
         """Resolve uniquely tagged Shipping trees; retain absent/ambiguous intents."""
