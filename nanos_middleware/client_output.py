@@ -339,7 +339,10 @@ class ClientOutputStore:
         stream, which would translate newlines on Windows and break both the cursor
         offsets and the promise that paging reproduces the received text.
         """
-        data = text.encode("utf-8")
+        # Captured engine output is normalised to LF before retention so the stored
+        # bytes, their offsets and every byte-level check are identical on every
+        # platform. Nothing downstream has to reason about the capture's newlines.
+        data = text.replace("\r\n", "\n").encode("utf-8")
         fd = os.open(
             self._artifact_path(name),
             os.O_WRONLY | os.O_CREAT | os.O_APPEND,

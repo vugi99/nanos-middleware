@@ -263,9 +263,17 @@ class StoreTests(unittest.TestCase):
     def test_channel_rotation_is_reported_and_scanned_from_the_start(self):
         log = self.directory.parent / "server.log"
         log.write_text(error_block(5, "Eve", "one") + "\n", encoding="utf-8")
-        self.store.refresh_channel(run_id="run-a", source=log)
+        first = self.store.refresh_channel(run_id="run-a", source=log)
         log.unlink()
-        log.write_text(error_block(6, "Mallory", "two") + "\n", encoding="utf-8")
+        # A replacement whose opening bytes and length differ from the scanned
+        # window leaves no ambiguity for rotation detection on any filesystem.
+        replacement = error_block(6, "Mallory", "a much longer replacement line") + "\n"
+        log.write_text(replacement, encoding="utf-8")
+        self.assertNotEqual(
+            log.stat().st_size,
+            first["scan"]["scanned_bytes"],
+            "the replacement fixture must differ in length from the scanned log",
+        )
         channel = self.store.refresh_channel(run_id="run-a", source=log)
         # A replaced log is a new source generation: it is rescanned from the start
         # and the entries that described the replaced bytes are not carried over, so
