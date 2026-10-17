@@ -118,6 +118,37 @@ class QuietFailureTests(unittest.TestCase):
         self.fail("deliberate failure")
 """
 
+# These write to the inherited stdout descriptor through a child process, which
+# unittest's StringIO buffering cannot capture on its own.
+INHERITED_CHILD_OUTPUT = """
+import subprocess
+import sys
+import unittest
+
+subprocess.run([sys.executable, "-c", "print('CHILD-IMPORT-NOISE')"], check=True)
+
+
+class InheritedChildTests(unittest.TestCase):
+    def test_passes(self):
+        subprocess.run(
+            [sys.executable, "-c", "print('CHILD-TEST-NOISE')"], check=True
+        )
+"""
+
+FAILING_INHERITED_CHILD_OUTPUT = """
+import subprocess
+import sys
+import unittest
+
+
+class InheritedChildFailureTests(unittest.TestCase):
+    def test_fails(self):
+        subprocess.run(
+            [sys.executable, "-c", "print('CHILD-FAILURE-NOISE')"], check=True
+        )
+        self.fail("deliberate failure")
+"""
+
 
 class RunnerSummaryTests(unittest.TestCase):
     def setUp(self):
@@ -228,6 +259,66 @@ class RunnerSummaryTests(unittest.TestCase):
         self.assertIn("===== TEST SUMMARY =====", stdout)
         self.assertIn("tests=2 failures=1 errors=0 skipped=0", stdout)
         self.assertEqual(stdout.rstrip().splitlines()[-1], "result=FAIL")
+
+    def test_json_ignores_inherited_child_descriptor_output(self):
+        write_fixture(self.tests_dir, INHERITED_CHILD_OUTPUT)
+
+        completed = run_cli(["--json", "--tests-dir", self.tests_dir], self.tests_dir)
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        summary = json.loads(completed.stdout)
+        self.assertTrue(summary["success"])
+        self.assertEqual(summary["counts"]["tests"], 1)
+        self.assertNotIn("CHILD-IMPORT-NOISE", completed.stdout)
+        self.assertNotIn("CHILD-TEST-NOISE", completed.stdout)
+        self.assertNotIn("CHILD-IMPORT-NOISE", completed.stderr)
+        self.assertNotIn("CHILD-TEST-NOISE", completed.stderr)
+
+    def test_quiet_suppresses_inherited_child_descriptor_output(self):
+        write_fixture(self.tests_dir, INHERITED_CHILD_OUTPUT)
+
+        completed = run_cli(["--quiet", "--tests-dir", self.tests_dir], self.tests_dir)
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(
+            completed.stdout.splitlines(),
+            [
+                "===== TEST SUMMARY =====",
+                "tests=1 failures=0 errors=0 skipped=0",
+                "skip reasons:",
+                "  none",
+                "result=PASS",
+            ],
+        )
+        self.assertNotIn("CHILD-IMPORT-NOISE", completed.stdout + completed.stderr)
+        self.assertNotIn("CHILD-TEST-NOISE", completed.stdout + completed.stderr)
+
+    def test_default_mode_still_streams_inherited_child_output(self):
+        write_fixture(self.tests_dir, INHERITED_CHILD_OUTPUT)
+
+        completed = run_cli(["--tests-dir", self.tests_dir], self.tests_dir)
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("CHILD-IMPORT-NOISE", completed.stdout)
+        self.assertIn("CHILD-TEST-NOISE", completed.stdout)
+        self.assertEqual(completed.stdout.rstrip().splitlines()[-1], "result=PASS")
+
+    def test_capture_modes_keep_failing_child_output_off_stdout(self):
+        write_fixture(self.tests_dir, FAILING_INHERITED_CHILD_OUTPUT)
+
+        for mode in ("--json", "--quiet"):
+            with self.subTest(mode=mode):
+                completed = run_cli(
+                    [mode, "--tests-dir", self.tests_dir], self.tests_dir
+                )
+                self.assertEqual(completed.returncode, 1)
+                if mode == "--json":
+                    self.assertFalse(json.loads(completed.stdout)["success"])
+                else:
+                    self.assertTrue(completed.stdout.rstrip().endswith("result=FAIL"))
+                self.assertNotIn("CHILD-FAILURE-NOISE", completed.stdout)
+                self.assertIn("CAPTURED SUBPROCESS OUTPUT", completed.stderr)
+                self.assertIn("CHILD-FAILURE-NOISE", completed.stderr)
 
     def test_verbose_mode_remains_compatible(self):
         write_fixture(self.tests_dir, PASS_AND_SKIP)

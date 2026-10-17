@@ -502,6 +502,13 @@ The JSON document (schema_version 1) contains `success`, `counts` (`tests`,
 `skip_reasons` and `failures` (`kind`, `test`, `traceback`). `--tests-dir DIR`
 runs a small alternate suite instead of the default test directories.
 
+Both capture modes also redirect the underlying stdout file descriptor during
+discovery and execution, so a fixture child process that inherits stdout cannot
+corrupt the JSON document or the quiet summary. Descriptor-level output is
+discarded on success; when the run fails, it is replayed to stderr as a bounded
+`CAPTURED SUBPROCESS OUTPUT` section. Default mode leaves stdout untouched, so
+fixture and child output still stream normally.
+
 Unit tests cover log parsing, path translation (`to_wsl_path`, `/mnt/c` fallbacks, WSL2 IP rewriting), process detection, IPC token handling, log discovery fallbacks, and CLI dispatch — all in isolation. The sandbox tier additionally boots a fake `NanosWorldServer.sh` stub inside a temporary directory and drives the real middleware through the full start → signals → authenticated `exec` → stop lifecycle. Both tiers run entirely in temporary directories; **the workspace `.logs/` is never touched**.
 
 The [stale-state recovery matrix](docs/testing-recovery.md) checks bridge repair,
