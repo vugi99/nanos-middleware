@@ -559,3 +559,21 @@ class ClientOutputCliTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as raised:
                 run_cli(["client", "output"])
         self.assertEqual(raised.exception.code, 1)
+
+
+class SteamCliTests(unittest.TestCase):
+    def test_status_dispatches_to_steam_control(self):
+        with patch("runner.steam_control.cli", return_value=0) as cli:
+            run_cli(["steam", "status"])
+        cli.assert_called_once_with("status", config_path=None)
+
+    def test_action_accepts_config_after_the_positional_action(self):
+        with patch("runner.steam_control.cli", return_value=0) as cli:
+            run_cli(["steam", "restart", "--config", "custom.json"])
+        cli.assert_called_once_with("restart", config_path="custom.json")
+
+    def test_refusal_exits_with_the_reported_code(self):
+        with patch("runner.steam_control.cli", return_value=2):
+            with self.assertRaises(SystemExit) as raised:
+                run_cli(["steam", "start"])
+        self.assertEqual(raised.exception.code, 2)

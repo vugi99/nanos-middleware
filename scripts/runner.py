@@ -18,6 +18,7 @@ Usage:
   python3 runner.py signals status
   python3 runner.py signals wait [--server-started] [--steam-connected] [--server-ready] [--client-connected [--count N]] [--client-disconnected] [--timeout S]
   python3 runner.py logs [--target server|client|all] [--lines 50] [--grep PATTERN]
+  python3 runner.py steam status|start|restart [--config PATH]   # native Windows only
 """
 
 import argparse
@@ -34,6 +35,7 @@ import read_logs
 import runtime
 import server
 import signals
+import steam_control
 import webui
 import window_capture
 import windows_host
@@ -532,6 +534,10 @@ def main(argv=None):
                                        help="Capture only the client area, without the native title bar and borders")
             action_parser.add_argument("--output", required=True, help="PNG file path")
 
+    steam_parser = subparsers.add_parser("steam", help="Operator Steam start/restart control (native Windows only)")
+    steam_parser.add_argument("steam_action", choices=["status", "start", "restart"], help="Steam action")
+    steam_parser.add_argument("--config", help="Middleware JSON config (default: <middleware>/Config.json)")
+
     args = parser.parse_args(_normalize_argv(argv))
     for name in ("file", "exe", "host_dir"):
         value = getattr(args, name, None)
@@ -550,6 +556,12 @@ def main(argv=None):
         client.client_context()
     except ValueError as exc:
         parser.error(str(exc))
+
+    if args.component == "steam":
+        exit_code = steam_control.cli(args.steam_action, config_path=args.config)
+        if exit_code:
+            sys.exit(exit_code)
+        return
 
     active_runtime = None
     if __name__ == "__main__":
