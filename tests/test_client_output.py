@@ -70,6 +70,24 @@ class ParserTests(unittest.TestCase):
         self.assertEqual([block["player"] for block in blocks], [2, 3])
         self.assertNotIn("Bob", blocks[0]["text"])
 
+    def test_stamped_forwarded_blocks_stop_at_engine_records(self):
+        text = "2026-10-10 11:40:07   S_ERR  [middleware] " + error_block(
+            6, "Voltaism", "trace"
+        )
+        text += "\n2026-10-10 11:40:08 INFO unrelated record\n"
+        entries = list(attribute_lines(text))
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["player"], 6)
+        self.assertNotIn("unrelated record", entries[0]["text"])
+
+    def test_unicode_bridge_bound_includes_trimmed_utf8_suffix(self):
+        for value in ("é" * 256, "€" * 170, "😀" * 127 + "a"):
+            with self.subTest(value=value):
+                self.assertIsNone(mark_truncation(value)[0])
+                entry = list(attribute_lines(result_line("a" * 32, 7, value)))[0]
+                self.assertIsNone(entry["truncated"])
+        self.assertFalse(mark_truncation("é" * 250)[0])
+
     def test_zero_padding_is_removed_and_reported(self):
         text, removed = strip_nul_padding("ClientLuaResult\x00 ok\x00")
         self.assertEqual(text, "ClientLuaResult ok")
@@ -161,6 +179,14 @@ class StoreTests(unittest.TestCase):
         self.assertFalse(
             self.store.page(record, max_bytes=512, head=True)["truncated_before"]
         )
+
+    def test_unicode_correlated_returns_keep_unknown_completeness(self):
+        for value in ("é" * 256, "€" * 170, "😀" * 127 + "a"):
+            record = self.retain("f" * 32, [1], output=value)
+            entry = record["entries"][1]
+            self.assertEqual(entry["retained_bytes"], len(value.encode("utf-8")))
+            self.assertIsNone(entry["truncated"])
+            self.assertEqual(entry["remainder"], "unknown")
 
     def test_per_entry_truncation_is_marked_only_on_affected_entries(self):
         record = self.store.retain_probe(
@@ -398,6 +424,23 @@ class StoreTests(unittest.TestCase):
         self.assertGreaterEqual(rotated["scan"]["rotations"], 1)
         with self.assertRaises(UnretainedArtifact):
             store.read(page["cursor"], 64)
+
+    def test_replacement_checkpoint_survives_refresh_and_append(self):
+        log = self.directory.parent / "server.log"
+        log.write_text(result_line("a" * 32, 1, "old") + "\n")
+        self.store.refresh_channel(run_id="run-a", source=log)
+        log.rename(log.with_suffix(".old"))
+        log.write_text(result_line("b" * 32, 2, "replacement") + "\n")
+        replaced = self.store.refresh_channel(run_id="run-a", source=log)
+        page = self.store.page(replaced, max_bytes=64, head=True)
+        again = self.store.refresh_channel(run_id="run-a", source=log)
+        self.assertEqual(again["generation"], replaced["generation"])
+        self.store.read(page["cursor"], 64)
+        with log.open("a") as stream:
+            stream.write(result_line("c" * 32, 3, "appended") + "\n")
+        appended = self.store.refresh_channel(run_id="run-a", source=log)
+        self.assertEqual(appended["generation"], replaced["generation"])
+        self.assertEqual([e["client"]["player"] for e in appended["entries"]], [2, 3])
 
     def test_foreign_session_resets_the_channel(self):
         log = self.directory.parent / "server.log"

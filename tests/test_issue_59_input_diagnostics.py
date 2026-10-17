@@ -255,6 +255,15 @@ class CallableProbeTests(unittest.TestCase):
 class EchoedSourceTests(unittest.TestCase):
     """The engine echo is the evidence for what the engine actually received."""
 
+    def test_table_keys_are_part_of_the_received_source(self):
+        source = 'local t = {\n["READY"] = true\n}\nreturn t'
+        output = (
+            "2026-10-17 00:44:04 SCRIPT [middleware] [lua_run] Executing: "
+            + source
+            + "\n2026-10-17 00:44:05 SCRIPT [middleware] [lua_run] Result: table: 0x1\n"
+        )
+        self.assertEqual(echoed_source(output), source)
+
     def test_multiline_echo_is_reassembled_until_the_next_log_record(self):
         output = (
             "2026-10-16 16:34:10  SCRIPT  [middleware] COMMAND_BEGIN aaaa lua_run\n"
