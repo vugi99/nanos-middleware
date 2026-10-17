@@ -889,6 +889,9 @@ def _scan_source(scan, source):
     window = _read_window(path, overlap)
     owned = _window_key(None if window is None else window[:overlap])
     replaced = bool(scan.get("window") and overlap and owned != scan["window"])
+    # The digest recorded after this scan must describe the bytes that will exist
+    # then, otherwise the next scan would have nothing to compare against.
+    follow = min(offset + 1, stat.st_size)
     if (
         scan.get("inode") not in (None, stat.st_ino)
         or stat.st_size < offset
@@ -900,7 +903,7 @@ def _scan_source(scan, source):
         scan.update(
             inode=stat.st_ino,
             scanned_bytes=scanned,
-            window=owned,
+            window=_window_key(_read_window(path, follow)),
             size=stat.st_size,
             offset=offset,
             truncated_scan=False,
@@ -923,11 +926,13 @@ def _scan_source(scan, source):
         scan.update(
             inode=stat.st_ino,
             scanned_bytes=scanned,
-            window=owned,
+            window=_window_key(_read_window(path, follow)),
             size=stat.st_size,
             offset=offset,
         )
         return "", scan, rotated
+    scanned_after = int(scan.get("scanned_bytes") or 0) + len(data[: newline + 1])
+    follow = min(scanned_after, WINDOW_BYTES, stat.st_size)
     complete = data[: newline + 1]
     # NUL padding is counted here and removed per attributed record, so a
     # padded record is marked incomplete instead of silently presented.
@@ -935,7 +940,7 @@ def _scan_source(scan, source):
     text = complete.decode("utf-8", errors="replace")
     scan.update(
         inode=stat.st_ino,
-        window=owned,
+        window=_window_key(_read_window(path, follow)),
         size=stat.st_size,
         offset=offset + newline + 1,
         scanned_bytes=int(scan.get("scanned_bytes") or 0) + len(complete),
