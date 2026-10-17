@@ -151,10 +151,11 @@ class StoreTests(unittest.TestCase):
             page = self.store.read(page["cursor"], 512)[1]
         retained = "".join(pages)
         expected = "command output\n" + "x" * 4000 + "\n"
-        # Paging must reproduce what was received; normalise CRLF so the assertion
-        # describes the capture rather than the host's newline convention, and keep
-        # the payload intact so a truncated page cannot pass.
+        # Paging must reproduce what was received. The comparison normalises CRLF and
+        # the length check accounts for exactly those two extra characters, so a
+        # platform newline convention is neither required nor able to hide truncation.
         self.assertEqual(retained.replace("\r\n", "\n"), expected)
+        self.assertEqual(len(retained), len(expected) + retained.count("\r\n") * 2)
         self.assertIn("x" * 4000, retained)
         self.assertFalse(
             self.store.page(record, max_bytes=512, head=True)["truncated_before"]
