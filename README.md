@@ -1023,28 +1023,12 @@ contract while allowing larger probe logic to execute reliably. The scope,
 chunk-versus-returned-function contract, supported staging paths and the File API
 limits are documented under [the probe recipe](#return-and-print-recipe-for-loaded-file-chunks).
 
-#### Local limits and truncation are never reported as Lua syntax errors
+#### Local limits and truncation diagnostics
 
-A long snippet that was cut to fit, or a payload that lost bytes in transport,
-used to surface as a bare `unfinished string near <eof>`, which reads like bad
-Lua. Both are now diagnosed explicitly.
+Input rejections are diagnosed explicitly before dispatch rather than surfacing as engine syntax errors:
 
-A local limit rejection names the received size, the limit, the cut position and
-a bounded redacted excerpt, and states that nothing was dispatched:
-
-```
-InputValidationError: Middleware diagnostic arguments exceed 8192 bytes: received
-9216 bytes across 1 argument(s), limit 8192 UTF-8 bytes. The request was rejected
-locally and was never dispatched, so an engine syntax error such as 'unfinished
-string near <eof>' cannot be caused by this call; if a longer script was reduced
-to fit, it was cut mid-construct. Cut point: line 214 column 7 (byte 8192 of 9216).
-Excerpt: ... Stage the probe in a package file and run a short scoped loader
-instead: lua_run return Package.Require("Server/Probe.lua") [...].
-```
-
-The encoded-request rejection reports the encoded byte length, the hex-character
-count against the 18,000 limit and the submitted source size, and never invents a
-source cut position (JSON escaping, not the source, grows that payload).
+- **Local argument limit overflow:** Names the received byte count, limit (8192 UTF-8 bytes), cut position, and a bounded redacted excerpt, confirming the request was rejected locally and never dispatched.
+- **Encoded request limit overflow:** Reports encoded byte length, hex-character count against the 18,000 limit, and submitted source size.
 
 A parse rejection returned by the game runtime carries `report["input_diagnostic"]`
 (and the same block at the top level of the result) with the diagnosis, the byte
