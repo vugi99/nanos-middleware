@@ -266,8 +266,12 @@ class StoreTests(unittest.TestCase):
         log.unlink()
         log.write_text(error_block(6, "Mallory", "two") + "\n", encoding="utf-8")
         channel = self.store.refresh_channel(run_id="run-a", source=log)
+        # A replaced log is a new source generation: it is rescanned from the start
+        # and the entries that described the replaced bytes are not carried over, so
+        # two sources are never mixed in one channel.
         self.assertEqual(channel["scan"]["rotations"], 1)
-        self.assertEqual([e["client"]["player"] for e in channel["entries"]], [5, 6])
+        self.assertEqual(channel["generation"], 2)
+        self.assertEqual([e["client"]["player"] for e in channel["entries"]], [6])
 
     def test_inaccessible_source_is_reported_and_never_scanned_as_empty(self):
         log = self.directory.parent / "server.log"

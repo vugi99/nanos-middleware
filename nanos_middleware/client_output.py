@@ -532,10 +532,11 @@ class ClientOutputStore:
             scan["source"] = str(source) if source else None
             text, scan, rotated = _scan_source(scan, source)
             if rotated:
-                # A rotated log is a new source: its records are scanned from
-                # the start, and bytes that disappeared with the old file are
-                # not claimed as captured.
-                scan["rotations"] += 1
+                # A replaced log is a new source generation: it is scanned from the
+                # start, the entries that described the replaced bytes are dropped so
+                # two sources are never mixed, and the cursor of the old artifact is
+                # refused because the bytes it described are gone.
+                scan = self._rotate_channel(channel)
             entries = list(channel.get("entries") or [])
             try:
                 size = self._artifact_path(channel["artifact"]).stat().st_size
@@ -850,11 +851,11 @@ def _read_prefix(path, length=PREFIX_BYTES):
         with path.open("rb") as file:
             data = file.read(length)
     except OSError:
-        return None
+        return None, 0
     if not data:
-        return ""
-    # Hex text so the recorded scan state stays JSON-serializable.
-    return hashlib.sha256(data).hexdigest()
+        return "", 0
+    # The digest is hex text so the recorded scan state stays JSON-serializable.
+    return hashlib.sha256(data).hexdigest(), len(data)
 
 
 def _scan_source(scan, source):
@@ -870,18 +871,20 @@ def _scan_source(scan, source):
         return "", scan, False
     rotated = False
     offset = int(scan.get("offset") or 0)
-    # A replaced log usually gets a new inode or shrinks below the recorded offset.
-    # A small temporary filesystem can reuse the inode and grow the replacement, so
-    # the digested prefix of the previously scanned bytes is the tie-breaker: an
-    # append leaves it untouched, a replacement changes it.
-    prefix = _read_prefix(path)
+    # A replaced log can hide behind a reused inode, so the file's opening bytes are
+    # the tie-breaker. Only the already-present window is compared: appending leaves
+    # those bytes untouched, while a replacement rewrites them. Growth that keeps the
+    # old bytes is an append, and a file shorter than the window cannot be one.
+    prefix, prefix_bytes = _read_prefix(path)
     previous_prefix = scan.get("prefix")
-    previous_size = scan.get("size")
-    same_prefix = previous_prefix is None or prefix is None or previous_prefix == prefix
-    # An append keeps the prefix and only grows; a replacement can keep the size and
-    # only move the prefix. Requiring both to match separates the two cases even
-    # when a reused inode hides the replacement.
-    replaced = not same_prefix and previous_size == stat.st_size
+    previous_window = int(scan.get("prefix_bytes") or 0)
+    window = min(previous_window, max(0, stat.st_size - 1))
+    replaced = (
+        previous_prefix is not None
+        and prefix is not None
+        and window > 0
+        and prefix[:window] != previous_prefix[:window]
+    )
     if (
         scan.get("inode") not in (None, stat.st_ino)
         or stat.st_size < offset
@@ -893,6 +896,7 @@ def _scan_source(scan, source):
         scan.update(
             inode=stat.st_ino,
             prefix=prefix,
+            prefix_bytes=window,
             size=stat.st_size,
             offset=offset,
             truncated_scan=False,
@@ -912,7 +916,13 @@ def _scan_source(scan, source):
     newline = data.rfind(b"\n")
     if newline < 0:
         # A partial line is left for the next scan rather than parsed early.
-        scan.update(inode=stat.st_ino, prefix=prefix, size=stat.st_size, offset=offset)
+        scan.update(
+            inode=stat.st_ino,
+            prefix=prefix,
+            prefix_bytes=window,
+            size=stat.st_size,
+            offset=offset,
+        )
         return "", scan, rotated
     complete = data[: newline + 1]
     # NUL padding is counted here and removed per attributed record, so a
@@ -922,6 +932,7 @@ def _scan_source(scan, source):
     scan.update(
         inode=stat.st_ino,
         prefix=prefix,
+        prefix_bytes=window,
         size=stat.st_size,
         offset=offset + newline + 1,
         scanned_bytes=int(scan.get("scanned_bytes") or 0) + len(complete),
