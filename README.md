@@ -82,6 +82,12 @@ python3 nanos-middleware/scripts/runner.py client stop --wait-disconnected --wai
 python3 nanos-middleware/scripts/runner.py client cache-clear --package <package_name>   # force re-download of one package
 python3 nanos-middleware/scripts/runner.py client cache-clear --all                       # wipe the whole client cache
 
+# Operator Steam control (native Windows only; refuses with unsupported_platform elsewhere)
+python3 nanos-middleware/scripts/runner.py steam status
+python3 nanos-middleware/scripts/runner.py steam start
+python3 nanos-middleware/scripts/runner.py steam restart
+python3 nanos-middleware/scripts/runner.py steam restart --config PATH
+
 # Deterministic runtime signals (replace arbitrary sleep/wait times)
 python3 nanos-middleware/scripts/runner.py signals status
 python3 nanos-middleware/scripts/runner.py signals wait --server-ready --timeout 120
@@ -798,10 +804,22 @@ pending-ticket state), reuse an already connected client for further work when o
 exists, then clear the block and let the next launch probe again:
 
 ```bash
+# Run steam control on the native Windows host that runs Steam. It deliberately
+# refuses from WSL/Linux with unsupported_platform.
+python3 scripts/runner.py steam status
+python3 scripts/runner.py steam restart
 python3 scripts/runner.py client launch-status
 python3 scripts/runner.py client reset-launch-failure --reason "restarted Steam"
 python3 scripts/runner.py client start --count 1
 ```
+
+`steam start` launches Steam when it is not running; `steam restart` closes only
+identity-verified Steam PIDs, confirms they are gone, and launches Steam again.
+Both mutating commands share a persisted cooldown with a hard 120 second floor,
+so a refused call reports the remaining seconds instead of allowing a churn
+loop. Configuration, receipts, the exact orchestrator recipe and the manual
+native Windows verification gate are documented in
+[docs/steam-control.md](docs/steam-control.md).
 
 `Runtime.client_launch_failure(reprobe=True)` and
 `Runtime.reset_client_launch_failure(reason=...)` provide the same report and

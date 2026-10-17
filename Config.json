@@ -1,0 +1,20 @@
+{
+  "steam_control": {
+    "allowed_commands": [
+      "start",
+      "restart"
+    ],
+    "executable_paths": [
+      "C:\\Program Files (x86)\\Steam\\steam.exe"
+    ],
+    "candidate_paths": [
+      "C:\\Program Files\\Steam\\steam.exe"
+    ],
+    "process_names": [
+      "steam.exe"
+    ],
+    "restart_cooldown_seconds": 120,
+    "graceful_shutdown_timeout_seconds": 20,
+    "state_file": ".logs/steam_control_state.json"
+  }
+}

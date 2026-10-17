@@ -28,7 +28,7 @@ Run the same checks as `.github/workflows/ruff.yml` from this repository root. C
 ```bash
 python3 -m pip install ruff==0.16.9
 ruff check --output-format=github .
-ruff format --check nanos_middleware tests scripts/standalone.py
+ruff format --check nanos_middleware tests scripts/standalone.py scripts/steam_control.py
 ```
 
 `pyproject.toml` sets the Python target to 3.11 and enables Ruff's E, F, and I rules, with E501 disabled. Follow its import ordering, including the test `support` bootstrap. Lint and formatting are separate checks; passing `ruff check` does not establish that formatting passes.
