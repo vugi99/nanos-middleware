@@ -411,7 +411,10 @@ session channel of bridge echoes and refreshes it incrementally, so a line that
 arrives after the command completed is still observed. Probes are retained for
 the most recent 32 requests per context and the channel artifact rotates at 4 MiB;
 a cursor whose artifact was pruned or rotated is refused rather than served from
-another session. Absence of forwarded lines is reported as `not_observed`, which
+another session. The channel also starts a new generation when the owned server log
+is **replaced** rather than appended to -- a replacement can reuse the inode, so the
+previously scanned bytes are compared as well -- and entries describing the replaced
+bytes are dropped rather than carried into the new generation. Absence of forwarded lines is reported as `not_observed`, which
 is not proof that a client produced no output -- a disabled bridge and Unreal's
 buffered client writes look identical.
 
