@@ -295,6 +295,26 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(channel["generation"], 2)
         self.assertEqual([e["client"]["player"] for e in channel["entries"]], [6])
 
+    def test_replacement_is_detected_by_the_scan_helper_itself(self):
+        """The detection rule must fire before any store-level bookkeeping."""
+        log = self.directory.parent / "probe.log"
+        scan = {}
+        log.write_text("first scan line\n", encoding="utf-8")
+        text, scan, rotated = nanos_middleware.client_output._scan_source(dict(scan), log)
+        self.assertFalse(rotated)
+        self.assertIn("first scan line", text)
+        recorded = dict(scan)
+        log.unlink()
+        log.write_text("a clearly different replacement line\n", encoding="utf-8")
+        text, scan, rotated = nanos_middleware.client_output._scan_source(
+            dict(recorded), log
+        )
+        self.assertTrue(
+            rotated,
+            "recorded=" + repr(recorded) + " size=" + str(log.stat().st_size),
+        )
+        self.assertIn("replacement", text)
+
     def test_inaccessible_source_is_reported_and_never_scanned_as_empty(self):
         log = self.directory.parent / "server.log"
         log.write_text(error_block(5, "Eve", "one") + "\n", encoding="utf-8")
