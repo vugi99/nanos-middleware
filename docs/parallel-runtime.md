@@ -263,68 +263,28 @@ Native host monitoring supplies crash/modal/Steam diagnostics and protects clien
 
 `Runtime.execute_report(command, wait_for=None, timeout=30)` sends middleware diagnostics with unique IDs and awaits their exact completion signal. It returns failed Lua results as failed reports and raises on a missing completion/transport timeout. Native engine commands return `sent`, or `observed` following the requested fresh log wait. Loading the Lua `middleware` package is sufficient; agent-tools is a legacy API shim.
 
-Diagnostic arguments are bounded to 8192 UTF-8 bytes total, and the encoded JSON transport request is bounded to 9000 bytes (18,000 hex characters). Exceeding these limits raises `InputValidationError` locally before console dispatch, naming the received byte length, the limit, the cut position and a bounded redacted excerpt; the message states that nothing was dispatched, so a Lua syntax error such as `unfinished string near <eof>` can never be attributed to that call. This local validation rejection is distinct from game runtime failures. For larger Lua probes or extensive data fixtures, stage the probe in a package source file (e.g. `Packages/<pkg>/Server/Probe.lua`) and execute a short loader: `runtime.execute_report('lua_run return Package.Require("Server/Probe.lua")', package="<pkg>")`.
+Diagnostic arguments are bounded to 8192 UTF-8 bytes total, and the encoded JSON transport request is bounded to 9000 bytes (18,000 hex characters). Exceeding these limits raises `InputValidationError` locally before console dispatch. For larger probes, stage the script in a package source file (e.g. `Packages/<pkg>/Server/Probe.lua`) and execute a short loader: `runtime.execute_report('lua_run return Package.Require("Server/Probe.lua")', package="<pkg>")`.
 
-A parse rejection returned by the engine carries `report["input_diagnostic"]` (mirrored at the top level of the result) with `code` (`LUA_INPUT_TRUNCATED` or `LUA_SYNTAX_ERROR`), `truncated`, `received_bytes`, `submitted_bytes`, `limit`, `location`, `source_line`, `excerpt`, `artifact` and a one-line `message`. Truncation is claimed only from evidence: the parser stopping at `<eof>`, or an engine echo shorter than the submitted source (the byte counts then prove the transport cut). Excerpts are bounded and secret-redacted. A completed probe whose evaluated value is a callable carries `incomplete: true` and `probe` (`executed: false`, `PROBE_RETURNED_CALLABLE`, artifact pointer) because `Package.LoadFile(path)` only compiles a file and a file returning a function needs a second call; the correlated `ok`/`status` verdict stays the engine's.
+Engine parse rejections return `report["input_diagnostic"]` (mirrored at top-level) containing `code` (`LUA_INPUT_TRUNCATED` or `LUA_SYNTAX_ERROR`), `truncated`, `received_bytes`, `submitted_bytes`, `limit`, `location`, `source_line`, `excerpt`, `artifact`, and `message`. Probes evaluating to callables carry `incomplete: true` and `probe` (`executed: false`, `PROBE_RETURNED_CALLABLE`, artifact pointer).
 
 Failed middleware diagnostics return `status="failed"` and the complete correlated
 report in `result["report"]`. Its `code` field preserves stable failure codes such
-as `LUA_COMPILE_ERROR` (invalid Lua source) and `LUA_RUNTIME_ERROR` (an error during
-evaluation), alongside the report's error details. A failed terminal report
-returns immediately, without waiting for an optional `wait_for` success marker
-or its `required_outcome`. Callers can use `report.code` to distinguish failures
-without parsing human-readable error text.
+as `LUA_COMPILE_ERROR` and `LUA_RUNTIME_ERROR`. A failed terminal report returns
+immediately without waiting for an optional `wait_for` success marker.
 
 When using `required_outcome`, the matched line must have a structured outcome
-field. Two order-independent forms are accepted: the attribute form
-`outcome=TOKEN` (such as `PTEST_SESSION_FINISH id=<id> selector=<pkg>
-outcome=complete`) and the JSON form `"outcome":"TOKEN"` (such as a Collider
-`COLLIDER_FOCUSED_RESULT` payload). JSON key order is never part of the
-contract, so wait for the marker name plus the required outcome instead of a
-fragment that assumes a payload order. If `required_outcome` is requested for an
-unstructured summary marker (such as a focused `collider testfile` summary with
-no outcome field in either form), the wait fails with a `TERMINAL_OUTCOME` error
-explaining that the matched marker has no outcome field. Callers running focused
-testfiles or testdirs must wait for their summary without `required_outcome`.
+field (`outcome=TOKEN` or `"outcome":"TOKEN"`). Unstructured summary markers (such
+as focused `collider testfile` runs) must be awaited without `required_outcome`.
 
 `Runtime.preflight_clients(policy=...)` returns and persists selected server/client installations and exact engine build comparison evidence. Managed callers use `reject_unknown`; standalone contexts default to `allow_unknown`. Metadata detection uses engine-specific binary literals, never arbitrary version strings or Unreal file product versions. Unknown layouts remain unknown; no automatic updates occur. Checks are repeated before client launch and changed running server installation identities require an owned restart. Windows bridge hosts expose the read-only `runtime_installation` action for their configured client installation.
 
 ### Command waits and failure evidence
 
-Pattern waits with a command cursor inspect only output after the helper's actual
-stdin-dispatch checkpoint. The daemon captures that checkpoint before writing the
-console command, so the command's own console echo is inside the window by design
-and is filtered rather than scanned: `CONSOLE:`, `Executing:`,
-`[client_lua_run] Executing local client code:` and `[echo]` frames, their
-relayed client form (`[clogs-bridge] ... Scripting [<player>] ...`) and the
-unstamped continuation lines of a multiline `Executing:` payload are excluded.
-Completion frames (`COMMAND_END <id> {...}`), which embed the echoed source in
-their payload, never satisfy an ordinary marker wait and are eligible only for a
-pattern that pins that request's id.
+Pattern waits with a command cursor inspect output after the dispatch checkpoint. Command console echoes (`CONSOLE:`, `Executing:`, `[client_lua_run] Executing local client code:`, `[echo]`, relayed client frames, and unstamped multiline continuation lines) and completion frames (`COMMAND_END <id> {...}`) are excluded from ordinary marker waits.
 
-Matching is a **case-insensitive literal substring, not a regular expression**.
-A marker that disagrees with the emitted text (a missing `side=`, an assumed JSON
-key order, or a typo) therefore consumes the full timeout even though the probe
-finished. Successful waits return `matched_line`, `matched_line_index`,
-`matched_line_count`, `scanned_lines`, `excluded_echo_lines`, `wait_semantics`,
-`wait_window`, `checkpoint` and `run_id`, including when no `required_outcome`
-was requested. Native and Lua `execute_report(..., wait_for=...)` results expose
-this receipt as `wait` and the protocol frame as `completion` (matched line,
-`checkpoint`, `run_id`). `wait_window` is `post-dispatch` with a cursor and
-`retained-history` without one; an unanchored wait can match an older marker, so
-always pass the cursor returned by the dispatch. Use a fresh PTest caller ID for
-each invocation even when the summary is identical.
+Matching is a **case-insensitive literal substring, not a regex**. Successful waits return `matched_line`, `matched_line_index`, `matched_line_count`, `scanned_lines`, `excluded_echo_lines`, `wait_semantics`, `wait_window` (`post-dispatch` with cursor, `retained-history` without), `checkpoint` and `run_id`. `execute_report` also returns `completion` with the matched `COMMAND_END` frame.
 
-A command-era `Usage:`, `Unknown command:` or `Command not found:` response fails
-the wait with `CONSOLE_COMMAND_REJECTED`. Running PTest suites can intentionally
-exercise invalid input, so their nested usage lines are not terminal rejections.
-Wait failures retain their existing exception classes and include
-`command_context` in the exception and its message: the original checkpoint,
-server `run_id`, complete `log_path`, at most 64 KiB of current-command output,
-the awaited `pattern`, its `wait_semantics` and `hint`, and up to five
-`closest_lines` ranked by shared tokens so the near miss is visible without
-extending the timeout. `truncated_before` identifies an omitted prefix. These
-diagnostics remain visible when the manager serializes the exception message.
+Command rejection (`Usage:`, `Unknown command:`, `Command not found:`) fails the wait with `CONSOLE_COMMAND_REJECTED`. Wait failures include `command_context` (checkpoint, server `run_id`, `log_path`, up to 64 KiB current output, awaited `pattern`, `wait_semantics`, `hint`, `closest_lines`, and `truncated_before`).
 
 For complete long-run capture, start `read_log_page` from the command's cursor
 and follow its returned cursor while `has_more` is true. Without a cursor the

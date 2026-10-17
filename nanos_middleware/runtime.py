@@ -1558,37 +1558,20 @@ class Runtime:
     ):
         """Await a nonce-bound diagnostic result; native dispatch is separately labelled.
 
-        The completion contract is the protocol frame `COMMAND_END <request id> `,
-        never a JSON key order and never a source echo: the id is generated per
-        request, the payload is validated by its `id`/`command`/`ok`/`status`
-        fields, and `result["completion"]` returns the matched frame with its
-        checkpoint and `run_id`. `wait_for` is a case-insensitive literal
-        substring match evaluated only after a successful report, so a failed
-        report returns immediately instead of matching its own echoed source.
-        Optional `required_outcome` accepts a structured `outcome=TOKEN` field or
-        a JSON `"outcome":"TOKEN"` field, both independent of key order.
+        Matches the protocol frame `COMMAND_END <request id>`, excluding command
+        echoes. `wait_for` is a case-insensitive literal substring match evaluated
+        after a successful report. Optional `required_outcome` accepts structured
+        `outcome=TOKEN` or JSON `"outcome":"TOKEN"` fields.
 
-        Diagnostic argument bytes are capped at 8192 UTF-8 bytes and encoded
-        requests are capped at 9000 bytes (18,000 hex characters). Violations raise
-        InputValidationError locally before dispatch, naming the received byte
-        length, the limit, the cut position and a bounded redacted excerpt, so a
-        local truncation rejection is never mistaken for an engine syntax error
-        such as `unfinished string near <eof>`. For larger probes exceeding
-        transport bounds, stage the script in a package source file
-        (e.g. Packages/<pkg>/Server/Probe.lua) and execute it via a short scoped
-        call: Package.Require("Server/Probe.lua").
+        Enforces transport bounds (8192 UTF-8 bytes for arguments, 9000 bytes /
+        18,000 hex characters for encoded requests) locally before dispatch,
+        raising InputValidationError on overflow. For larger probes, stage them
+        in a package source file and execute via Package.Require.
 
-        A rejected report additionally carries `report["input_diagnostic"]`
-        (code, truncated, received/submitted bytes, limit, location, source line,
-        excerpt, artifact and an actionable message): `<eof>` parse positions and
-        an engine echo shorter than the submitted source are reported as
-        truncation, and a plain syntax error keeps its engine line number. A
-        completed report whose evaluated value is a callable carries
-        `report["probe"]` with `executed` false and `report["incomplete"]` true:
-        `Package.LoadFile(path)` only compiles a file, so the chunk (and a
-        function the file itself returns) must still be called. The correlated
-        `ok`/`status` verdict stays the engine's; `incomplete` is the
-        middleware's verdict that the probe body did not run.
+        Rejected reports carry `report["input_diagnostic"]` (code, truncation
+        flags, byte counts, location, redacted excerpt, actionable message). Probes
+        evaluating to callables carry `report["probe"]` with executed=False and
+        `report["incomplete"]=True`.
         """
         from .commands import (
             DIAGNOSTIC_HEX_LIMIT,
