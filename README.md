@@ -177,6 +177,98 @@ python3 scripts/runner.py client output --cursor '<cursor from the previous page
 
 If a measurement is larger than the bridge bound, write it from Lua to a file inside the package/staging directory and return the path plus a short summary; the full text is then read from that file instead of being cut in transport.
 
+##### Execution scope of a loaded probe
+
+The probe runs wherever the evaluation command runs, and the scope decides what the chunk can see:
+
+| Command | Evaluates on | Environment |
+| --- | --- | --- |
+| `lua_run <source>` | Server | The middleware console environment (`_ENV`), **not** any package's exported globals |
+| `lua_run --package <pkg> <source>` | Server | The target package's environment export (`_<pkg>_ENV`); package-relative `Package.Require`/`Package.LoadFile` resolve against that package |
+| `client_lua_run [id\|all] <source>` | Client(s) | The client's own environment; only `Client/` and `Shared/` files were downloaded there |
+
+A plain `lua_run` that reads `_G["_<pkg>_ENV"]` therefore returns `nil` even for a loaded package: that is the evaluation scope, not a missing package. Ask for package scope explicitly with `--package <pkg>` (or the `package=` argument of `Runtime.execute_report`) before concluding that a package export is absent. Existing package imports keep their cache; only this chunk's direct `Package` calls are scoped.
+
+##### Chunk versus returned function
+
+`Package.LoadFile(path)` **compiles** the file and returns the chunk function; it does not run the body and never returns the file's value. `Package.Require(path)` runs the file and returns the file's own return values (cached after the first call). A file that returns a function needs a second call:
+
+```lua
+-- File body runs once, the value is the file's return value (cached).
+return Package.Require("Server/Probe.lua")
+
+-- LoadFile returns the compiled chunk: call it to run the body.
+return Package.LoadFile("Server/Probe.lua")()
+
+-- A file ending in `return function() ... end` returns a second callable.
+return Package.LoadFile("Server/Probe.lua")()(arg)
+```
+
+A probe whose evaluated value is a callable is **not** a completed probe: either the chunk was never called, or the function the file returned was never invoked. The middleware reports that case explicitly instead of returning a silent success:
+
+```json
+{
+  "status": "completed",
+  "incomplete": true,
+  "probe": {
+    "code": "PROBE_RETURNED_CALLABLE",
+    "executed": false,
+    "callable": "function: 0x63f838e8eb20",
+    "artifact": "Packages/<pkg>/Server/Probe.lua",
+    "message": "The probe evaluated to a callable (...) instead of a result: Package.LoadFile(path) compiles the file and returns its chunk, so the chunk was never run. ..."
+  }
+}
+```
+
+The correlated engine verdict (`ok`/`status`) is preserved verbatim beside it: `incomplete: true` is the middleware's verdict that the probe body did not run, and the CLI prints the same warning on stderr as `[probe] ...`. Both are reported rather than rewritten because returning a chunk is also how a compile-only probe is written (`return Package.LoadFile(path)` inside `pcall`); the flag states what happened, not what the probe intended.
+
+##### Supported staging paths
+
+| Probe side | Staged path | Notes |
+| --- | --- | --- |
+| Server | `Packages/<pkg>/Server/Probe.lua` | Server-only source never leaves the server |
+| Client | `Packages/<pkg>/Client/Probe.lua` | Only `Client/` and `Shared/` files are downloaded to clients |
+| Both | `Packages/<pkg>/Shared/Probe.lua` | Shared source is available on both sides |
+
+`.lua` is the only loadable extension. Run `package reload all` after adding or editing a staged file and wait for client readiness again before a client probe: a connected client keeps its cached copy of a package until a reload.
+
+##### Checked loading under package scope
+
+Under `--package <pkg>` the middleware replaces the `Package` table of the evaluated chunk with a checked wrapper, so the staged path is verified instead of silently loading nothing:
+
+- Package-relative candidates are resolved in order (`<pkg>/Server/<path>`, `<pkg>/Shared/<path>`, `<pkg>/<path>`, then the path as given), so a probe may pass `"Server/Probe.lua"` for a package file.
+- A missing file raises with the searcher list; an engine build that returns its C loader after logging a compile failure is converted into `LUA_COMPILE_ERROR` with `Required Lua file could not compile: <path>` instead of a stub function.
+- `Package.Require(<path>.lua)` runs the same check first and then defers to the cached require, so a broken staged file is reported even when a previous probe already imported it.
+
+The wrapper is installed only for the chunk under evaluation, so wrap an existence probe in `pcall`; outside package scope the engine's own `Package.LoadFile` can still return a stub for a file that failed to compile. A rejected staged file is reported through the same `input_diagnostic` block, with the file named as the `artifact` pointer.
+
+##### Writing probe data with the Lua File API
+
+The `File` class is an **instance** API. There is no static `File.Read` and no static `File.Write`; both are instance methods reached through a constructed object, and the documented constructor signature is `File(file_path, truncate)`:
+
+```lua
+-- Server: read a whitelisted data file shipped inside a package.
+local file = File("Packages/<pkg>/Server/data.json", false)
+if file:IsGood() then
+    local text = file:Read()
+    file:Close()
+end
+
+-- Client: write a report. Client writes are allowed only inside Packages/.transient/.
+local report = File("Probe/report.json", true)
+report:Write(JSON.stringify({ passes = 1 }))
+report:Flush()
+report:Close()
+```
+
+`Read`, `Write`, `ReadLine`, `ReadJSON`, `IsGood`, `IsBad`, `IsEOF`, `HasFailed`, `Size`, `Tell`, `Seek`, `Skip`, `Flush` and `Close` are instance methods; `File.Exists`, `File.GetFiles`, `File.GetDirectories`, `File.CreateDirectory`, `File.Remove`, `File.Rename`, `File.IsDirectory`, `File.IsRegularFile`, `File.GetFullPath` and `File.Time` are the static helpers. Only these extensions can be accessed at all, for reads and writes alike:
+
+```
+.txt .dat .json .toml .xml .csv .log .png .jpg .jpeg .webp .webm .mp3 .wav .ogg .mp4
+```
+
+`.lua` and `.md` are **not** whitelisted, so a probe cannot read its own source or a Markdown file through `File`; a documentation link check belongs in a workspace Python script. The server can reach any path inside the server folder except `Config.toml`; clients read from their cached `Packages/` tree and write only inside `Packages/.transient/`. `io.*`/`os.*` file helpers stay disabled unless the server was started with `--enable_unsafe_libs`.
+
 The server uses the Playtest App ID by default. To start it with the normal game App ID, pass the server option through `--extra-args`:
 
 ```bash
@@ -893,10 +985,14 @@ Middleware diagnostic commands (`lua_run`, `client_lua_run`, `eval`) enforce
 strict transport size bounds:
 - **Diagnostic argument limit:** The total UTF-8 byte length across evaluated
   command arguments cannot exceed **8192 bytes**. Exceeding this limit raises
-  `InputValidationError: Middleware diagnostic arguments exceed 8192 bytes`.
+  `InputValidationError: Middleware diagnostic arguments exceed 8192 bytes`,
+  extended with the received byte count, the cut position and a redacted excerpt
+  (see [below](#local-limits-and-truncation-are-never-reported-as-lua-syntax-errors)).
 - **Encoded request limit:** The hex-encoded JSON request cannot exceed
   **18,000 hex characters (9000 bytes)**. Exceeding this limit raises
-  `InputValidationError: Encoded middleware diagnostic exceeds 9000 bytes`.
+  `InputValidationError: Encoded middleware diagnostic exceeds 9000 bytes`,
+  extended with the encoded byte length, the hex-character count and the
+  submitted source size.
 
 These bounds are deliberate transport contracts to prevent IPC buffer exhaustion
 and unbounded console payloads; do not attempt to increase them to fit large
@@ -923,7 +1019,58 @@ result = runtime.execute_report(
 ```
 
 This pattern preserves authentication, package scoping, and the bounded transport
-contract while allowing larger probe logic to execute reliably.
+contract while allowing larger probe logic to execute reliably. The scope,
+chunk-versus-returned-function contract, supported staging paths and the File API
+limits are documented under [the probe recipe](#return-and-print-recipe-for-loaded-file-chunks).
+
+#### Local limits and truncation are never reported as Lua syntax errors
+
+A long snippet that was cut to fit, or a payload that lost bytes in transport,
+used to surface as a bare `unfinished string near <eof>`, which reads like bad
+Lua. Both are now diagnosed explicitly.
+
+A local limit rejection names the received size, the limit, the cut position and
+a bounded redacted excerpt, and states that nothing was dispatched:
+
+```
+InputValidationError: Middleware diagnostic arguments exceed 8192 bytes: received
+9216 bytes across 1 argument(s), limit 8192 UTF-8 bytes. The request was rejected
+locally and was never dispatched, so an engine syntax error such as 'unfinished
+string near <eof>' cannot be caused by this call; if a longer script was reduced
+to fit, it was cut mid-construct. Cut point: line 214 column 7 (byte 8192 of 9216).
+Excerpt: ... Stage the probe in a package file and run a short scoped loader
+instead: lua_run return Package.Require("Server/Probe.lua") [...].
+```
+
+The encoded-request rejection reports the encoded byte length, the hex-character
+count against the 18,000 limit and the submitted source size, and never invents a
+source cut position (JSON escaping, not the source, grows that payload).
+
+A parse rejection returned by the game runtime carries `report["input_diagnostic"]`
+(and the same block at the top level of the result) with the diagnosis, the byte
+counts, the parser location and a source pointer:
+
+| Field | Meaning |
+| --- | --- |
+| `code` | `LUA_INPUT_TRUNCATED` or `LUA_SYNTAX_ERROR` |
+| `truncated` | `true` when the parser stopped at `<eof>` or the engine echoed fewer bytes than were submitted |
+| `received_bytes` / `submitted_bytes` | Bytes the engine echoed back / bytes this process submitted |
+| `limit` | The 8192-byte diagnostic argument bound |
+| `location` | `{"chunk": "lua_run", "line": 3}` when the engine named one |
+| `source_line` | The bounded, redacted text of that line |
+| `excerpt` | Bounded, redacted head and tail of the submitted source |
+| `artifact` | `Packages/<pkg>/...` pointer when the probe loads a staged file |
+| `message` | One-line actionable sentence, also printed by the CLI as `[input diagnostic] ...` |
+
+`truncated: true` is only claimed from evidence: the engine parser reporting
+`<eof>`, or an engine echo shorter than the submitted source. The raw parser text
+is preserved in `engine_error` as evidence; the operator-facing `message` never
+reduces to it. Excerpts always pass through the same secret redaction as client
+launch diagnostics, so a quoted source line cannot leak a credential.
+
+The `_wait` fail-fast compile path (`LUA_COMPILE_ERROR (observed after command)`)
+appends the same diagnosis, so a command whose correlated report never arrives is
+still diagnosed as truncation with the byte count the engine echoed.
 
 ### Required agent live verification
 

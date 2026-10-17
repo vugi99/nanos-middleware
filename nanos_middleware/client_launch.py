@@ -23,6 +23,11 @@ import os
 import re
 from pathlib import Path
 
+# Redaction lives in its own module because bounded diagnostic excerpts elsewhere
+# (compile/limit rejections) must quote user input under the same rule. Both names
+# stay importable from this module for existing callers.
+from .redaction import SECRET_RE, redact_secrets  # noqa: F401
+
 # Structured codes follow the runtime convention (UPPER_SNAKE); the issue's
 # operator-facing reason token is exposed alongside it.
 LAUNCH_FAILURE_CODE = "CLIENT_STEAM_AUTH_EXHAUSTED"
@@ -54,17 +59,6 @@ DEFAULT_MAX_CANDIDATE_FILES = 8
 DEFAULT_MTIME_SLACK_SECONDS = 5.0
 
 MARKER_RE = re.compile(r"-nanos-session-([0-9a-fA-F]{8,64})")
-# Only key/value shaped secrets are redacted; the diagnostic phrases themselves
-# (for example "Failed to get Steam Auth Ticket") must stay readable.
-SECRET_RE = re.compile(
-    r"(?i)\b(token|password|passwd|secret|api[_-]?key|auth[_-]?ticket|ticket)\b"
-    r"(\s*[:=]\s*)(\S+)"
-)
-
-
-def redact_secrets(text):
-    """Remove key/value shaped credentials from diagnostic text."""
-    return SECRET_RE.sub(lambda match: match.group(1) + "=" + "[redacted]", str(text))
 
 
 def decode_log_bytes(data):

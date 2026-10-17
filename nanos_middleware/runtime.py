@@ -1570,13 +1570,35 @@ class Runtime:
 
         Diagnostic argument bytes are capped at 8192 UTF-8 bytes and encoded
         requests are capped at 9000 bytes (18,000 hex characters). Violations raise
-        InputValidationError locally before dispatch, distinguishing local input
-        rejection from failures reported by the game runtime. For larger probes
-        exceeding transport bounds, stage the script in a package source file
+        InputValidationError locally before dispatch, naming the received byte
+        length, the limit, the cut position and a bounded redacted excerpt, so a
+        local truncation rejection is never mistaken for an engine syntax error
+        such as `unfinished string near <eof>`. For larger probes exceeding
+        transport bounds, stage the script in a package source file
         (e.g. Packages/<pkg>/Server/Probe.lua) and execute it via a short scoped
         call: Package.Require("Server/Probe.lua").
+
+        A rejected report additionally carries `report["input_diagnostic"]`
+        (code, truncated, received/submitted bytes, limit, location, source line,
+        excerpt, artifact and an actionable message): `<eof>` parse positions and
+        an engine echo shorter than the submitted source are reported as
+        truncation, and a plain syntax error keeps its engine line number. A
+        completed report whose evaluated value is a callable carries
+        `report["probe"]` with `executed` false and `report["incomplete"]` true:
+        `Package.LoadFile(path)` only compiles a file, so the chunk (and a
+        function the file itself returns) must still be called. The correlated
+        `ok`/`status` verdict stays the engine's; `incomplete` is the
+        middleware's verdict that the probe body did not run.
         """
-        from .commands import diagnostic_request, parse_report
+        from .commands import (
+            DIAGNOSTIC_HEX_LIMIT,
+            compile_diagnostic,
+            diagnostic_request,
+            echoed_source,
+            encoded_limit_error,
+            parse_report,
+            probe_diagnostic,
+        )
         from .errors import InputValidationError
 
         if required_outcome is not None and not wait_for:
@@ -1650,9 +1672,9 @@ class Runtime:
             .encode("utf-8")
             .hex()
         )
-        if len(encoded) > 18000:
-            raise InputValidationError(
-                "Encoded middleware diagnostic exceeds 9000 bytes"
+        if len(encoded) > DIAGNOSTIC_HEX_LIMIT:
+            raise encoded_limit_error(
+                request["args"], len(encoded) // 2, len(encoded), package=package
             )
         cursor = self.execute(
             "middleware_command " + encoded, **({"verbose": True} if verbose else {})
@@ -1678,6 +1700,24 @@ class Runtime:
             raise
         output = self.logs(cursor)
         report = parse_report(output, request)
+        source = request["args"][-1] if request["args"] else ""
+        if not report["ok"] and report.get("code") == "LUA_COMPILE_ERROR":
+            # A parse rejection is diagnosed from evidence: the `<eof>` parser
+            # position, the byte count the engine echoed back against the bytes
+            # submitted, the engine's source line, and a bounded redacted excerpt.
+            received = None
+            echoed = echoed_source(report.get("output") or "", tag=request["command"])
+            if echoed is not None and source and source.startswith(echoed):
+                received = len(echoed.encode("utf-8"))
+            failure_text = str(report.get("error") or report.get("output") or "")
+            failure_text += "".join(
+                "\n" + str(client.get("output") or "")
+                for client in report.get("clients") or []
+                if isinstance(client, dict) and client.get("ok") is False
+            )
+            report["input_diagnostic"] = compile_diagnostic(
+                failure_text, source=source, received=received, package=package
+            )
         client_output = None
         if request["command"] == "client_lua_run":
             client_output = self._retain_client_probe(report, request)
@@ -1691,6 +1731,25 @@ class Runtime:
         if diagnostics is not None:
             report["diagnostics"] = diagnostics
             output += "\nClient diagnostic snapshot: " + json.dumps(diagnostics)
+        probe = None
+        if report["ok"] and source:
+            # A callable result means the probe body never ran, so the correlated
+            # `completed` verdict must not be readable as a completed probe.
+            probe = probe_diagnostic(
+                "\n".join(
+                    [str(report.get("output") or "")]
+                    + [
+                        str(client.get("output") or "")
+                        for client in report.get("clients") or []
+                        if isinstance(client, dict)
+                    ]
+                ),
+                source=source,
+                package=package,
+            )
+            if probe is not None:
+                report["probe"] = probe
+                report["incomplete"] = True
         wait_result = None
         if report["ok"] and wait_for:
             wait_result = self.wait(
@@ -1722,6 +1781,11 @@ class Runtime:
         }
         if client_output is not None:
             result["client_output"] = client_output["document"]
+        if "input_diagnostic" in report:
+            result["input_diagnostic"] = report["input_diagnostic"]
+        if probe is not None:
+            result["probe"] = probe
+            result["incomplete"] = True
         return result
 
     def probe_client_readiness(self, count=1, timeout=30):
@@ -2377,12 +2441,27 @@ class Runtime:
                     if failure_pattern in line:
                         raise RuntimeError(line.strip())
             if fail_fast:
-                from .commands import compilation_failure
+                from .commands import (
+                    compilation_failure,
+                    compile_diagnostic,
+                    echoed_source,
+                )
 
                 error = compilation_failure(window)
                 if error:
+                    # The correlated report may never arrive on this path, so the
+                    # diagnosis is built from the engine echo in the same window:
+                    # a `<eof>` parse position is reported as truncation with the
+                    # byte count the engine received, never as a bare syntax error.
+                    echoed = echoed_source(window)
+                    diagnostic = compile_diagnostic(
+                        error, received=len(echoed.encode("utf-8")) if echoed else None
+                    )
                     raise RuntimeError(
-                        "LUA_COMPILE_ERROR (observed after command): " + error
+                        "LUA_COMPILE_ERROR (observed after command): "
+                        + error
+                        + "; diagnosis: "
+                        + diagnostic["message"]
                     )
             snapshot = self.signals(
                 cursor,

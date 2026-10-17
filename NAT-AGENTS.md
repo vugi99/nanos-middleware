@@ -353,8 +353,9 @@ python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua package ru
 > **Diagnostic size bounds and probe staging**:
 > - Evaluated diagnostic arguments are strictly limited to **8192 UTF-8 bytes** total.
 > - Encoded diagnostic transport requests are strictly limited to **9000 bytes (18,000 hex characters)**.
-> - Exceeding these bounds raises `InputValidationError` locally *before* dispatch to the console. This is a local input rejection, NOT an engine runtime failure.
+> - Exceeding these bounds raises `InputValidationError` locally *before* dispatch to the console. This is a local input rejection, NOT an engine runtime failure. The message names the received byte length, the limit, the cut position and a bounded redacted excerpt.
 > - These limits are deliberate transport bounds; never attempt to expand them for large inline source.
+> - **Never read `unfinished string near <eof>` as proof of bad Lua.** It means the source the engine parsed ended mid-construct: check `report["input_diagnostic"]` (`LUA_INPUT_TRUNCATED`, `received_bytes`/`submitted_bytes`, `limit`, `location`, `excerpt`) or the CLI's `[input diagnostic] ...` line before rewriting the probe.
 > - To run probes or test scripts larger than 8192 bytes, stage the script inside the package directory (e.g. `Packages/<pkg>/Server/Probe.lua`) and run a short diagnostic loader:
 >   ```bash
 >   python3 nanos-middleware/scripts/runner.py eval --package <pkg> 'return Package.Require("Server/Probe.lua")'
@@ -364,6 +365,9 @@ python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua package ru
 >   runtime.execute_report('lua_run return Package.Require("Server/Probe.lua")', package="<pkg>")
 >   ```
 >   This preserves authentication, package scoping, and the bounded transport contract.
+> - **Scope matters.** A plain `lua_run` evaluates in the middleware's own environment and cannot see another package's exported globals (`_G["_<pkg>_ENV"]` is nil there) — that is scope, not a missing package. Use `--package <pkg>` for package-scoped evaluation.
+> - **`Package.LoadFile(path)` returns a compiled chunk, never the file's value.** Call it (`Package.LoadFile(path)()`) to run the body; a file ending in `return function() ... end` needs a second call. `Package.Require(path)` runs the file and returns its values (cached). A probe whose value is a callable is reported as `incomplete: true` with `probe.executed == false` (`PROBE_RETURNED_CALLABLE`) — never treat that reply as a passing probe.
+> - **The `File` class is an instance API.** There is no static `File.Read`/`File.Write`; use `File(path, truncate)` plus `:Read()`, `:Write()`, `:Flush()`, `:Close()` and check `:IsGood()`. Only `.txt .dat .json .toml .xml .csv .log .png .jpg .jpeg .webp .webm .mp3 .wav .ogg .mp4` can be opened (reads and writes alike), so `.lua` and `.md` cannot be read from Lua. Server paths are relative to the server folder (`Config.toml` is refused); client writes go only inside `Packages/.transient/`.
 
 ### Running Tests & Commands
 ```bash
@@ -604,6 +608,32 @@ python3 nanos-middleware/scripts/runner.py client output --player 7 --json
 
 If a measurement exceeds the bridge bound, write it to a file from Lua and return
 the path plus a short summary; read the full text from that file.
+
+The same recipe, corrected for the chunk/returned-function contract:
+
+```lua
+-- Packages/<pkg>/Server/Probe.lua — the body runs on the first call.
+local probe = {}
+function probe.Run()
+    return string.format("total=%d", 42)
+end
+return probe
+```
+
+```bash
+# File body runs once and Require returns the file's value (cached).
+python3 nanos-middleware/scripts/runner.py eval --package <pkg> 'return Package.Require("Server/Probe.lua").Run()'
+
+# LoadFile returns the compiled chunk: the first call runs the body and returns
+# the file's value, so a file returning a function needs a second call.
+python3 nanos-middleware/scripts/runner.py eval --package <pkg> 'return Package.LoadFile("Server/Probe.lua")()'
+python3 nanos-middleware/scripts/runner.py eval --package <pkg> 'return Package.LoadFile("Server/Probe.lua")()(arg)'
+```
+
+A reply whose value is `function: 0x...` means the probe body never ran. The
+middleware flags it as `incomplete: true` with `probe.executed == false` and
+`probe.code == "PROBE_RETURNED_CALLABLE"`; do not cite such a reply as evidence
+that the probe passed. See [probe scope, staging and the File API](README.md#return-and-print-recipe-for-loaded-file-chunks).
 
 #### Server Log Sources (logs vs signals divergence)
 `runner.py logs --target server` and standalone signals both inspect the owned run log in `.logs/standalone/`. The session-aware API uses its explicit state directory and never selects an archived or unrelated log. Use the cursor returned by command execution to require fresh post-reload readiness.
