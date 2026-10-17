@@ -485,6 +485,23 @@ Or use the cross-platform convenience runner (identical behavior on both):
 python3 nanos-middleware/scripts/tests/run_all.py -v
 ```
 
+The runner ends with a `TEST SUMMARY` block reporting test, failure, error, skip
+and skip-reason counts; the exit code still reflects the run result. Two opt-in
+modes support automation and noise control:
+
+```bash
+# Exactly one versioned JSON document on stdout; human output goes to stderr.
+python3 nanos-middleware/scripts/tests/run_all.py --json
+
+# Suppress expected fixture stdout; failing tests still show tracebacks and the final summary.
+python3 nanos-middleware/scripts/tests/run_all.py --quiet
+```
+
+The JSON document (schema_version 1) contains `success`, `counts` (`tests`,
+`failures`, `errors`, `skipped`, `expected_failures`, `unexpected_successes`),
+`skip_reasons` and `failures` (`kind`, `test`, `traceback`). `--tests-dir DIR`
+runs a small alternate suite instead of the default test directories.
+
 Unit tests cover log parsing, path translation (`to_wsl_path`, `/mnt/c` fallbacks, WSL2 IP rewriting), process detection, IPC token handling, log discovery fallbacks, and CLI dispatch — all in isolation. The sandbox tier additionally boots a fake `NanosWorldServer.sh` stub inside a temporary directory and drives the real middleware through the full start → signals → authenticated `exec` → stop lifecycle. Both tiers run entirely in temporary directories; **the workspace `.logs/` is never touched**.
 
 The [stale-state recovery matrix](docs/testing-recovery.md) checks bridge repair,
