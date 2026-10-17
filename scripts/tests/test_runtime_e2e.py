@@ -257,7 +257,13 @@ class StagedAssetTests(unittest.TestCase):
             )
         command = run.call_args.args[0]
         self.assertEqual(command[:5], ["cmd.exe", "/d", "/c", "mklink", "/J"])
-        self.assertEqual(command[5:], ["C:/session/server/Assets", "C:/operator/Assets"])
+        # WindowsPath renders with backslashes; derive the expected argv the
+        # same way the production helper does instead of hardcoding POSIX-style
+        # separators.
+        self.assertEqual(
+            command[5:],
+            [str(Path("C:/session/server/Assets")), str(Path("C:/operator/Assets"))],
+        )
 
     def test_windows_junction_failure_reports_mklink_diagnostic(self):
         completed = Mock(

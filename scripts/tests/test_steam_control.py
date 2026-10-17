@@ -162,9 +162,12 @@ class ConfigTests(SteamControlTestCase):
         self.assertEqual(config.candidate_paths, steam_control.DEFAULT_CANDIDATE_PATHS)
         self.assertEqual(config.process_names, ("steam.exe",))
         self.assertEqual(config.cooldown_seconds, 120)
+        # mkdtemp() can return a Windows 8.3 short path (for example
+        # RUNNER~1) while state_path() resolves the cwd. Compare canonical
+        # paths on both sides instead of short cwd versus resolved path.
         self.assertEqual(
-            config.state_path(Path.cwd()),
-            Path.cwd() / ".logs" / "steam_control_state.json",
+            config.state_path(Path.cwd()).resolve(),
+            (Path.cwd() / ".logs" / "steam_control_state.json").resolve(),
         )
 
     def test_unknown_top_level_key_is_rejected(self):
