@@ -839,23 +839,27 @@ def _observed_sources(scan):
     }
 
 
-#: Bytes of a log prefix hashed to detect a replacement that reused its inode.
-#: The digest is judged together with the file size, because a replacement can
-#: open with identical bytes and an append always keeps the prefix.
-PREFIX_BYTES = 512
+#: Largest window of already-scanned bytes digested to detect a replacement.
+#: The whole window is compared because two different log blocks can open with the
+#: same characters, and a replacement can also keep the file's size.
+WINDOW_BYTES = 65536
 
 
-def _read_prefix(path, length=PREFIX_BYTES):
-    """Read a bounded prefix of a log for replacement detection, or None."""
+def _read_window(path, length):
+    """Digest the first ``length`` bytes of a log, or None when unreadable.
+
+    Returns hex text so the recorded scan state stays JSON-serializable.
+    """
+    if length <= 0:
+        return None
     try:
         with path.open("rb") as file:
             data = file.read(length)
     except OSError:
-        return None, 0
-    if not data:
-        return "", 0
-    # The digest is hex text so the recorded scan state stays JSON-serializable.
-    return hashlib.sha256(data).hexdigest(), len(data)
+        return None
+    if len(data) < length:
+        return None
+    return hashlib.sha256(data).hexdigest()
 
 
 def _scan_source(scan, source):
@@ -871,19 +875,19 @@ def _scan_source(scan, source):
         return "", scan, False
     rotated = False
     offset = int(scan.get("offset") or 0)
-    # A replaced log can hide behind a reused inode, so the file's opening bytes are
-    # the tie-breaker. Only the already-present window is compared: appending leaves
-    # those bytes untouched, while a replacement rewrites them. Growth that keeps the
-    # old bytes is an append, and a file shorter than the window cannot be one.
-    prefix, prefix_bytes = _read_prefix(path)
-    previous_prefix = scan.get("prefix")
-    previous_window = int(scan.get("prefix_bytes") or 0)
-    window = min(previous_window, max(0, stat.st_size - 1))
-    replaced = (
-        previous_prefix is not None
-        and prefix is not None
-        and window > 0
-        and prefix[:window] != previous_prefix[:window]
+    # A replaced log can reuse the inode and keep the file's size, so the recorded
+    # digest of the bytes already scanned is the reliable tie-breaker: an append
+    # leaves every one of them in place, while a replacement rewrites them. A file
+    # that no longer holds the window is smaller than what was scanned.
+    scanned = int(scan.get("scanned_bytes") or 0)
+    previous_digest = scan.get("window_digest")
+    window = _read_window(path, min(scanned, WINDOW_BYTES))
+    replaced = bool(
+        previous_digest
+        and scanned
+        and stat.st_size >= scanned
+        and window is not None
+        and window != previous_digest
     )
     if (
         scan.get("inode") not in (None, stat.st_ino)
@@ -895,8 +899,8 @@ def _scan_source(scan, source):
     if stat.st_size == offset:
         scan.update(
             inode=stat.st_ino,
-            prefix=prefix,
-            prefix_bytes=window,
+            scanned_bytes=scanned,
+            window_digest=_read_window(path, min(scanned, WINDOW_BYTES)),
             size=stat.st_size,
             offset=offset,
             truncated_scan=False,
@@ -918,8 +922,8 @@ def _scan_source(scan, source):
         # A partial line is left for the next scan rather than parsed early.
         scan.update(
             inode=stat.st_ino,
-            prefix=prefix,
-            prefix_bytes=window,
+            scanned_bytes=scanned,
+            window_digest=_read_window(path, min(scanned, WINDOW_BYTES)),
             size=stat.st_size,
             offset=offset,
         )
@@ -931,8 +935,7 @@ def _scan_source(scan, source):
     text = complete.decode("utf-8", errors="replace")
     scan.update(
         inode=stat.st_ino,
-        prefix=prefix,
-        prefix_bytes=window,
+        window_digest=_read_window(path, min(scanned, WINDOW_BYTES)),
         size=stat.st_size,
         offset=offset + newline + 1,
         scanned_bytes=int(scan.get("scanned_bytes") or 0) + len(complete),
