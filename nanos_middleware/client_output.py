@@ -345,6 +345,7 @@ class ClientOutputStore:
             os.O_WRONLY | os.O_CREAT | os.O_APPEND,
             0o600,
         )
+        _set_binary(fd)
         try:
             start = os.lseek(fd, 0, os.SEEK_END)
             written = 0
@@ -847,6 +848,20 @@ def _observed_sources(scan):
 #: The whole window is compared because two different log blocks can open with the
 #: same characters, and a replacement can also keep the file's size.
 WINDOW_BYTES = 65536
+
+
+def _set_binary(fd):
+    """Put a file descriptor in binary mode.
+
+    On Windows a descriptor opened for raw writes still starts in text mode, so
+    ``os.write`` translates every newline and the artifact no longer holds the bytes
+    this process received. POSIX has no such mode.
+    """
+    if os.name != "nt":
+        return
+    import msvcrt
+
+    msvcrt.setmode(fd, os.O_BINARY)
 
 
 def _read_window(path, length):
