@@ -16,10 +16,12 @@ skip and skip-reason counts. Exit status 0 means the run succeeded.
 
 Modes:
     -v, --verbose  Verbose unittest output (the same as unittest's `-v`).
-    --quiet        Capture fixture stdout/stderr and replay them only as part
-                   of a failing test's traceback. Unittest diagnostics and the
-                   final summary are still printed.
+    --quiet        Capture fixture stdout/stderr, including output that child
+                   processes inherit on the stdout descriptor, and replay it
+                   only for failing tests or failed runs. Unittest diagnostics
+                   and the final summary are still printed.
     --json         Emit exactly one machine-readable JSON summary document on
+                   stdout, even when a fixture spawns a child that inherits
                    stdout. All human-readable unittest and fixture output is
                    routed to stderr so stdout can be parsed directly.
     --tests-dir    Discover tests from DIR instead of the default directories.
@@ -49,6 +51,15 @@ reason. `failures` contains one entry per failed test followed by one entry per
 errored test, each in occurrence order; `kind` is either "failure" or "error"
 and `traceback` is the formatted traceback (including captured fixture output
 for buffered modes).
+
+Capture modes redirect the underlying stdout file descriptor to a temporary
+file during discovery and execution, so child processes that inherit stdout
+cannot corrupt the quiet summary or the JSON document. Python-level fixture
+output is captured by unittest's per-test buffer and is only replayed inside
+failing tests' tracebacks. Descriptor-level output is discarded on success and,
+when the run fails, replayed to stderr with a bounded "CAPTURED SUBPROCESS
+OUTPUT" header. Default mode leaves stdout untouched, so fixture and child
+output still stream normally.
 """
 
 import argparse
@@ -57,11 +68,13 @@ import io
 import json
 import os
 import sys
+import tempfile
 import unittest
 
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(os.path.dirname(TESTS_DIR))
 JSON_SCHEMA_VERSION = 1
+CAPTURED_OUTPUT_LIMIT = 16 * 1024
 
 if TESTS_DIR not in sys.path:
     sys.path.insert(0, TESTS_DIR)
@@ -218,6 +231,99 @@ def run_suite(suite, *, verbosity, capture):
     ).run(suite)
 
 
+def _stdout_descriptor():
+    try:
+        return sys.stdout.fileno()
+    except (AttributeError, io.UnsupportedOperation, OSError, ValueError):
+        return None
+
+
+def _sync_windows_stdout_handle(descriptor):
+    """Point the Win32 stdout handle at `descriptor` on Windows.
+
+    CPython's `os.dup2` updates the CRT descriptor but not the Win32 standard
+    handle that `subprocess` reads via `GetStdHandle` when stdout is inherited.
+    This is best-effort and a no-op outside Windows.
+    """
+    if os.name != "nt" or descriptor != 1:
+        return
+    try:
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32")
+        set_std_handle = kernel32.SetStdHandle
+        set_std_handle.argtypes = [wintypes.DWORD, wintypes.HANDLE]
+        set_std_handle.restype = wintypes.BOOL
+        handle = msvcrt.get_osfhandle(descriptor)
+        if handle != -1:
+            set_std_handle(wintypes.DWORD(-11 & 0xFFFFFFFF), wintypes.HANDLE(handle))
+    except (ImportError, AttributeError, OSError, ValueError):
+        pass
+
+
+@contextlib.contextmanager
+def _capture_stdout():
+    """Capture Python stdout and writes to the inherited stdout descriptor.
+
+    `redirect_stdout` replaces only the Python object, so a child process that
+    inherits stdout keeps writing to the original descriptor. Capture modes
+    redirect that descriptor to a temporary file during discovery and execution
+    and restore it before the summary is printed. Yields a dict whose `text`
+    entry holds the captured descriptor output after the context exits.
+
+    When stdout has no usable descriptor (for example a StringIO in an
+    in-process test), descriptor capture is skipped and only Python-level
+    output is redirected.
+    """
+    captured = {"text": ""}
+    descriptor = _stdout_descriptor()
+    saved_descriptor = None
+    temporary = None
+    try:
+        if descriptor is not None:
+            sys.stdout.flush()
+            saved_descriptor = os.dup(descriptor)
+            temporary = tempfile.TemporaryFile(mode="w+b")
+            os.dup2(temporary.fileno(), descriptor)
+            _sync_windows_stdout_handle(descriptor)
+        with contextlib.redirect_stdout(io.StringIO()):
+            yield captured
+    finally:
+        try:
+            if descriptor is not None and temporary is not None:
+                try:
+                    sys.stdout.flush()
+                finally:
+                    os.dup2(saved_descriptor, descriptor)
+                    _sync_windows_stdout_handle(descriptor)
+        finally:
+            if saved_descriptor is not None:
+                os.close(saved_descriptor)
+            if temporary is not None:
+                temporary.seek(0)
+                captured["text"] = temporary.read(CAPTURED_OUTPUT_LIMIT + 1).decode(
+                    "utf-8", errors="replace"
+                )
+                temporary.close()
+
+
+def _replay_captured_output(text):
+    """Replay bounded descriptor-level fixture output to stderr."""
+    text = text.rstrip()
+    if not text:
+        return
+    if len(text) > CAPTURED_OUTPUT_LIMIT:
+        text = (
+            text[:CAPTURED_OUTPUT_LIMIT]
+            + "\n[... captured subprocess output truncated ...]"
+        )
+    print("===== CAPTURED SUBPROCESS OUTPUT =====", file=sys.stderr)
+    print(text, file=sys.stderr)
+    sys.stderr.flush()
+
+
 def main(argv=None, tests_dirs=None):
     args = _parse_args(sys.argv[1:] if argv is None else argv)
 
@@ -230,20 +336,18 @@ def main(argv=None, tests_dirs=None):
         sys.path.insert(0, REPO_ROOT)
 
     capture = args.quiet or args.json
-    suppress_stdout = (
-        contextlib.redirect_stdout(io.StringIO())
-        if capture
-        else contextlib.nullcontext()
-    )
-    # Discovery imports test modules, so keep the redirect around it as well:
-    # import-time fixture output must not pollute quiet or JSON output.
-    with suppress_stdout:
-        suite = build_suite(tests_dirs)
-        result = run_suite(
-            suite,
-            verbosity=2 if args.verbose else 1,
-            capture=capture,
-        )
+    verbosity = 2 if args.verbose else 1
+    if capture:
+        # Discovery imports test modules, so keep the capture around it as well:
+        # import-time fixture and child-process output must not reach stdout.
+        with _capture_stdout() as captured:
+            result = run_suite(
+                build_suite(tests_dirs), verbosity=verbosity, capture=True
+            )
+        if not result.wasSuccessful():
+            _replay_captured_output(captured["text"])
+    else:
+        result = run_suite(build_suite(tests_dirs), verbosity=verbosity, capture=False)
 
     sys.stderr.flush()
     if args.json:
