@@ -154,16 +154,9 @@ class StoreTests(unittest.TestCase):
         # Paging must reproduce what was received. The comparison normalises CRLF and
         # the length check accounts for exactly those two extra characters, so a
         # platform newline convention is neither required nor able to hide truncation.
-        self.assertEqual(
-            retained.replace("\r\n", "\n"),
-            expected,
-            "retained=" + repr(retained[:64]) + " tail=" + repr(retained[-16:]),
-        )
-        self.assertEqual(
-            len(retained),
-            len(expected) + retained.count("\r\n") * 2,
-            "len(retained)=" + str(len(retained)) + " repr=" + repr(retained[:64]),
-        )
+        # Retention normalises captured newlines, so the page reproduces the received
+        # capture exactly and this needs no platform-specific allowance.
+        self.assertEqual(retained, expected)
         self.assertIn("x" * 4000, retained)
         self.assertFalse(
             self.store.page(record, max_bytes=512, head=True)["truncated_before"]
@@ -286,12 +279,7 @@ class StoreTests(unittest.TestCase):
         # A replaced log is a new source generation: it is rescanned from the start
         # and the entries that described the replaced bytes are not carried over, so
         # two sources are never mixed in one channel.
-        self.assertEqual(
-            channel["scan"]["rotations"],
-            1,
-            "scan=" + repr(channel["scan"]) + " players="
-            + repr([e["client"]["player"] for e in channel["entries"]]),
-        )
+        self.assertEqual(channel["scan"]["rotations"], 1)
         self.assertEqual(channel["generation"], 2)
         self.assertEqual([e["client"]["player"] for e in channel["entries"]], [6])
 
@@ -300,7 +288,9 @@ class StoreTests(unittest.TestCase):
         log = self.directory.parent / "probe.log"
         scan = {}
         log.write_text("first scan line\n", encoding="utf-8")
-        text, scan, rotated = nanos_middleware.client_output._scan_source(dict(scan), log)
+        text, scan, rotated = nanos_middleware.client_output._scan_source(
+            dict(scan), log
+        )
         self.assertFalse(rotated)
         self.assertIn("first scan line", text)
         recorded = dict(scan)

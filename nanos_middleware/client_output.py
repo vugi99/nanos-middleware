@@ -339,10 +339,7 @@ class ClientOutputStore:
         stream, which would translate newlines on Windows and break both the cursor
         offsets and the promise that paging reproduces the received text.
         """
-        # Captured engine output is normalised to LF before retention so the stored
-        # bytes, their offsets and every byte-level check are identical on every
-        # platform. Nothing downstream has to reason about the capture's newlines.
-        data = text.replace("\r\n", "\n").encode("utf-8")
+        data = text.encode("utf-8")
         fd = os.open(
             self._artifact_path(name),
             os.O_WRONLY | os.O_CREAT | os.O_APPEND,
@@ -479,6 +476,10 @@ class ClientOutputStore:
         composite_truncated,
         nul_removed,
     ):
+        # Captured engine output is normalised to LF once, here, so the retained
+        # text, its digest and every length derived from it are identical on every
+        # platform; nothing downstream reasons about the capture's newlines.
+        text = text.replace("\r\n", "\n")
         truncated, evidence, detail = mark_truncation(
             text,
             composite_truncated=composite_truncated,
@@ -849,20 +850,19 @@ WINDOW_BYTES = 65536
 
 
 def _read_window(path, length):
-    """Digest the first ``length`` bytes of a log, or None when unreadable.
-
-    Returns hex text so the recorded scan state stays JSON-serializable.
-    """
+    """Read up to ``length`` bytes from the start of a log, or None if unreadable."""
     if length <= 0:
         return None
     try:
         with path.open("rb") as file:
-            data = file.read(length)
+            return file.read(length)
     except OSError:
         return None
-    if len(data) < length:
-        return None
-    return hashlib.sha256(data).hexdigest()
+
+
+def _window_key(data):
+    """Hex digest of a window, so the recorded scan state stays JSON-serializable."""
+    return None if data is None else hashlib.sha256(data).hexdigest()
 
 
 def _scan_source(scan, source):
@@ -878,20 +878,17 @@ def _scan_source(scan, source):
         return "", scan, False
     rotated = False
     offset = int(scan.get("offset") or 0)
-    # A replaced log can reuse the inode and keep the file's size, so the recorded
-    # digest of the bytes already scanned is the reliable tie-breaker: an append
-    # leaves every one of them in place, while a replacement rewrites them. A file
-    # that no longer holds the window is smaller than what was scanned.
+    # A replaced log can reuse the inode and keep the file's size, so the bytes that
+    # were already scanned are the reliable tie-breaker: an append leaves every one of
+    # them in place, while a replacement rewrites them. Only the overlap is compared,
+    # so a replacement that is merely longer is still detected.
     scanned = int(scan.get("scanned_bytes") or 0)
-    previous_digest = scan.get("window_digest")
-    window = _read_window(path, min(scanned, WINDOW_BYTES))
-    replaced = bool(
-        previous_digest
-        and scanned
-        and stat.st_size >= scanned
-        and window is not None
-        and window != previous_digest
-    )
+    # The recorded digest covers the previously existing bytes only, so the same
+    # window is digested here and compared like for like.
+    overlap = min(scanned, WINDOW_BYTES)
+    window = _read_window(path, overlap)
+    owned = _window_key(None if window is None else window[:overlap])
+    replaced = bool(scan.get("window") and overlap and owned != scan["window"])
     if (
         scan.get("inode") not in (None, stat.st_ino)
         or stat.st_size < offset
@@ -903,7 +900,7 @@ def _scan_source(scan, source):
         scan.update(
             inode=stat.st_ino,
             scanned_bytes=scanned,
-            window_digest=_read_window(path, min(scanned, WINDOW_BYTES)),
+            window=owned,
             size=stat.st_size,
             offset=offset,
             truncated_scan=False,
@@ -926,7 +923,7 @@ def _scan_source(scan, source):
         scan.update(
             inode=stat.st_ino,
             scanned_bytes=scanned,
-            window_digest=_read_window(path, min(scanned, WINDOW_BYTES)),
+            window=owned,
             size=stat.st_size,
             offset=offset,
         )
@@ -938,7 +935,7 @@ def _scan_source(scan, source):
     text = complete.decode("utf-8", errors="replace")
     scan.update(
         inode=stat.st_ino,
-        window_digest=_read_window(path, min(scanned, WINDOW_BYTES)),
+        window=owned,
         size=stat.st_size,
         offset=offset + newline + 1,
         scanned_bytes=int(scan.get("scanned_bytes") or 0) + len(complete),
