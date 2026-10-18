@@ -28,6 +28,8 @@ from .client_launch import (
     DEFAULT_LAUNCH_PROBE_SECONDS,
     LAUNCH_BLOCK_FILENAME,
     RECOVERY_COMMAND,
+    RECOVERY_GUIDANCE,
+    SCOPE_STALE_OR_PEER,
     attribute_launch_log,
     client_log_directory,
     compose_launch_failure,
@@ -1598,12 +1600,16 @@ class Runtime:
                     timeout=timeout,
                     fail_fast=fail_fast,
                     required_outcome=required_outcome,
+                    command=command,
+                    transport="console",
                 )
             return {
                 "cursor": cursor,
                 "output": self.logs(cursor),
                 "status": "observed" if wait_for else "sent",
                 "command": command,
+                "request_id": None,
+                "transport": "console",
                 "wait": wait_result,
                 "completion": None,
             }
@@ -1670,16 +1676,36 @@ class Runtime:
                     pattern="COMMAND_END " + request["id"] + " ",
                     cursor=cursor,
                     timeout=max(0, deadline - time.monotonic()),
+                    request_id=request["id"],
+                    command=request["command"],
+                    transport="diagnostic_console",
                 )
                 or {}
             )
         except TimeoutError as error:
+            context = dict(getattr(error, "command_context", None) or {})
+            context.update(
+                request_id=request["id"],
+                command=request["command"],
+                transport="diagnostic_console",
+                completion_observed=False,
+                command_completed_without_marker=False,
+                diagnosis="completion_missing",
+            )
+            self._set_command_context(error, context)
             if request["command"] == "client_lua_run":
-                raise TimeoutError(
-                    str(error)
+                diagnostics = self._client_diagnostic_snapshot(cursor)
+                context["client_diagnostics"] = diagnostics
+                base_message = getattr(error, "_command_context_message", None)
+                if base_message is None:
+                    base_message = str(error).split("; command context: ", 1)[0]
+                self._set_command_context(
+                    error,
+                    context,
+                    base_message=base_message
                     + "; client diagnostics: "
-                    + json.dumps(self._client_diagnostic_snapshot(cursor))
-                ) from error
+                    + json.dumps(diagnostics),
+                )
             raise
         output = self.logs(cursor)
         report = parse_report(output, request)
@@ -1735,14 +1761,38 @@ class Runtime:
                 report["incomplete"] = True
         wait_result = None
         if report["ok"] and wait_for:
-            wait_result = self.wait(
-                "pattern",
-                pattern=wait_for,
-                cursor=cursor,
-                timeout=max(0, deadline - time.monotonic()),
-                fail_fast=fail_fast,
-                required_outcome=required_outcome,
-            )
+            try:
+                wait_result = self.wait(
+                    "pattern",
+                    pattern=wait_for,
+                    cursor=cursor,
+                    timeout=max(0, deadline - time.monotonic()),
+                    fail_fast=fail_fast,
+                    required_outcome=required_outcome,
+                    request_id=request["id"],
+                    command=request["command"],
+                    transport="diagnostic_console",
+                )
+            except TimeoutError as error:
+                # The correlated report proved the command completed, but the
+                # caller-selected semantic marker is absent. Keep the wait a
+                # timeout (never satisfy it implicitly) and say explicitly what
+                # was observed, with the request identity and matched window.
+                context = dict(getattr(error, "command_context", None) or {})
+                context.update(
+                    request_id=request["id"],
+                    command=request["command"],
+                    transport="diagnostic_console",
+                    completion_observed=True,
+                    completion_status=report.get("status"),
+                    completion_ok=report.get("ok"),
+                    completion_id=request["id"],
+                    completion_checkpoint=completion.get("checkpoint"),
+                    command_completed_without_marker=True,
+                    diagnosis="command_completed_without_marker",
+                )
+                self._set_command_context(error, context)
+                raise
             output = self.logs(cursor)
         result = {
             "cursor": cursor,
@@ -1750,6 +1800,9 @@ class Runtime:
             "status": report["status"],
             "report": report,
             "wait": wait_result,
+            "request_id": request["id"],
+            "transport": "diagnostic_console",
+            "completion_observed": bool(completion),
             # Structured completion contract: the id-bound protocol frame, never
             # a JSON key order or a source echo. `parse_report` validates the
             # payload fields (id/command/ok/status) independently.
@@ -2243,11 +2296,55 @@ class Runtime:
             else [],
         }
 
-    def _wait_evidence(self, cursor, max_bytes=65536, pattern=None):
+    @staticmethod
+    def _set_command_context(error, evidence, *, base_message=None):
+        """Attach a command-failure context as structured fields.
+
+        The mapping is retained under ``command_context`` for backwards
+        compatibility and every field also becomes an attribute of the raised
+        exception, so callers (and the CLI) do not have to decode the JSON
+        suffix of ``error.message``. The message suffix is rebuilt once, never
+        appended repeatedly when a later layer adds more context.
+        """
+        error.command_context = evidence
+        if base_message is None:
+            base_message = getattr(error, "_command_context_message", None)
+        if base_message is None:
+            base_message = str(error)
+            if "; command context: " in base_message:
+                base_message = base_message.split("; command context: ", 1)[0]
+        error._command_context_message = base_message
+        for key, value in evidence.items():
+            if not isinstance(key, str) or not key.isidentifier():
+                continue
+            try:
+                setattr(error, key, value)
+            except (AttributeError, TypeError):
+                continue
+        error.args = (base_message + "; command context: " + json.dumps(evidence),)
+        return error
+
+    def _wait_evidence(
+        self,
+        cursor,
+        max_bytes=65536,
+        pattern=None,
+        *,
+        request_id=None,
+        command=None,
+        transport=None,
+    ):
         """Bounded command-era tail with the location of the complete owned log."""
         from .commands import WAIT_HINT, WAIT_SEMANTICS, closest_lines
 
-        evidence = {"checkpoint": cursor, "run_id": (cursor or {}).get("run_id")}
+        evidence = {
+            "checkpoint": cursor,
+            "run_id": (cursor or {}).get("run_id"),
+            "request_id": request_id,
+            "command": command,
+            "transport": transport
+            or ("console" if cursor is not None else "retained-log"),
+        }
         if pattern is not None:
             evidence.update(
                 pattern=pattern, wait_semantics=WAIT_SEMANTICS, hint=WAIT_HINT
@@ -2293,20 +2390,30 @@ class Runtime:
         fail_fast=False,
         failure_pattern=None,
         required_outcome=None,
+        *,
+        request_id=None,
+        command=None,
+        transport=None,
     ):
         """Wait for a signal; `pattern` waits match a case-insensitive literal substring.
 
         Pass the cursor returned by the command dispatch. On success a pattern
-        wait returns `matched_line`, `matched_line_index`, `matched_line_count`,
-        `scanned_lines`, `excluded_echo_lines`, `wait_semantics`, `wait_window`,
-        `checkpoint` and `run_id`. `wait_window` is `post-dispatch` when a cursor
+        wait returns `matched_line`, `matched_raw_line`, `matched_line_index`,
+        `matched_line_count`, `scanned_lines`, `excluded_echo_lines`,
+        `wait_semantics`, `wait_window`, `checkpoint`, `run_id`, `pattern`,
+        `request_id`, `command`, `transport` and a consolidated
+        `wait_provenance` mapping. `wait_window` is `post-dispatch` when a cursor
         was supplied and `retained-history` otherwise, so callers can see when a
         wait was not anchored to a command checkpoint. Console and diagnostic
         source echoes (`CONSOLE:`, `Executing:`, `Executing local client code:`,
         `[echo]`, including their multiline captured source) and completion JSON
         are never eligible. On timeout, `command_context` carries bounded command
         -era output, the pattern, the literal-match semantics, a hint and the
-        closest lines when a cursor was supplied.
+        closest lines when a cursor was supplied. The same values are exposed as
+        attributes of the raised exception (for example `error.output`,
+        `error.log_path`, `error.run_id`, `error.request_id`,
+        `error.checkpoint`, `error.truncated_before`, `error.closest_lines` and
+        `error.matched_line`) with `error.code` naming the failure kind.
         """
         try:
             if signal == "client_command_ready":
@@ -2355,13 +2462,52 @@ class Runtime:
                 fail_fast,
                 failure_pattern,
                 required_outcome,
+                request_id=request_id,
+                command=command,
+                transport=transport,
             )
         except (TimeoutError, RuntimeError) as error:
             if cursor is None:
                 raise
-            evidence = self._wait_evidence(cursor, pattern=pattern)
-            error.command_context = evidence
-            error.args = (str(error) + "; command context: " + json.dumps(evidence),)
+            evidence = self._wait_evidence(
+                cursor,
+                pattern=pattern,
+                request_id=request_id,
+                command=command,
+                transport=transport,
+            )
+            if isinstance(error, TimeoutError):
+                evidence["code"] = "COMMAND_TIMEOUT"
+            else:
+                message = str(error)
+                for prefix, code in (
+                    ("CONSOLE_COMMAND_REJECTED: ", "CONSOLE_COMMAND_REJECTED"),
+                    ("TERMINAL_OUTCOME: ", "TERMINAL_OUTCOME"),
+                    ("LUA_COMPILE_ERROR", "LUA_COMPILE_ERROR"),
+                    ("SERVER_MEMORY_LIMIT_EXCEEDED", "SERVER_MEMORY_LIMIT_EXCEEDED"),
+                ):
+                    if message.startswith(prefix):
+                        evidence["code"] = code
+                        break
+                else:
+                    evidence["code"] = "COMMAND_WAIT_FAILED"
+            for key in (
+                "diagnosis",
+                "excluded_echo_lines",
+                "echo_match_lines",
+                "scanned_lines",
+            ):
+                value = getattr(error, key, None)
+                if value is not None:
+                    evidence[key] = value
+            message = str(error)
+            if message.startswith("CONSOLE_COMMAND_REJECTED: "):
+                evidence["matched_line"] = message.split(": ", 1)[1]
+                evidence.setdefault("diagnosis", "console_command_rejected")
+            elif message.startswith("TERMINAL_OUTCOME: ") and "; matched: " in message:
+                evidence["matched_line"] = message.rsplit("; matched: ", 1)[1]
+                evidence.setdefault("diagnosis", "terminal_outcome")
+            self._set_command_context(error, evidence)
             raise
 
     def _wait(
@@ -2374,6 +2520,10 @@ class Runtime:
         fail_fast=False,
         failure_pattern=None,
         required_outcome=None,
+        *,
+        request_id=None,
+        command=None,
+        transport=None,
     ):
         if signal not in {
             "server_started",
@@ -2474,8 +2624,10 @@ class Runtime:
                 if failures:
                     raise RuntimeError("Client health failure: " + json.dumps(failures))
             matched_lines = []
+            matched_raw_lines = []
             match_count = 0
             excluded_echoes = 0
+            echo_match_lines = 0
             scanned_lines = 0
             if signal == "pattern":
                 completion = completion_id(pattern)
@@ -2486,8 +2638,13 @@ class Runtime:
                     scanned_lines += 1
                     clean = _strip(line)
                     # Supported echo frames and their captured multiline source
-                    # are never deferred user marker output.
+                    # are never deferred user marker output. Count echo lines
+                    # that would otherwise have been a literal match so a
+                    # timeout can distinguish an echo-only near miss from a
+                    # genuinely missed or delayed post-checkpoint marker.
                     if echoes.rejects(clean):
+                        if pattern.lower() in clean.lower():
+                            echo_match_lines += 1
                         continue
                     if COMMAND_END_MARKER in clean:
                         # Completion JSON embeds the echoed source in its payload.
@@ -2496,17 +2653,22 @@ class Runtime:
                         # never satisfied by another request's payload.
                         if not completion_frame_pattern(pattern):
                             excluded_echoes += 1
+                            if pattern.lower() in clean.lower():
+                                echo_match_lines += 1
                             continue
                         own = (
                             COMMAND_END_MARKER + completion + " " if completion else ""
                         ).lower()
                         if own and own not in clean.lower():
                             excluded_echoes += 1
+                            if pattern.lower() in clean.lower():
+                                echo_match_lines += 1
                             continue
                     if pattern.lower() in clean.lower():
                         match_count += 1
                         if len(matched_lines) < keep:
                             matched_lines.append((index, clean))
+                            matched_raw_lines.append((index, line))
                 excluded_echoes += echoes.excluded
             if signal == "pattern" and cursor is not None and not matched_lines:
                 from .commands import console_rejection
@@ -2555,21 +2717,48 @@ class Runtime:
                             )
                 if signal == "pattern":
                     index, line = matched_lines[count - 1]
+                    raw_line = matched_raw_lines[count - 1][1]
+                    wait_window = (
+                        "post-dispatch" if cursor is not None else "retained-history"
+                    )
+                    wait_transport = transport or (
+                        "console" if cursor is not None else "retained-log"
+                    )
+                    wait_provenance = {
+                        "pattern": pattern,
+                        "matched_line": line,
+                        "matched_raw_line": raw_line,
+                        "matched_line_index": index,
+                        "matched_line_count": match_count,
+                        "scanned_lines": scanned_lines,
+                        "excluded_echo_lines": excluded_echoes,
+                        "echo_match_lines": echo_match_lines,
+                        "run_id": (cursor or {}).get("run_id"),
+                        "request_id": request_id,
+                        "checkpoint": cursor,
+                        "command": command,
+                        "transport": wait_transport,
+                        "wait_semantics": WAIT_SEMANTICS,
+                        "wait_window": wait_window,
+                    }
                     snapshot = dict(
                         snapshot,
                         matched_line=line,
+                        matched_raw_line=raw_line,
                         matched_line_index=index,
                         matched_line_count=match_count,
                         scanned_lines=scanned_lines,
                         excluded_echo_lines=excluded_echoes,
+                        echo_match_lines=echo_match_lines,
                         wait_semantics=WAIT_SEMANTICS,
-                        wait_window=(
-                            "post-dispatch"
-                            if cursor is not None
-                            else "retained-history"
-                        ),
+                        wait_window=wait_window,
                         checkpoint=cursor,
                         run_id=(cursor or {}).get("run_id"),
+                        pattern=pattern,
+                        request_id=request_id,
+                        command=command,
+                        transport=wait_transport,
+                        wait_provenance=wait_provenance,
                     )
                 return snapshot
             if (
@@ -2581,7 +2770,7 @@ class Runtime:
                     + json.dumps(snapshot["client_connection_errors"])
                 )
             if time.monotonic() >= deadline:
-                raise TimeoutError(
+                error = TimeoutError(
                     f"Timed out waiting for {signal}: {snapshot}"
                     + (
                         "; pattern "
@@ -2595,6 +2784,16 @@ class Runtime:
                         else ""
                     )
                 )
+                if signal == "pattern":
+                    error.excluded_echo_lines = excluded_echoes
+                    error.echo_match_lines = echo_match_lines
+                    error.scanned_lines = scanned_lines
+                    error.diagnosis = (
+                        "source_echo_only"
+                        if echo_match_lines and not match_count
+                        else "marker_missing"
+                    )
+                raise error
             time.sleep(min(0.1, max(0, deadline - time.monotonic())))
 
     def _client_path(self):
@@ -2763,11 +2962,15 @@ class Runtime:
             return {
                 "available": False,
                 "reason": evidence.get("reason", "no_attributed_log"),
+                "scope": evidence.get("scope"),
                 "candidates": evidence.get("candidates", []),
+                "host_wide": evidence.get("host_wide"),
+                "stale_or_peer": evidence.get("stale_or_peer"),
             }
         return {
             "available": True,
             "reason": "run_marker",
+            "scope": evidence.get("scope"),
             "path": evidence.get("path"),
             "excerpt": evidence.get("excerpt", []),
             "still_present": compose_launch_failure(evidence) is not None,
@@ -2800,11 +3003,16 @@ class Runtime:
                 evidence = {
                     "attributed": False,
                     "reason": "client_log_unavailable",
+                    "scope": "unavailable",
                     "detail": str(error)[:256],
                 }
             best = (spawn_time, evidence)
         if best is None:
-            return {"attributed": False, "reason": "no_launch_records"}
+            return {
+                "attributed": False,
+                "reason": "no_launch_records",
+                "scope": "unattributed",
+            }
         return best[1]
 
     def _record_client_launch_failure(self, failure):
@@ -2940,6 +3148,18 @@ class Runtime:
         failure = self._record_launch_failure(evidence)
         if failure:
             return ClientLaunchError(failure, self._launch_failure_message(failure))
+        error.launch_evidence = evidence
+        host_wide = evidence.get("host_wide")
+        if host_wide:
+            error.host_wide_launch_failure = host_wide
+            error.add_note(
+                "CLIENT_STEAM_AUTH_EXHAUSTED_UNATTRIBUTED: Steam auth-ticket "
+                "exhaustion was observed in a fresh client log but could not be "
+                "attributed to this launch (no run marker): "
+                + str((host_wide.get("matched") or [host_wide.get("detail")])[0])
+                + ". No per-launch failure was recorded and no launch block was "
+                "created. " + RECOVERY_GUIDANCE
+            )
         if evidence.get("attributed"):
             error.add_note(
                 "Client log attributed to this launch ("
@@ -2947,11 +3167,24 @@ class Runtime:
                 + "): "
                 + " | ".join(evidence.get("excerpt", [])[-4:])
             )
-        else:
-            error.add_note(
-                "No client log could be attributed to this launch: "
-                + str(evidence.get("reason", "unknown"))
-            )
+        if not host_wide:
+            stale = evidence.get("stale_or_peer") or {}
+            if evidence.get("scope") == SCOPE_STALE_OR_PEER or stale:
+                error.stale_or_peer_launch_evidence = stale
+                error.add_note(
+                    "Client log evidence was excluded as stale or peer data: "
+                    + str(stale.get("detail", evidence.get("reason", "unknown")))
+                    + (
+                        " Matched: " + str((stale.get("matched") or [""])[0])
+                        if stale.get("matched")
+                        else ""
+                    )
+                )
+            elif not evidence.get("attributed"):
+                error.add_note(
+                    "No client log could be attributed to this launch: "
+                    + str(evidence.get("reason", "unknown"))
+                )
         return error
 
     @_exclusive_launch_state

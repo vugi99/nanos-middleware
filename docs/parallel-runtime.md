@@ -282,9 +282,9 @@ as focused `collider testfile` runs) must be awaited without `required_outcome`.
 
 Pattern waits with a command cursor inspect output after the dispatch checkpoint. Command console echoes (`CONSOLE:`, `Executing:`, `[client_lua_run] Executing local client code:`, `[echo]`, relayed client frames, and unstamped multiline continuation lines) and completion frames (`COMMAND_END <id> {...}`) are excluded from ordinary marker waits. Completion waits must pin the request ID; a generic `COMMAND_END` pattern is insufficient.
 
-Matching is a **case-insensitive literal substring, not a regex**. Successful waits return `matched_line`, `matched_line_index`, `matched_line_count`, `scanned_lines`, `excluded_echo_lines`, `wait_semantics`, `wait_window` (`post-dispatch` with cursor, `retained-history` without), `checkpoint` and `run_id`. `execute_report` also returns `completion` with the matched `COMMAND_END` frame. Always pass the dispatch cursor to avoid matching retained history, and use a fresh PTest caller ID for each invocation.
+Matching is a **case-insensitive literal substring, not a regex**. Successful waits return `matched_line`, `matched_raw_line`, `matched_line_index`, `matched_line_count`, `scanned_lines`, `excluded_echo_lines`, `echo_match_lines`, `wait_semantics`, `wait_window` (`post-dispatch` with cursor, `retained-history` without), `checkpoint`, `run_id`, `pattern`, `request_id`, `command`, `transport` and `wait_provenance`. `execute_report` also returns top-level `request_id`/`transport` and `completion` with the matched `COMMAND_END` frame. A report filename containing a bare run ID is an ordinary literal match, not a source echo; `matched_line` and `wait_provenance` show which raw line satisfied the wait. Always pass the dispatch cursor to avoid matching retained history, and use a fresh PTest caller ID for each invocation.
 
-Command rejection (`Usage:`, `Unknown command:`, `Command not found:`) fails the wait with `CONSOLE_COMMAND_REJECTED`; nested usage lines from running PTest suites are excluded. Wait failures include `command_context` (checkpoint, server `run_id`, `log_path`, up to 64 KiB current output, awaited `pattern`, `wait_semantics`, `hint`, `closest_lines`, and `truncated_before`).
+Command rejection (`Usage:`, `Unknown command:`, `Command not found:`) fails the wait with `CONSOLE_COMMAND_REJECTED`; nested usage lines from running PTest suites are excluded. Wait failures include `command_context` (checkpoint, server `run_id`, `request_id`, `command`, `transport`, `log_path`, up to 64 KiB current output, awaited `pattern`, `wait_semantics`, `hint`, `closest_lines`, `truncated_before`, and `diagnosis`) and expose the same values as attributes on the exception (`error.output`, `error.log_path`, `error.run_id`, `error.request_id`, `error.checkpoint`, `error.truncated_before`, `error.closest_lines`, `error.matched_line`, `error.code`). `diagnosis=source_echo_only` means the literal appeared only in excluded echo/source lines. When a correlated report completed but the requested marker was not emitted, the wait remains a timeout and reports `command_completed_without_marker=true` with `diagnosis=command_completed_without_marker`; completion never satisfies an arbitrary marker. The CLI prints a bounded summary, and `--json`/`--out PATH` emit or save the complete reply.
 
 For complete long-run capture, start `read_log_page` from the command's cursor
 and follow its returned cursor while `has_more` is true. Without a cursor the
@@ -327,7 +327,10 @@ classified as `CLIENT_STEAM_AUTH_EXHAUSTED` (`client_steam_auth_exhausted`):
 `start_clients` and the command-readiness gate raise `ClientLaunchError` with
 bounded evidence instead of reporting only a timeout, and the recorded block
 refuses new launches until the operator resets it. Stale or peer log sections are
-never attributed to this launch. See
+never attributed to this launch. A fresh log containing the FATAL without this
+launch's run marker is reported separately as `host_wide_unattributed` evidence
+(`error.host_wide_launch_failure`); it does not create a per-launch block or prove
+which client failed. See
 [Client launch failure and Steam auth-ticket exhaustion](../README.md#client-launch-failure-and-steam-auth-ticket-exhaustion).
 
 ### Attributed client output

@@ -230,6 +230,13 @@ class ExecuteReportSandboxTests(WaitSandboxFixture, support.SandboxTestCase):
         # the real marker line, then COMMAND_END.
         self.assertEqual(result["wait"]["matched_line_index"], 5)
         self.assertGreaterEqual(result["wait"]["excluded_echo_lines"], 4)
+        provenance = result["wait"]["wait_provenance"]
+        self.assertEqual(provenance["request_id"], result["report"]["id"])
+        self.assertEqual(result["request_id"], result["report"]["id"])
+        self.assertEqual(provenance["command"], "lua_run")
+        self.assertEqual(provenance["transport"], "diagnostic_console")
+        self.assertEqual(provenance["matched_line"], result["wait"]["matched_line"])
+        self.assertTrue(result["completion_observed"])
 
     def test_marker_that_only_exists_in_the_submitted_source_times_out(self):
         source = '-- probe\nConsole.Log("SUBMITTED_ONLY_MARKER")\n'
@@ -246,6 +253,34 @@ class ExecuteReportSandboxTests(WaitSandboxFixture, support.SandboxTestCase):
         self.assertTrue(
             any("SUBMITTED_ONLY_MARKER" in line for line in evidence["closest_lines"])
         )
+
+    def test_completed_command_without_the_requested_marker_stays_a_timeout(self):
+        source = (
+            "-- completed probe without the requested semantic marker\n"
+            'Console.Log("REQUESTED_TERMINAL_MARKER")\n'
+        )
+        with self.install_transport(marker_lines=[]):
+            with self.assertRaises(TimeoutError) as context:
+                self.runtime.execute_report(
+                    "lua_run " + source,
+                    wait_for="REQUESTED_TERMINAL_MARKER",
+                    timeout=0,
+                )
+        error = context.exception
+        self.assertEqual(error.code, "COMMAND_TIMEOUT")
+        self.assertEqual(len(error.request_id), 32)
+        self.assertEqual(error.command, "lua_run")
+        self.assertEqual(error.transport, "diagnostic_console")
+        self.assertTrue(error.completion_observed)
+        self.assertEqual(error.completion_status, "completed")
+        self.assertTrue(error.command_completed_without_marker)
+        self.assertEqual(error.diagnosis, "command_completed_without_marker")
+        self.assertEqual(error.pattern, "REQUESTED_TERMINAL_MARKER")
+        self.assertEqual(error.completion_id, error.request_id)
+        self.assertIn("COMMAND_END", error.output)
+        legacy = json.loads(str(error).split("; command context: ", 1)[1])
+        self.assertTrue(legacy["command_completed_without_marker"])
+        self.assertEqual(legacy["completion_id"], error.request_id)
 
     def test_repeated_identical_markers_count_only_real_output(self):
         source = '-- probe\nlocal M = "REPEATED_MARKER"\n'
