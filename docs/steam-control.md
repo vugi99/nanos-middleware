@@ -34,7 +34,7 @@ the stable machine-readable reason; the exit code alone is not enough.
 
 | Command | Behavior |
 | --- | --- |
-| `status` | Read-only. Returns the identity-verified Steam process snapshot, the last persisted operation, and the current cooldown. Never writes the state file. |
+| `status` | Read-only. Returns the identity-verified Steam process snapshot, the last persisted operation, current cooldown, host degradation and Windows physical memory. Never writes either state file. |
 | `start` | Launches the first existing configured Steam executable when Steam is not running. If a verified Steam is already running it returns `no_op: true` (`changed: false`) without touching cooldown. |
 | `restart` | Refuses if Steam is not running (`steam_not_running`). Otherwise closes only identity-verified Steam PIDs gracefully, force-closes any survivor after the graceful timeout, confirms all targets are gone, then launches Steam and confirms a verified process. |
 
@@ -61,6 +61,35 @@ If a failed launch reports `host_wide_unattributed` / `CLIENT_STEAM_AUTH_EXHAUST
 instead of a recorded block, the shared client log had the FATAL but not this
 launch's run marker. There is nothing to reset; restart Steam once and let the next
 launch write its own marker and probe again.
+
+The authenticated Windows bridge exposes the same receipt through its
+`steam_status` action. `runner.py host status` includes that receipt in its
+`steam` field. A host-wide exhaustion observation is saved in
+`.logs/windows-host/steam_degradation.json` with the identity of the verified
+Steam process. The middleware and session manager refuse a later bridged client
+launch while that same Steam process remains active. Once Steam is restarted and
+a different verified process identity appears, the degradation is reported as
+recovered; the new process's pending-ticket count remains unknown.
+
+If Steam is stopped or its executable and creation identity are not verified
+when exhaustion is reported, the bridge refuses to persist a degradation marker
+and returns `steam_identity_unavailable` with `recorded: false`. Steam status
+remains degraded while stopped or unverified. This avoids leaving a marker that
+cannot be tied to a process and therefore could never be safely cleared; retry
+after Steam status shows a verified process.
+
+`auth_tickets.pending` and `auth_tickets.available` are `null` because Steam
+does not expose a supported count. `auth_tickets.state` is `exhausted` only after
+the middleware observes a fresh host-wide exhaustion FATAL; otherwise it is
+`unknown` with a reason. `host_state.memory_mb.available` and `total` are measured
+from Windows CIM in MiB with an `observed_at` timestamp. Failed or unsupported
+memory inspection returns null values and a reason; callers must not substitute
+memory from WSL or a container.
+
+An older bridge process does not recognize `steam_status`. Its `host status`
+receipt reports Steam state as unknown, and bridged client launches fail closed
+until the Windows bridge is restarted from an allowed host context so it loads
+the updated `scripts/windows_host.py`.
 
 1. `steam status`. If the command returns `unsupported_platform`, move the
    invocation to native Windows; do not retry it in a loop from WSL.
@@ -240,7 +269,10 @@ A successful mutating receipt contains:
 and `verified`; the array is omitted above for readability. A refused or failed
 command has `ok: false`, a stable `code`, a human-readable `message`, and the
 same evidence fields where they exist (`before`, `after`, `steps`,
-`process_exit_codes`, `cooldown`). `status` adds `read_only: true`.
+`process_exit_codes`, `cooldown`). `status` adds `read_only: true` and
+`host_state` with `status`, `degraded`, `reason`, `auth_tickets`, `memory_mb`,
+and `recovery`. `steam_process` repeats the process state inside `host_state` so
+bridge clients can consume the status in one object.
 
 ## Manual native Windows verification gate
 

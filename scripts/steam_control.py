@@ -16,6 +16,7 @@ limited to identity-verified Steam PIDs (never a process-name kill).
 """
 
 import base64
+import hashlib
 import json
 import math
 import ntpath
@@ -39,6 +40,7 @@ DEFAULT_PROCESS_NAMES = ("steam.exe",)
 DEFAULT_RESTART_COOLDOWN_SECONDS = 120
 DEFAULT_GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS = 20.0
 DEFAULT_STATE_FILE = ".logs/steam_control_state.json"
+DEFAULT_DEGRADATION_FILE = ".logs/windows-host/steam_degradation.json"
 START_CONFIRMATION_TIMEOUT_SECONDS = 20.0
 SHUTDOWN_CONFIRMATION_TIMEOUT_SECONDS = 10.0
 LOCK_TIMEOUT_SECONDS = 10.0
@@ -592,6 +594,79 @@ class WindowsSteamHost:
             )
         return normalized
 
+    def memory_snapshot(self):
+        """Return native Windows physical memory counters in KiB."""
+        if self.platform != "win32":
+            raise SteamError(
+                "unsupported_platform",
+                f"Windows memory inspection is unavailable on platform {self.platform!r}.",
+                exit_code=2,
+                details={"platform": self.platform, "supported_platform": "win32"},
+            )
+        script = """$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$item = Get-CimInstance Win32_OperatingSystem
+ConvertTo-Json -InputObject @{
+    available_kb=[int64]$item.FreePhysicalMemory
+    total_kb=[int64]$item.TotalVisibleMemorySize
+} -Compress
+"""
+        encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+        try:
+            completed = subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-EncodedCommand",
+                    encoded,
+                ],
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=10,
+                **_hidden_process_options(),
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise SteamError(
+                "memory_inspection_failed",
+                f"Windows memory inspection could not run: {exc}",
+            ) from exc
+        if completed.returncode != 0:
+            raise SteamError(
+                "memory_inspection_failed",
+                "Windows memory inspection failed (PowerShell exit "
+                f"{completed.returncode}): {_bounded_text(completed.stderr)}",
+            )
+        try:
+            result = json.loads((completed.stdout or "").lstrip("\ufeff"))
+        except ValueError as exc:
+            raise SteamError(
+                "memory_inspection_failed",
+                f"Windows memory inspection returned invalid JSON: {exc}",
+            ) from exc
+        if not isinstance(result, dict):
+            raise SteamError(
+                "memory_inspection_failed",
+                "Windows memory inspection returned an unexpected document",
+            )
+        available = result.get("available_kb")
+        total = result.get("total_kb")
+        if (
+            isinstance(available, bool)
+            or not isinstance(available, int)
+            or available < 0
+            or isinstance(total, bool)
+            or not isinstance(total, int)
+            or total < 1
+            or available > total
+        ):
+            raise SteamError(
+                "memory_inspection_failed",
+                "Windows memory inspection returned invalid physical memory counters",
+            )
+        return {"available_kb": available, "total_kb": total}
+
     def launch(self, executable):
         if self.platform != "win32":
             raise SteamError(
@@ -681,6 +756,7 @@ class SteamController:
         sleep=time.sleep,
         exists=os.path.isfile,
         base_dir=None,
+        degradation_path=None,
     ):
         self.config = config
         self.host = host
@@ -689,6 +765,13 @@ class SteamController:
         self.exists = exists
         self.state_path = config.state_path(base_dir)
         self.lock_path = self.state_path.with_name(self.state_path.name + ".lock")
+        self.degradation_path = (
+            Path(degradation_path).expanduser().resolve(strict=False)
+            if degradation_path is not None
+            else (Path(base_dir or Path.cwd()) / DEFAULT_DEGRADATION_FILE).resolve(
+                strict=False
+            )
+        )
 
     def error_result(self, command, error):
         result = self._base(command)
@@ -702,6 +785,10 @@ class SteamController:
         except SteamError as exc:
             result = self.error_result("status", exc)
             result["read_only"] = True
+            result["process"] = self._unavailable_process()
+            result["host_state"] = self._host_state(
+                None, self._unknown_memory(exc.message), cooldown=None
+            )
             return result
         cooldown = self._cooldown(state)
         try:
@@ -711,8 +798,12 @@ class SteamController:
             result["read_only"] = True
             result["cooldown"] = cooldown
             result["process"] = self._unavailable_process()
+            result["host_state"] = self._host_state(
+                None, self._unknown_memory(exc.message), cooldown=cooldown
+            )
             return result
         result = self._base("status")
+        memory = self._memory_status()
         result.update(
             {
                 "ok": True,
@@ -720,9 +811,263 @@ class SteamController:
                 "read_only": True,
                 "cooldown": cooldown,
                 "process": self._public_process(matched),
+                "host_state": self._host_state(matched, memory, cooldown=cooldown),
             }
         )
         return result
+
+    def report_auth_ticket_exhaustion(self):
+        """Persist a host-wide auth-ticket failure for later launch preflight."""
+        self._require_windows("status")
+        matched = self._inspect()
+        identity = self._steam_identity(matched)
+        if identity is None:
+            process_state = self._public_process(matched)["state"]
+            raise SteamError(
+                "steam_identity_unavailable",
+                "Cannot persist host-wide Steam auth-ticket exhaustion because "
+                "Steam is stopped or its executable and creation identity are "
+                "not verified. No degradation marker was written; inspect "
+                "'steam status' and retry after Steam is verified.",
+                details={"steam_process_state": process_state, "recorded": False},
+            )
+        try:
+            prior = self._read_degradation()
+        except SteamError:
+            prior = None
+        document = (
+            prior
+            if prior and identity and prior.get("steam_identity") == identity
+            else {
+                "version": 1,
+                "code": "CLIENT_STEAM_AUTH_EXHAUSTED",
+                "detected_at": _utc_iso(self.clock()),
+                "steam_identity": identity,
+                "steam_process_state": self._public_process(matched)["state"],
+            }
+        )
+        try:
+            _atomic_write(self.degradation_path, document)
+        except OSError as exc:
+            raise SteamError(
+                "degradation_state_write_failed",
+                f"Cannot write host degradation state {self.degradation_path}: {exc}.",
+                details={"state_file": str(self.degradation_path)},
+            ) from exc
+        state = _read_state(self.state_path)
+        return {
+            "ok": True,
+            "command": "report_auth_ticket_exhaustion",
+            "recorded": True,
+            "host_state": self._host_state(
+                matched,
+                self._memory_status(),
+                cooldown=self._cooldown(state),
+            ),
+        }
+
+    def _memory_status(self):
+        observed_at = _utc_iso(self.clock())
+        inspect_memory = getattr(self.host, "memory_snapshot", None)
+        if not callable(inspect_memory):
+            return self._unknown_memory(
+                "This host implementation does not expose Windows physical memory."
+            )
+        try:
+            snapshot = inspect_memory()
+        except (SteamError, OSError) as exc:
+            return self._unknown_memory(str(exc))
+        if not isinstance(snapshot, dict):
+            return self._unknown_memory("Windows memory inspection returned no object.")
+        available = snapshot.get("available_kb")
+        total = snapshot.get("total_kb")
+        if (
+            isinstance(available, bool)
+            or not isinstance(available, int)
+            or available < 0
+            or isinstance(total, bool)
+            or not isinstance(total, int)
+            or total < 1
+            or available > total
+        ):
+            return self._unknown_memory(
+                "Windows memory inspection returned invalid physical memory counters."
+            )
+        return {
+            "available": available // 1024,
+            "total": total // 1024,
+            "observed_at": observed_at,
+            "reason": None,
+        }
+
+    @staticmethod
+    def _unknown_memory(reason):
+        return {
+            "available": None,
+            "total": None,
+            "observed_at": None,
+            "reason": _bounded_text(reason, 512),
+        }
+
+    def _steam_identity(self, matched):
+        if not matched or any(
+            not row.get("executable") or not row.get("created") for row in matched
+        ):
+            return None
+        rows = sorted(
+            (
+                _path_key(row.get("executable") or ""),
+                row.get("created") or "",
+            )
+            for row in matched
+        )
+        encoded = json.dumps(rows, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
+    def _read_degradation(self):
+        try:
+            text = self.degradation_path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        except (OSError, UnicodeError) as exc:
+            raise SteamError(
+                "degradation_state_unreadable",
+                f"Host degradation state {self.degradation_path} cannot be read: {exc}.",
+                details={"state_file": str(self.degradation_path)},
+            ) from exc
+        try:
+            document = json.loads(text)
+        except ValueError as exc:
+            raise SteamError(
+                "degradation_state_unreadable",
+                f"Host degradation state {self.degradation_path} is not valid JSON: {exc}.",
+                details={"state_file": str(self.degradation_path)},
+            ) from exc
+        if (
+            not isinstance(document, dict)
+            or type(document.get("version")) is not int
+            or document.get("version") != 1
+            or document.get("code") != "CLIENT_STEAM_AUTH_EXHAUSTED"
+            or not isinstance(document.get("detected_at"), str)
+            or document.get("steam_process_state")
+            not in ("stopped", "running", "running_unverified")
+            or document.get("steam_identity") is not None
+            and not re.fullmatch(r"[0-9a-f]{64}", str(document["steam_identity"]))
+        ):
+            raise SteamError(
+                "degradation_state_unreadable",
+                f"Host degradation state {self.degradation_path} has an unsupported or invalid schema.",
+                details={"state_file": str(self.degradation_path)},
+            )
+        return document
+
+    def _host_state(self, matched, memory, *, cooldown):
+        process = (
+            self._unavailable_process()
+            if matched is None
+            else self._public_process(matched)
+        )
+        try:
+            degradation = self._read_degradation()
+        except SteamError as exc:
+            degradation = None
+            degradation_error = exc.message
+        else:
+            degradation_error = None
+
+        current_identity = (
+            self._steam_identity(matched) if matched is not None else None
+        )
+        observed_failure = bool(degradation)
+        identity_known = bool(degradation and degradation.get("steam_identity"))
+        recovered = bool(
+            observed_failure
+            and current_identity
+            and (
+                (identity_known and current_identity != degradation["steam_identity"])
+                or degradation.get("steam_process_state") == "stopped"
+            )
+        )
+        if degradation_error:
+            status = "unknown"
+            degraded = None
+            reason = degradation_error
+        elif matched is None:
+            status = "unknown"
+            degraded = None
+            reason = "Steam process inspection is unavailable."
+        elif not matched:
+            status = "degraded"
+            degraded = True
+            reason = "Steam is not running on the Windows host."
+        elif any(not row.get("verified") for row in matched):
+            status = "degraded"
+            degraded = True
+            reason = "A Steam process is present but its executable identity is not verified."
+        elif observed_failure and not recovered:
+            status = "degraded"
+            degraded = True
+            reason = (
+                "Host-wide Steam auth-ticket exhaustion was observed; restart Steam "
+                "on this Windows host before launching more clients."
+            )
+        else:
+            status = "healthy"
+            degraded = False
+            reason = (
+                "Steam process identity changed after the recorded auth-ticket "
+                "exhaustion; the current ticket count is unknown."
+                if recovered
+                else None
+            )
+
+        if observed_failure and not recovered:
+            ticket_state = "exhausted"
+            ticket_reason = "A host-wide auth-ticket exhaustion was observed."
+        elif recovered:
+            ticket_state = "unknown"
+            ticket_reason = (
+                "Steam was restarted; the current pending-ticket count is not exposed."
+            )
+        else:
+            ticket_state = "unknown"
+            ticket_reason = (
+                "Steam does not expose a supported API for its pending Web API auth-ticket count; "
+                "no host-wide exhaustion has been observed."
+            )
+
+        recovery_action = (
+            "steam restart" if process["state"] == "running" else "steam start"
+        )
+        recovery = {
+            "steam_command": recovery_action,
+            "cooldown_state_file": _bounded_text(self.state_path, MAX_PATH_CHARS),
+            "degradation_state_file": _bounded_text(
+                self.degradation_path, MAX_PATH_CHARS
+            ),
+            "client_reset_command": (
+                'runner.py client reset-launch-failure --reason "Steam host recovered"'
+            ),
+        }
+        return {
+            "status": status,
+            "degraded": degraded,
+            "reason": reason,
+            "steam_process": process,
+            "degradation_detected_at": (
+                degradation.get("detected_at") if degradation else None
+            ),
+            "degradation_recovered": recovered,
+            "auth_tickets": {
+                "state": ticket_state,
+                "pending": None,
+                "available": None,
+                "reason": ticket_reason,
+            },
+            "memory_mb": memory,
+            "recovery": recovery,
+            "cooldown": cooldown,
+        }
 
     def start(self):
         self._require_allowed("start")
@@ -1300,6 +1645,7 @@ def dispatch(
     sleep=time.sleep,
     exists=os.path.isfile,
     base_dir=None,
+    degradation_path=None,
 ):
     """Run one command and always return a serializable receipt."""
     host = host if host is not None else WindowsSteamHost(config.process_names)
@@ -1310,6 +1656,7 @@ def dispatch(
         sleep=sleep,
         exists=exists,
         base_dir=base_dir,
+        degradation_path=degradation_path,
     )
     try:
         if command == "status":
@@ -1318,6 +1665,8 @@ def dispatch(
             result = controller.start()
         elif command == "restart":
             result = controller.restart()
+        elif command == "report_auth_ticket_exhaustion":
+            result = controller.report_auth_ticket_exhaustion()
         else:
             raise SteamError(
                 "unknown_command",

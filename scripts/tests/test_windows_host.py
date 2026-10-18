@@ -15,6 +15,40 @@ from support import SandboxTestCase
 
 
 class HostTests(SandboxTestCase):
+    def test_steam_status_is_exposed_as_authenticated_read_only_host_action(self):
+        receipt = {
+            "ok": True,
+            "host_state": {"degraded": False, "memory_mb": {"available": 4096}},
+        }
+        with patch("steam_control.load_config", return_value="config") as load, patch(
+            "steam_control.dispatch", return_value=receipt
+        ) as dispatch:
+            result = windows_host.dispatch("steam_status", {}, "game.exe")
+        self.assertIs(result, receipt)
+        load.assert_called_once_with()
+        dispatch.assert_called_once_with(
+            "status", "config", base_dir=windows_host.Path.cwd()
+        )
+
+    def test_steam_degradation_report_requires_known_exhaustion_code(self):
+        with self.assertRaisesRegex(windows_host.HostError, "Invalid Steam degradation report"):
+            windows_host.dispatch("steam_degradation_report", {"code": "other"}, "game.exe")
+
+        with patch("steam_control.load_config", return_value="config"), patch(
+            "steam_control.dispatch", return_value={"recorded": True}
+        ) as dispatch:
+            result = windows_host.dispatch(
+                "steam_degradation_report",
+                {"code": "CLIENT_STEAM_AUTH_EXHAUSTED"},
+                "game.exe",
+            )
+        self.assertTrue(result["recorded"])
+        dispatch.assert_called_once_with(
+            "report_auth_ticket_exhaustion",
+            "config",
+            base_dir=windows_host.Path.cwd(),
+        )
+
     @contextmanager
     def repair_fixture(self, *, health=None, rows=None, argv=None, result=None):
         workspace = str(windows_host.Path.cwd())
