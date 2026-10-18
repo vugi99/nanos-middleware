@@ -55,7 +55,7 @@ class SteamHostStateTests(unittest.TestCase):
             patch.object(
                 self.runtime,
                 "_client_path",
-                return_value=Path("/mnt/c/Game/NanosWorld.exe"),
+                return_value=Path(r"C:\Game\NanosWorld.exe"),
             ),
             patch("nanos_middleware.runtime.subprocess.Popen") as spawn,
         ):
