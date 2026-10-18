@@ -241,6 +241,7 @@ class RuntimeLaunchFailureTests(unittest.TestCase):
             "runtime_executable": "C:\\Game\\NanosWorld.exe",
             "launch": {"pid": 4242},
             "runtime_monitor": True,
+            "steam_degradation_report": {"ok": True},
         }[action]
         return bridge
 
