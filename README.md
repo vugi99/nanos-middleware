@@ -942,13 +942,19 @@ fail_fast=False, required_outcome="complete")` and
 required_outcome="complete")`. Use the command's returned cursor for fresh waits.
 For unstructured summary waits in Python, call `Runtime.wait("pattern", pattern="Summary:", timeout=60)`
 or `Runtime.execute_report(command, wait_for="Summary:")` without `required_outcome`.
-A successful pattern wait returns `matched_line`, `matched_line_index`,
-`matched_line_count`, `scanned_lines`, `excluded_echo_lines`, `wait_semantics`,
-`wait_window`, `checkpoint` and `run_id`. `wait_window` is `post-dispatch` when a
+A successful pattern wait returns `matched_line`, `matched_raw_line`,
+`matched_line_index`, `matched_line_count`, `scanned_lines`,
+`excluded_echo_lines`, `echo_match_lines`, `wait_semantics`, `wait_window`,
+`checkpoint`, `run_id`, `pattern`, `request_id`, `command`, `transport` and a
+consolidated `wait_provenance` mapping. `wait_window` is `post-dispatch` when a
 cursor was supplied and `retained-history` otherwise; a retained-history wait is
 not anchored to a command checkpoint and can match an older marker, so always
 pass the cursor returned by the dispatch. `execute_report` additionally returns
-`completion` with the matched `COMMAND_END` frame, its checkpoint and `run_id`.
+`completion` with the matched `COMMAND_END` frame, its checkpoint and `run_id`,
+plus top-level `request_id` and `transport`. Because matching is literal, a
+report filename containing a bare run ID is an ordinary match; inspect
+`matched_line`/`wait_provenance` to see that the selected marker was a filename
+or another nested invocation rather than terminal output.
 
 ### Evaluating in a package environment
 
