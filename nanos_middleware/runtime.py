@@ -1759,14 +1759,38 @@ class Runtime:
                 report["incomplete"] = True
         wait_result = None
         if report["ok"] and wait_for:
-            wait_result = self.wait(
-                "pattern",
-                pattern=wait_for,
-                cursor=cursor,
-                timeout=max(0, deadline - time.monotonic()),
-                fail_fast=fail_fast,
-                required_outcome=required_outcome,
-            )
+            try:
+                wait_result = self.wait(
+                    "pattern",
+                    pattern=wait_for,
+                    cursor=cursor,
+                    timeout=max(0, deadline - time.monotonic()),
+                    fail_fast=fail_fast,
+                    required_outcome=required_outcome,
+                    request_id=request["id"],
+                    command=request["command"],
+                    transport="diagnostic_console",
+                )
+            except TimeoutError as error:
+                # The correlated report proved the command completed, but the
+                # caller-selected semantic marker is absent. Keep the wait a
+                # timeout (never satisfy it implicitly) and say explicitly what
+                # was observed, with the request identity and matched window.
+                context = dict(getattr(error, "command_context", None) or {})
+                context.update(
+                    request_id=request["id"],
+                    command=request["command"],
+                    transport="diagnostic_console",
+                    completion_observed=True,
+                    completion_status=report.get("status"),
+                    completion_ok=report.get("ok"),
+                    completion_id=request["id"],
+                    completion_checkpoint=completion.get("checkpoint"),
+                    command_completed_without_marker=True,
+                    diagnosis="command_completed_without_marker",
+                )
+                self._set_command_context(error, context)
+                raise
             output = self.logs(cursor)
         result = {
             "cursor": cursor,
@@ -1774,6 +1798,9 @@ class Runtime:
             "status": report["status"],
             "report": report,
             "wait": wait_result,
+            "request_id": request["id"],
+            "transport": "diagnostic_console",
+            "completion_observed": bool(completion),
             # Structured completion contract: the id-bound protocol frame, never
             # a JSON key order or a source echo. `parse_report` validates the
             # payload fields (id/command/ok/status) independently.
@@ -2688,21 +2715,48 @@ class Runtime:
                             )
                 if signal == "pattern":
                     index, line = matched_lines[count - 1]
+                    raw_line = matched_raw_lines[count - 1][1]
+                    wait_window = (
+                        "post-dispatch" if cursor is not None else "retained-history"
+                    )
+                    wait_transport = transport or (
+                        "console" if cursor is not None else "retained-log"
+                    )
+                    wait_provenance = {
+                        "pattern": pattern,
+                        "matched_line": line,
+                        "matched_raw_line": raw_line,
+                        "matched_line_index": index,
+                        "matched_line_count": match_count,
+                        "scanned_lines": scanned_lines,
+                        "excluded_echo_lines": excluded_echoes,
+                        "echo_match_lines": echo_match_lines,
+                        "run_id": (cursor or {}).get("run_id"),
+                        "request_id": request_id,
+                        "checkpoint": cursor,
+                        "command": command,
+                        "transport": wait_transport,
+                        "wait_semantics": WAIT_SEMANTICS,
+                        "wait_window": wait_window,
+                    }
                     snapshot = dict(
                         snapshot,
                         matched_line=line,
+                        matched_raw_line=raw_line,
                         matched_line_index=index,
                         matched_line_count=match_count,
                         scanned_lines=scanned_lines,
                         excluded_echo_lines=excluded_echoes,
+                        echo_match_lines=echo_match_lines,
                         wait_semantics=WAIT_SEMANTICS,
-                        wait_window=(
-                            "post-dispatch"
-                            if cursor is not None
-                            else "retained-history"
-                        ),
+                        wait_window=wait_window,
                         checkpoint=cursor,
                         run_id=(cursor or {}).get("run_id"),
+                        pattern=pattern,
+                        request_id=request_id,
+                        command=command,
+                        transport=wait_transport,
+                        wait_provenance=wait_provenance,
                     )
                 return snapshot
             if (
