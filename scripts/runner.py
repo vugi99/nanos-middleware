@@ -292,6 +292,24 @@ def _normalize_argv(argv=None):
             i += 1
     return normalized
 
+def _add_command_reply_options(parser):
+    """Machine-readable command reply plus a complete saved failure reply."""
+    parser.add_argument(
+        "--json",
+        dest="json_reply",
+        action="store_true",
+        help="Print one JSON command reply (human diagnostics stay on stderr)",
+    )
+    parser.add_argument(
+        "--out",
+        metavar="PATH",
+        help=(
+            "Write the complete JSON command reply to PATH (including the "
+            "bounded command context on failure)"
+        ),
+    )
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Unified Nanos World Middleware Tooling")
     parser.add_argument("--host-dir", help="Operator-started Windows bridge directory, independent of --workspace")
@@ -374,6 +392,7 @@ def main(argv=None):
                                     help='Keep waiting through native Lua compile errors from expected fixtures')
         command_parser.add_argument('--require-outcome', dest='required_outcome',
                                     help='Require exactly one structured outcome on the matched --wait-for line, written as outcome=VALUE or JSON "outcome":"VALUE" (order-independent); other or missing outcomes fail (use for structured markers such as PTEST_SESSION_FINISH or COLLIDER_FOCUSED_RESULT; do not use for unstructured testfile/testdir summaries)')
+        _add_command_reply_options(command_parser)
 
     # Lua evaluation always uses the correlated diagnostics route, even for one line.
     for parent in (subparsers, server_sub):
@@ -395,6 +414,7 @@ def main(argv=None):
         evaluation.add_argument("--wait-for-file-max-age", type=float)
         evaluation.add_argument("--timeout", type=int, default=120)
         evaluation.add_argument("--verbose", action="store_true")
+        _add_command_reply_options(evaluation)
         evaluation.set_defaults(lua=True)
 
     # --- Client Subcommands ---
@@ -411,6 +431,7 @@ def main(argv=None):
     client_eval.add_argument("--wait-for-file-max-age", type=float)
     client_eval.add_argument("--timeout", type=int, default=120)
     client_eval.add_argument("--verbose", action="store_true")
+    _add_command_reply_options(client_eval)
     client_eval.set_defaults(lua=True)
 
     client_start = client_sub.add_parser("start", help="Start NanosWorld client(s)")
@@ -683,6 +704,8 @@ def main(argv=None):
             wait_for_file_max_age=args.wait_for_file_max_age,
             verbose=args.verbose,
             **({"package": args.package} if args.package is not None else {}),
+            **({"as_json": True} if getattr(args, "json_reply", False) else {}),
+            **({"out": args.out} if getattr(args, "out", None) else {}),
         ):
             sys.exit(1)
         return
@@ -718,6 +741,10 @@ def main(argv=None):
                 execute_options["required_outcome"] = args.required_outcome
             if args.verbose:
                 execute_options["verbose"] = True
+            if getattr(args, "json_reply", False):
+                execute_options["as_json"] = True
+            if getattr(args, "out", None):
+                execute_options["out"] = args.out
             if args.wait_for_file:
                 execute_options.update(wait_for_file=args.wait_for_file, wait_for_file_max_age=args.wait_for_file_max_age)
             if args.wait_for_file_max_age is not None and not args.wait_for_file:
@@ -760,6 +787,10 @@ def main(argv=None):
             execute_options["required_outcome"] = args.required_outcome
         if args.verbose:
             execute_options["verbose"] = True
+        if getattr(args, "json_reply", False):
+            execute_options["as_json"] = True
+        if getattr(args, "out", None):
+            execute_options["out"] = args.out
         if args.wait_for_file:
             execute_options.update(wait_for_file=args.wait_for_file, wait_for_file_max_age=args.wait_for_file_max_age)
         if args.wait_for_file_max_age is not None and not args.wait_for_file:
