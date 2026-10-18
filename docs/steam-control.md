@@ -57,6 +57,11 @@ when the current directory is already the server workspace. Do **not** pass
 
 Recommended recovery sequence after `CLIENT_STEAM_AUTH_EXHAUSTED`:
 
+If a failed launch reports `host_wide_unattributed` / `CLIENT_STEAM_AUTH_EXHAUSTED_UNATTRIBUTED`
+instead of a recorded block, the shared client log had the FATAL but not this
+launch's run marker. There is nothing to reset; restart Steam once and let the next
+launch write its own marker and probe again.
+
 1. `steam status`. If the command returns `unsupported_platform`, move the
    invocation to native Windows; do not retry it in a loop from WSL.
 2. If `cooldown.active` is `true`, wait at least `cooldown.remaining_seconds`

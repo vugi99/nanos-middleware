@@ -19,6 +19,7 @@ import server
 import signals
 import webui
 from support import SandboxTestCase
+from nanos_middleware import ClientLaunchError
 
 standalone = importlib.import_module("standalone")
 
@@ -150,6 +151,27 @@ class ClientLaunchFailureCliTests(SandboxTestCase):
         self.assertIn("Restart Steam", text)
         self.assertIn("runner.py client reset-launch-failure", text)
         self.assertIn("still_present", text)
+
+    def test_print_exception_surfaces_launch_evidence_and_notes(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            standalone.print_exception(
+                ClientLaunchError(dict(BLOCK), json.dumps(BLOCK))
+            )
+        text = output.getvalue()
+        self.assertIn("CLIENT_STEAM_AUTH_EXHAUSTED (client_steam_auth_exhausted)", text)
+        self.assertIn("matched:", text)
+        self.assertIn("Restart Steam", text)
+        self.assertIn("runner.py client reset-launch-failure", text)
+        self.assertNotIn('"reason": "client_steam_auth_exhausted"', text)
+
+        error = RuntimeError("launch refused")
+        error.add_note("CLIENT_STEAM_AUTH_EXHAUSTED_UNATTRIBUTED: no run marker")
+        rendered = io.StringIO()
+        with redirect_stdout(rendered):
+            standalone.print_exception(error)
+        self.assertIn("Error: launch refused", rendered.getvalue())
+        self.assertIn("CLIENT_STEAM_AUTH_EXHAUSTED_UNATTRIBUTED", rendered.getvalue())
 
     def test_client_launch_status_uses_the_supplied_runtime(self):
         runtime = Mock()

@@ -327,7 +327,10 @@ classified as `CLIENT_STEAM_AUTH_EXHAUSTED` (`client_steam_auth_exhausted`):
 `start_clients` and the command-readiness gate raise `ClientLaunchError` with
 bounded evidence instead of reporting only a timeout, and the recorded block
 refuses new launches until the operator resets it. Stale or peer log sections are
-never attributed to this launch. See
+never attributed to this launch. A fresh log containing the FATAL without this
+launch's run marker is reported separately as `host_wide_unattributed` evidence
+(`error.host_wide_launch_failure`); it does not create a per-launch block or prove
+which client failed. See
 [Client launch failure and Steam auth-ticket exhaustion](../README.md#client-launch-failure-and-steam-auth-ticket-exhaustion).
 
 ### Attributed client output

@@ -137,6 +137,62 @@ class LaunchLogAttributionTests(unittest.TestCase):
         self.assertNotIn("private-value", excerpt)
         self.assertIn("Failed to get Steam Auth Ticket", evidence["matched"][0])
 
+    def test_host_wide_fatal_without_a_run_marker_is_not_a_launch_failure(self):
+        self.write(FATAL)
+        evidence = launch.attribute_launch_log(self.logs, RUN_A, self.now)
+        self.assertFalse(evidence["attributed"])
+        self.assertEqual(evidence["scope"], launch.SCOPE_HOST_WIDE_UNATTRIBUTED)
+        self.assertEqual(evidence["host_wide"]["code"], "CLIENT_STEAM_AUTH_EXHAUSTED")
+        self.assertIn(
+            "Too many Steam auth tickets", evidence["host_wide"]["matched"][0]
+        )
+        self.assertIsNone(launch.launch_failure_evidence(self.logs, RUN_A, self.now))
+
+    def test_stale_fatal_before_the_current_marker_is_excluded(self):
+        self.write(FATAL + header(RUN_B))
+        attributed = launch.attribute_launch_log(self.logs, RUN_B, self.now)
+        self.assertTrue(attributed["attributed"])
+        self.assertEqual(attributed["scope"], launch.SCOPE_STALE_OR_PEER)
+        self.assertEqual(
+            attributed["stale_or_peer"]["status"], "outside_current_section"
+        )
+        self.assertIsNone(launch.compose_launch_failure(attributed))
+
+    def test_peer_fatal_after_another_marker_is_excluded(self):
+        self.write(header(RUN_A) + header(RUN_B) + FATAL)
+        attributed = launch.attribute_launch_log(self.logs, RUN_A, self.now)
+        self.assertTrue(attributed["attributed"])
+        self.assertEqual(attributed["scope"], launch.SCOPE_STALE_OR_PEER)
+        self.assertIn(
+            "Too many Steam auth tickets",
+            attributed["stale_or_peer"]["matched"][0],
+        )
+        self.assertIsNone(launch.compose_launch_failure(attributed))
+
+    def test_host_wide_fatal_is_detected_in_nul_padded_records(self):
+        self.write("\x00".join(FATAL.splitlines(keepends=True)) + "\x00")
+        evidence = launch.attribute_launch_log(self.logs, RUN_A, self.now)
+        self.assertEqual(evidence["scope"], launch.SCOPE_HOST_WIDE_UNATTRIBUTED)
+        self.assertEqual(evidence["host_wide"]["code"], "CLIENT_STEAM_AUTH_EXHAUSTED")
+
+    def test_peer_marker_without_the_current_marker_is_peer_data(self):
+        self.write(header(RUN_B) + FATAL)
+        evidence = launch.attribute_launch_log(self.logs, RUN_A, self.now)
+        self.assertFalse(evidence["attributed"])
+        self.assertEqual(evidence["scope"], launch.SCOPE_STALE_OR_PEER)
+        self.assertEqual(evidence["stale_or_peer"]["status"], "peer_marker_only")
+        self.assertIsNone(launch.launch_failure_evidence(self.logs, RUN_A, self.now))
+
+    def test_truncated_window_without_a_marker_is_not_host_wide(self):
+        self.write("x" * 4096 + "\n" + FATAL)
+        evidence = launch.attribute_launch_log(
+            self.logs, RUN_A, self.now, max_scan_bytes=1024
+        )
+        self.assertFalse(evidence["attributed"])
+        self.assertNotEqual(evidence["scope"], launch.SCOPE_HOST_WIDE_UNATTRIBUTED)
+        self.assertEqual(evidence["scope"], launch.SCOPE_UNATTRIBUTED)
+        self.assertTrue(evidence["candidates"][0]["truncated_before"])
+
     def test_log_directory_override_and_candidate_bound(self):
         directory = launch.client_log_directory({"NANOS_CLIENT_LOG_DIR": "C:\\Logs"})
         self.assertEqual(str(directory).replace("\\", "/"), "/mnt/c/Logs")
@@ -391,6 +447,88 @@ class RuntimeLaunchFailureTests(unittest.TestCase):
         self.assertEqual(str(raised.exception), "launch refused")
         self.assertTrue(
             any("Something else broke" in note for note in raised.exception.__notes__)
+        )
+        self.assertIsNone(self.runtime.client_launch_failure())
+
+    def test_host_wide_exhaustion_is_reported_without_a_launch_block(self):
+        (self.logs / "NanosWorldCore.log").write_bytes(FATAL.encode("utf-8"))
+        self.runtime.bridge = self.refusing_bridge()
+
+        original_token_hex = secrets.token_hex
+
+        def token_hex(size=32):
+            return RUN_A if size == 12 else original_token_hex(size)
+
+        with (
+            patch("nanos_middleware.runtime.sys.platform", "win32"),
+            patch("nanos_middleware.runtime.secrets.token_hex", side_effect=token_hex),
+            patch(
+                "nanos_middleware.runtime.client_log_directory",
+                return_value=self.logs,
+            ),
+            patch.object(
+                self.runtime,
+                "_checked_client_preflight",
+                return_value={"allowed": True},
+            ),
+            patch.object(self.runtime, "stop_clients") as stop,
+        ):
+            with self.assertRaises(RuntimeError) as raised:
+                self.runtime.start_clients(
+                    1, 7777, skip_steam_check=True, launch_failure_probe=0
+                )
+        error = raised.exception
+        self.assertEqual(str(error), "launch refused")
+        notes = "\n".join(error.__notes__)
+        self.assertIn("CLIENT_STEAM_AUTH_EXHAUSTED_UNATTRIBUTED", notes)
+        self.assertIn("Too many Steam auth tickets", notes)
+        self.assertEqual(
+            error.launch_evidence["scope"], launch.SCOPE_HOST_WIDE_UNATTRIBUTED
+        )
+        self.assertEqual(
+            error.host_wide_launch_failure["code"], "CLIENT_STEAM_AUTH_EXHAUSTED"
+        )
+        json.dumps(error.launch_evidence)
+        stop.assert_called_once()
+        self.assertIsNone(self.runtime.client_launch_failure())
+        self.assertFalse(self.runtime.client_launch_failure(reprobe=True))
+        records = _read(self.runtime.clients_path)
+        self.assertNotIn("launch_failure", records[0])
+
+    def test_stale_peer_exhaustion_is_reported_as_excluded(self):
+        (self.logs / "NanosWorldCore.log").write_bytes(
+            (FATAL + header(RUN_A)).encode("utf-8")
+        )
+        self.runtime.bridge = self.refusing_bridge()
+
+        original_token_hex = secrets.token_hex
+
+        def token_hex(size=32):
+            return RUN_A if size == 12 else original_token_hex(size)
+
+        with (
+            patch("nanos_middleware.runtime.sys.platform", "win32"),
+            patch("nanos_middleware.runtime.secrets.token_hex", side_effect=token_hex),
+            patch(
+                "nanos_middleware.runtime.client_log_directory",
+                return_value=self.logs,
+            ),
+            patch.object(
+                self.runtime,
+                "_checked_client_preflight",
+                return_value={"allowed": True},
+            ),
+            patch.object(self.runtime, "stop_clients"),
+        ):
+            with self.assertRaises(RuntimeError) as raised:
+                self.runtime.start_clients(
+                    1, 7777, skip_steam_check=True, launch_failure_probe=0
+                )
+        error = raised.exception
+        self.assertIn("excluded as stale or peer", "\n".join(error.__notes__))
+        self.assertEqual(
+            error.stale_or_peer_launch_evidence["status"],
+            "outside_current_section",
         )
         self.assertIsNone(self.runtime.client_launch_failure())
 
