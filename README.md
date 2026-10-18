@@ -910,6 +910,21 @@ timeout the error prints the pattern, the literal-match semantics and, when a
 checkpoint was supplied, the closest lines from the command era so the near miss
 is visible without extending the timeout.
 
+`exec`, `server exec` and the eval forms accept `--json` and `--out PATH`.
+Failures print a bounded human summary (pattern, command, run/request identity,
+log path, checkpoint, truncation, closest lines and an output tail), while
+`--json` prints one machine-readable reply and `--out PATH` saves the complete
+reply including the full bounded `command_context`. The same fields are
+attributes on the raised Runtime exception (`error.output`, `error.log_path`,
+`error.run_id`, `error.request_id`, `error.checkpoint`,
+`error.truncated_before`, `error.closest_lines`, `error.matched_line` and
+`error.code`) as well as the backwards-compatible `error.command_context`; do not
+decode the JSON suffix of `error.message`. A correlated command that completed
+without emitting the requested marker is still a timeout, with
+`command_completed_without_marker=true` and
+`diagnosis=command_completed_without_marker`. A timeout whose literal only
+appeared in excluded echo/source lines reports `diagnosis=source_echo_only`.
+
 ```sh
 # Structured test session wait: requires outcome=complete
 python3 nanos-middleware/scripts/runner.py exec "collider ptest collider" \

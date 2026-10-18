@@ -9,14 +9,209 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from nanos_middleware import Runtime, RuntimeContext
+from nanos_middleware import ClientLaunchError, Runtime, RuntimeContext
 from nanos_middleware import RuntimeError as MiddlewareRuntimeError
+from nanos_middleware.client_launch import RECOVERY_COMMAND
 from nanos_middleware.server_diagnostics import (
     execution_context,
     server_diagnostics,
 )
 
 DEFAULT_CLIENT_CONNECT = "127.0.0.1:7777"
+COMMAND_FAILURE_SCHEMA_VERSION = 1
+SUMMARY_OUTPUT_LINES = 20
+SUMMARY_LINE_CHARS = 240
+
+
+def _command_failure_message(error):
+    """The human part of a command error, without the JSON context suffix."""
+    message = getattr(error, "_command_context_message", None)
+    if message is None:
+        message = str(error)
+        if "; command context: " in message:
+            message = message.split("; command context: ", 1)[0]
+    return message
+
+
+def command_failure_reply(error, *, command=None):
+    """Build the complete, machine-readable failure reply for one command.
+
+    The reply mirrors Runtime's first-class fields (`command_context` and the
+    exception attributes) instead of asking callers to unescape a JSON string
+    embedded in `error.message`. The bounded tail is retained in full here; only
+    the terminal summary is shortened.
+    """
+    context = getattr(error, "command_context", None)
+    context = dict(context) if isinstance(context, dict) else {}
+    code = getattr(error, "code", None) or context.get("code") or type(error).__name__
+    reply_error = {
+        "type": type(error).__name__,
+        "code": code,
+        "message": _command_failure_message(error),
+        "command": context.get("command", command),
+        "pattern": context.get("pattern"),
+    }
+    for key in (
+        "output",
+        "log_path",
+        "run_id",
+        "request_id",
+        "checkpoint",
+        "truncated_before",
+        "closest_lines",
+        "matched_line",
+        "diagnosis",
+        "wait_semantics",
+        "hint",
+        "excluded_echo_lines",
+        "echo_match_lines",
+        "scanned_lines",
+        "completion_observed",
+        "completion_status",
+        "completion_ok",
+        "completion_id",
+        "command_completed_without_marker",
+        "transport",
+        "wait_window",
+        "unavailable",
+        "client_diagnostics",
+    ):
+        if key in context and context[key] is not None:
+            reply_error[key] = context[key]
+    reply_error["command_context"] = context
+    return {
+        "schema_version": COMMAND_FAILURE_SCHEMA_VERSION,
+        "ok": False,
+        "kind": "command_failure",
+        "error": reply_error,
+        "exit_code": 1,
+    }
+
+
+def _summary_lines(text, limit=SUMMARY_OUTPUT_LINES):
+    """Bounded readable tail; the complete text stays in the saved reply."""
+    lines = [line[:SUMMARY_LINE_CHARS] for line in str(text).splitlines()]
+    if len(lines) > limit:
+        omitted = len(lines) - limit
+        return [f"... ({omitted} earlier line(s) omitted)"] + lines[-limit:]
+    return lines
+
+
+def print_command_failure_summary(reply, *, out=None):
+    """Print a bounded operator summary; never the whole embedded JSON."""
+    failure = reply["error"]
+    message = str(failure.get("message", ""))
+    code = str(failure.get("code", "COMMAND_FAILURE"))
+    if message.startswith(code + ": "):
+        message = message[len(code) + 2 :]
+    print(f"Error: {code}: {message}")
+    for label, key in (
+        ("command", "command"),
+        ("pattern", "pattern"),
+        ("transport", "transport"),
+        ("run_id", "run_id"),
+        ("request_id", "request_id"),
+        ("log", "log_path"),
+        ("unavailable", "unavailable"),
+    ):
+        value = failure.get(key)
+        if value not in (None, ""):
+            if key == "pattern":
+                value = repr(value)
+            print(f"  {label}: {value}")
+    checkpoint = failure.get("checkpoint")
+    if isinstance(checkpoint, dict):
+        print(
+            "  checkpoint: run_id="
+            + str(checkpoint.get("run_id"))
+            + " offset="
+            + str(checkpoint.get("offset"))
+            + " inode="
+            + str(checkpoint.get("inode"))
+        )
+    if failure.get("truncated_before") is not None:
+        print(f"  truncated_before: {failure.get('truncated_before')}")
+    semantics = failure.get("wait_semantics")
+    if semantics:
+        print(f"  wait semantics: {semantics}")
+    diagnosis = failure.get("diagnosis")
+    if failure.get("command_completed_without_marker"):
+        print(
+            "  command completed: yes; the requested semantic marker was not "
+            "emitted after the command checkpoint"
+        )
+    elif diagnosis == "source_echo_only":
+        print(
+            "  diagnosis: the pattern appears only in excluded echo/source "
+            "lines, not in command output"
+        )
+    elif diagnosis == "console_command_rejected":
+        print("  diagnosis: the console rejected the command")
+    elif diagnosis == "completion_missing":
+        print("  diagnosis: the correlated COMMAND_END completion was not observed")
+    elif diagnosis == "marker_missing":
+        print("  diagnosis: no matching line was written after the checkpoint")
+    matched = failure.get("matched_line")
+    if matched:
+        print(f"  matched line: {matched}")
+    closest = failure.get("closest_lines") or []
+    if closest:
+        print("  closest lines:")
+        for line in closest:
+            print(f"    {line}")
+    output = failure.get("output")
+    if output:
+        print("  output tail (bounded):")
+        for line in _summary_lines(output):
+            print(f"    {line}")
+    hint = failure.get("hint")
+    if hint:
+        print(f"  hint: {hint}")
+    if out:
+        print(f"  complete failure reply: {out}")
+
+
+def save_reply(path, reply):
+    """Write the complete failure reply, creating its parent directory."""
+    target = Path(path).expanduser()
+    if target.parent and not target.parent.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(reply, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    return target
+
+
+def print_exception(error, label="Error"):
+    """Print an operator error plus Python exception notes.
+
+    Plain `print(error)` hides `__notes__`, which is where launch attribution
+    diagnostics (including host-wide but unattributed Steam exhaustion) live.
+    """
+    evidence = getattr(error, "evidence", None)
+    if isinstance(error, ClientLaunchError) and isinstance(evidence, dict):
+        print(
+            f"{label}: {evidence.get('code', 'CLIENT_LAUNCH_FAILED')} "
+            f"({evidence.get('reason', 'client_launch_failed')})"
+        )
+        for field, key in (
+            ("run_id", "run_id"),
+            ("log", "log"),
+            ("matched", "matched"),
+            ("recovery", "recovery"),
+        ):
+            value = evidence.get(key)
+            if value not in (None, "", []):
+                if field == "log" and isinstance(value, dict):
+                    value = value.get("path")
+                elif field == "matched" and isinstance(value, list):
+                    value = " | ".join(str(line) for line in value)
+                print(f"  {field}: {value}")
+        print(f"  after recovery: {RECOVERY_COMMAND}")
+    else:
+        print(f"{label}: {error}")
+    for note in getattr(error, "__notes__", []):
+        print(f"{label} note: {note}")
 
 
 def report_client_truncation(result):
@@ -343,7 +538,7 @@ def install(host_dir=None):
             print(f"Started owned server PID {record['pid']} (timeout {timeout}s)")
             return True
         except Exception as exc:
-            print(f"Error: {exc}")
+            print_exception(exc)
             return False
 
     def stop(force=False, target_pid=None, kill=False, stale_session=False):
@@ -364,7 +559,7 @@ def install(host_dir=None):
             print("Owned standalone server stopped.")
             return True
         except Exception as exc:
-            print(f"Error: {exc}")
+            print_exception(exc)
             return False
 
     def execute(
@@ -378,8 +573,11 @@ def install(host_dir=None):
         fail_fast=True,
         required_outcome=None,
         package=None,
+        as_json=False,
+        out=None,
     ):
         cursor = None
+        result = None
         try:
             if wait_for and wait_for_file:
                 raise ValueError("Choose --wait-for or --wait-for-file")
@@ -390,7 +588,8 @@ def install(host_dir=None):
             )
             from nanos_middleware.commands import diagnostic_request
 
-            if diagnostic_request(command_str, package=package) is not None:
+            is_diagnostic = diagnostic_request(command_str, package=package) is not None
+            if is_diagnostic:
                 result = runtime.execute_report(
                     command_str,
                     wait_for=wait_for,
@@ -404,11 +603,31 @@ def install(host_dir=None):
                 report_client_truncation(result)
                 report_result_diagnostics(result)
                 if result["status"] == "failed":
-                    print(result["output"])
+                    failed = {
+                        "schema_version": COMMAND_FAILURE_SCHEMA_VERSION,
+                        "ok": False,
+                        "kind": "command_reply",
+                        "command": command_str,
+                        "cursor": cursor,
+                        "status": "failed",
+                        "report": result.get("report"),
+                        "output": result.get("output"),
+                        "request_id": result.get("request_id"),
+                        "transport": result.get("transport"),
+                        "completion": result.get("completion"),
+                        "exit_code": 1,
+                    }
+                    if out:
+                        failed["saved_to"] = str(Path(out).expanduser())
+                        save_reply(out, failed)
+                    if as_json:
+                        print(json.dumps(failed, ensure_ascii=False))
+                    else:
+                        print(result["output"])
                     return False
             else:
                 cursor = runtime.execute(command_str, verbose=verbose)
-            if wait_for and diagnostic_request(command_str, package=package) is None:
+            if wait_for and not is_diagnostic:
                 runtime.wait(
                     "pattern",
                     cursor=cursor,
@@ -416,6 +635,8 @@ def install(host_dir=None):
                     pattern=wait_for,
                     fail_fast=fail_fast,
                     required_outcome=required_outcome,
+                    command=command_str,
+                    transport="console",
                 )
             elif wait_for_file:
                 from nanos_middleware.commands import (
@@ -460,7 +681,8 @@ def install(host_dir=None):
                     raise TimeoutError(
                         f"Timed out waiting for completion file: {wait_for_file}"
                     )
-                print(f"[wait-for-file] File created/updated: {filename}")
+                notice = f"[wait-for-file] File created/updated: {filename}"
+                print(notice, file=sys.stderr if as_json else sys.stdout)
             else:
                 # Bound waiting for actual output rather than boot-time sleeps.
                 deadline = time.monotonic() + 1
@@ -468,13 +690,66 @@ def install(host_dir=None):
                     if runtime.process_status(runtime.owned_server()) != "alive":
                         break
                     time.sleep(0.02)
-            print(runtime.logs(cursor) or f"[Command sent: {command_str}]")
+            output_text = runtime.logs(cursor) or f"[Command sent: {command_str}]"
+            if as_json:
+                success = {
+                    "schema_version": COMMAND_FAILURE_SCHEMA_VERSION,
+                    "ok": True,
+                    "kind": "command_reply",
+                    "command": command_str,
+                    "cursor": cursor,
+                    "status": (result or {}).get("status", "observed"),
+                    "output": output_text,
+                    "exit_code": 0,
+                }
+                if result is not None:
+                    for key in (
+                        "report",
+                        "wait",
+                        "completion",
+                        "request_id",
+                        "transport",
+                        "client_output",
+                        "input_diagnostic",
+                        "probe",
+                        "incomplete",
+                    ):
+                        if key in result:
+                            success[key] = result[key]
+                    if result.get("output"):
+                        success["output"] = result["output"]
+                if out:
+                    success["saved_to"] = str(Path(out).expanduser())
+                    save_reply(out, success)
+                print(json.dumps(success, ensure_ascii=False))
+            else:
+                print(output_text)
             return True
         except Exception as exc:
-            print(f"Error: {exc}")
-            if cursor:
-                print("Log output after command issue:")
-                print(runtime.logs(cursor))
+            reply = command_failure_reply(exc, command=command_str)
+            if out:
+                reply["saved_to"] = str(Path(out).expanduser())
+                try:
+                    save_reply(out, reply)
+                except OSError as save_error:
+                    print(
+                        f"Error: could not save failure reply: {save_error}",
+                        file=sys.stderr,
+                    )
+            if as_json:
+                print(json.dumps(reply, ensure_ascii=False))
+            else:
+                print_command_failure_summary(reply, out=out)
+                context = getattr(exc, "command_context", None)
+                if cursor and not (isinstance(context, dict) and context.get("output")):
+                    try:
+                        tail = runtime.logs(cursor)
+                    except Exception:
+                        tail = ""
+                    if tail:
+                        print("Log output after command issue:")
+                        for line in _summary_lines(tail):
+                            print(line)
             return False
 
     def status():
@@ -553,7 +828,7 @@ def install(host_dir=None):
             print(signals.format_state(collect()))
             return 0
         except Exception as exc:
-            print(f"Error: {exc}")
+            print_exception(exc)
             return 1
 
     def start_clients(
@@ -591,7 +866,7 @@ def install(host_dir=None):
             print(f"Started owned clients: {[record['pid'] for record in records]}")
             return True
         except Exception as exc:
-            print(f"Error: {exc}")
+            print_exception(exc)
             return False
 
     def stop_clients(target_pid=None, wait_disconnected=False, wait_timeout=30):
@@ -611,7 +886,7 @@ def install(host_dir=None):
             print("Owned standalone clients stopped.")
             return True
         except Exception as exc:
-            print(f"Error: {exc}")
+            print_exception(exc)
             return False
 
     def client_status(verbose=False):
@@ -678,7 +953,7 @@ def install(host_dir=None):
                 )
             return True
         except (OSError, ValueError, RuntimeError, MiddlewareRuntimeError) as exc:
-            print(f"Error: {exc}")
+            print_exception(exc)
             return False
 
     def log_path(fallback_latest=True):
