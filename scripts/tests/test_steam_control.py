@@ -8,6 +8,8 @@ is inspected or changed, and each test runs in the shared temporary sandbox.
 import json
 import unittest
 from pathlib import Path
+from subprocess import CompletedProcess
+from unittest.mock import patch
 
 import support  # noqa: F401  (adds scripts/ to sys.path before imports)
 import steam_control
@@ -63,6 +65,8 @@ class FakeSteamHost:
         self.launched = []
         self.snapshots = 0
         self.snapshot_error = None
+        self.memory = {"available_kb": 1024 * 1024, "total_kb": 2 * 1024 * 1024}
+        self.memory_error = None
         self.close_removes = True
         self.force_removes = True
         self.launch_creates = True
@@ -72,6 +76,11 @@ class FakeSteamHost:
         if self.snapshot_error is not None:
             raise self.snapshot_error
         return [dict(row) for row in self.rows]
+
+    def memory_snapshot(self):
+        if self.memory_error is not None:
+            raise self.memory_error
+        return dict(self.memory)
 
     def close(self, pid):
         self.closed.append(pid)
@@ -252,6 +261,36 @@ class ConfigTests(SteamControlTestCase):
         self.assertEqual(raised_config.cooldown_seconds, 300)
 
 
+class WindowsHostSnapshotTests(unittest.TestCase):
+    def test_memory_snapshot_reads_native_physical_memory_counters(self):
+        host = steam_control.WindowsSteamHost(["steam.exe"], platform="win32")
+        completed = CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout='{"available_kb": 1048576, "total_kb": 2097152}',
+            stderr="",
+        )
+        with patch("steam_control.subprocess.run", return_value=completed) as run:
+            self.assertEqual(
+                host.memory_snapshot(),
+                {"available_kb": 1048576, "total_kb": 2097152},
+            )
+        self.assertEqual(run.call_args.kwargs["timeout"], 10)
+
+    def test_memory_snapshot_rejects_invalid_native_counters(self):
+        host = steam_control.WindowsSteamHost(["steam.exe"], platform="win32")
+        completed = CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout='{"available_kb": 300, "total_kb": 200}',
+            stderr="",
+        )
+        with patch("steam_control.subprocess.run", return_value=completed):
+            with self.assertRaises(steam_control.SteamError) as raised:
+                host.memory_snapshot()
+        self.assertEqual(raised.exception.code, "memory_inspection_failed")
+
+
 class CommandTests(SteamControlTestCase):
     def test_status_reports_process_and_cooldown_without_mutation(self):
         config = self.load_config()
@@ -264,6 +303,16 @@ class CommandTests(SteamControlTestCase):
         self.assertEqual(result["process"]["matched"][0]["pid"], 123)
         self.assertFalse(result["cooldown"]["active"])
         self.assertIsNone(result["cooldown"]["last_operation"])
+        self.assertEqual(result["host_state"]["status"], "healthy")
+        self.assertFalse(result["host_state"]["degraded"])
+        self.assertEqual(result["host_state"]["auth_tickets"]["state"], "unknown")
+        self.assertIsNone(result["host_state"]["auth_tickets"]["pending"])
+        self.assertEqual(result["host_state"]["memory_mb"]["available"], 1024)
+        self.assertEqual(result["host_state"]["memory_mb"]["total"], 2048)
+        self.assertEqual(
+            result["host_state"]["memory_mb"]["observed_at"], "2027-01-15T08:00:00Z"
+        )
+        self.assertIsNone(result["host_state"]["memory_mb"]["reason"])
         self.assertFalse(config.state_path().exists())
         self.assertEqual(host.closed, [])
         self.assertEqual(host.launched, [])
@@ -278,6 +327,69 @@ class CommandTests(SteamControlTestCase):
         self.assertEqual(result["cooldown"]["remaining_seconds"], 60)
         self.assertTrue(result["cooldown"]["active"])
         self.assertEqual(result["cooldown"]["last_operation"]["command"], "restart")
+
+    def test_auth_ticket_exhaustion_is_shared_until_verified_steam_identity_changes(
+        self,
+    ):
+        config = self.load_config()
+        clock = FakeClock()
+        host = FakeSteamHost(clock, [steam_row()])
+
+        report = self.dispatch("report_auth_ticket_exhaustion", config, host, clock)
+        self.assertTrue(report["recorded"])
+        self.assertEqual(report["host_state"]["status"], "degraded")
+        self.assertTrue(report["host_state"]["degraded"])
+
+        status = self.dispatch("status", config, host, clock)
+        self.assertEqual(status["host_state"]["auth_tickets"]["state"], "exhausted")
+        self.assertTrue(status["host_state"]["degraded"])
+        self.assertIn(
+            "steam_degradation.json",
+            status["host_state"]["recovery"]["degradation_state_file"],
+        )
+
+        host.rows[0]["created"] = "2026-10-18T10:00:00Z"
+        recovered = self.dispatch("status", config, host, clock)
+        self.assertFalse(recovered["host_state"]["degraded"])
+        self.assertTrue(recovered["host_state"]["degradation_recovered"])
+        self.assertEqual(recovered["host_state"]["auth_tickets"]["state"], "unknown")
+
+    def test_exhaustion_without_verified_identity_does_not_leave_stale_marker(self):
+        config = self.load_config()
+        clock = FakeClock()
+        host = FakeSteamHost(clock)
+
+        report = self.dispatch("report_auth_ticket_exhaustion", config, host, clock)
+
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["code"], "steam_identity_unavailable")
+        self.assertFalse(report["recorded"])
+        self.assertIn("No degradation marker was written", report["message"])
+        marker = Path(".logs/windows-host/steam_degradation.json")
+        self.assertFalse(marker.exists())
+
+        host.rows = [steam_row(created="2026-10-18T10:00:00Z")]
+        status = self.dispatch("status", config, host, clock)
+        self.assertEqual(status["host_state"]["status"], "healthy")
+        self.assertFalse(status["host_state"]["degraded"])
+        self.assertFalse(status["host_state"]["degradation_recovered"])
+        self.assertEqual(status["host_state"]["auth_tickets"]["state"], "unknown")
+
+    def test_status_reports_unknown_host_memory_with_reason(self):
+        config = self.load_config()
+        clock = FakeClock()
+        host = FakeSteamHost(clock, [steam_row()])
+        host.memory_error = steam_control.SteamError(
+            "memory_inspection_failed", "CIM unavailable"
+        )
+
+        result = self.dispatch("status", config, host, clock)
+
+        memory = result["host_state"]["memory_mb"]
+        self.assertIsNone(memory["available"])
+        self.assertIsNone(memory["total"])
+        self.assertIsNone(memory["observed_at"])
+        self.assertIn("CIM unavailable", memory["reason"])
 
     def test_disabled_command_refused_without_process_or_state_change(self):
         config = self.load_config(config_document(allowed_commands=["start"]))
@@ -559,6 +671,8 @@ class CommandTests(SteamControlTestCase):
         self.assertTrue(result["read_only"])
         self.assertEqual(result["process"]["state"], "unavailable")
         self.assertEqual(result["cooldown"]["remaining_seconds"], 60)
+        self.assertIsNone(result["host_state"]["degraded"])
+        self.assertIn("inspection is unavailable", result["host_state"]["reason"])
 
 
 if __name__ == "__main__":

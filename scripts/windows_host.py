@@ -178,6 +178,17 @@ def request(action, payload=None, timeout=15, host=None):
 
 
 def dispatch(action, payload, executable):
+    if action in ('steam_status', 'steam_degradation_report'):
+        if action == 'steam_degradation_report' and payload != {
+            'code': 'CLIENT_STEAM_AUTH_EXHAUSTED'
+        }:
+            raise HostError('Invalid Steam degradation report')
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        import steam_control
+
+        config = steam_control.load_config()
+        command = 'status' if action == 'steam_status' else 'report_auth_ticket_exhaustion'
+        return steam_control.dispatch(command, config, base_dir=Path.cwd())
     if action == 'runtime_installation':
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
         from nanos_middleware.versions import client_installation

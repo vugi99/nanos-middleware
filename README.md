@@ -293,6 +293,15 @@ python3 nanos-middleware/scripts/runner.py host start --repair-stale
 python3 nanos-middleware/scripts/runner.py host status
 ```
 
+`host status` includes the authenticated Windows `steam_status` receipt when a
+bridge is available: verified Steam process state, the persisted recovery
+cooldown, the shared auth-ticket degradation state, and Windows physical memory
+with an observation time. Steam does not expose a pending-ticket count, so the
+receipt reports that value as unknown with a reason. If the bridge reports Steam
+status as unknown because it predates this action, restart the bridge from an
+allowed host context before launching bridged clients; they fail closed until
+the host status contract is available.
+
 Repair verifies the exact workspace, host script, Python interpreter, client
 installation and process creation identity before stopping a stale bridge. It
 preserves healthy hosts and refuses new, ambiguous or unverifiable processes.

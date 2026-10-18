@@ -600,8 +600,30 @@ def main(argv=None):
                 print('Windows host bridge stopped; client processes and watchers retain ownership.')
             else:
                 host = windows_host.endpoint()
-                print(json.dumps({'available': host is not None, 'host': {
-                    key: value for key, value in (host or {}).items() if key != 'token'}}))
+                steam_status = None
+                if host is not None:
+                    try:
+                        steam_status = windows_host.request('steam_status', host=host)
+                    except windows_host.HostError as exc:
+                        steam_status = {
+                            'ok': False,
+                            'host_state': {
+                                'status': 'unknown',
+                                'degraded': None,
+                                'reason': (
+                                    'The Windows bridge does not provide Steam host status; '
+                                    'stop and restart it from an allowed Windows host context '
+                                    'to load the current middleware script. ' + str(exc)
+                                ),
+                            },
+                        }
+                print(json.dumps({
+                    'available': host is not None,
+                    'host': {
+                        key: value for key, value in (host or {}).items() if key != 'token'
+                    },
+                    'steam': steam_status,
+                }))
                 if not windows_host.available():
                     sys.exit(1)
         except windows_host.HostError as exc:

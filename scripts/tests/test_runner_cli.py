@@ -26,6 +26,30 @@ def run_cli(argv):
 
 
 class RunnerCliTests(unittest.TestCase):
+    def test_host_status_includes_authenticated_steam_receipt(self):
+        host = {"token": "private", "heartbeat": 123}
+        receipt = {
+            "ok": True,
+            "host_state": {"status": "healthy", "degraded": False},
+        }
+        output = io.StringIO()
+        previous_cwd = os.getcwd()
+        try:
+            with (
+                patch("runner.windows_host.endpoint", return_value=host),
+                patch("runner.windows_host.request", return_value=receipt) as request,
+                patch("runner.windows_host.available", return_value=True),
+                redirect_stdout(output),
+            ):
+                runner.main(["host", "status"])
+        finally:
+            os.chdir(previous_cwd)
+        document = json.loads(output.getvalue())
+        self.assertTrue(document["available"])
+        self.assertNotIn("token", document["host"])
+        self.assertEqual(document["steam"], receipt)
+        request.assert_called_once_with("steam_status", host=host)
+
     def test_host_start_stale_repair_flag(self):
         with patch('runner.windows_host.start') as start:
             run_cli(['host', 'start', '--repair-stale'])

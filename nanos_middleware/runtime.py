@@ -29,6 +29,7 @@ from .client_launch import (
     LAUNCH_BLOCK_FILENAME,
     RECOVERY_COMMAND,
     RECOVERY_GUIDANCE,
+    SCOPE_HOST_WIDE_UNATTRIBUTED,
     SCOPE_STALE_OR_PEER,
     attribute_launch_log,
     client_log_directory,
@@ -3060,10 +3061,53 @@ class Runtime:
         ]
 
     def _record_launch_failure(self, evidence):
-        """Classify attributed launch evidence and persist any failure."""
+        """Persist launch failures and share verified exhaustion with the host."""
         failure = compose_launch_failure(evidence)
         if failure:
             self._record_client_launch_failure(failure)
+        host_wide = evidence.get("host_wide")
+        attributable_exhaustion = (
+            failure is not None and failure.get("code") == "CLIENT_STEAM_AUTH_EXHAUSTED"
+        )
+        unattrib_host_exhaustion = (
+            evidence.get("scope") == SCOPE_HOST_WIDE_UNATTRIBUTED
+            and isinstance(host_wide, dict)
+            and host_wide.get("code") == "CLIENT_STEAM_AUTH_EXHAUSTED"
+        )
+        if self.bridge and (attributable_exhaustion or unattrib_host_exhaustion):
+            try:
+                report = self.bridge.request(
+                    "steam_degradation_report",
+                    {"code": "CLIENT_STEAM_AUTH_EXHAUSTED"},
+                )
+                if (
+                    not isinstance(report, dict)
+                    or report.get("recorded") is not True
+                    or report.get("ok") is False
+                ):
+                    code = report.get("code") if isinstance(report, dict) else None
+                    raw_message = (
+                        report.get("message") if isinstance(report, dict) else None
+                    )
+                    message = raw_message if isinstance(raw_message, str) else ""
+                    detail = ": ".join(
+                        part
+                        for part in (str(code) if code else "", message or "")
+                        if part
+                    )
+                    raise RuntimeError(
+                        "Windows host did not persist Steam degradation"
+                        + (
+                            ": " + detail
+                            if detail
+                            else "; response was not a recorded receipt"
+                        )
+                    )
+            except (RuntimeError, OSError, ValueError) as error:
+                detail = str(error)[:512]
+                evidence["host_state_report_error"] = detail
+                if failure is not None:
+                    failure["host_state_report_error"] = detail
         return failure
 
     def _detect_client_launch_failure(
@@ -3083,6 +3127,12 @@ class Runtime:
         pending = self._pending_launch_records(records)
         evidence = self._client_launch_log_evidence(pending, directory)
         failure = self._record_launch_failure(evidence)
+        if evidence.get("host_state_report_error") and not failure:
+            raise RuntimeError(
+                "STEAM_HOST_STATE_UNAVAILABLE: observed host-wide auth-ticket "
+                "exhaustion could not be persisted for launch preflight: "
+                + str(evidence["host_state_report_error"])
+            )
         if failure or probe_seconds <= 0 or not evidence.get("attributed"):
             return failure
         deadline = time.monotonic() + probe_seconds
@@ -3160,6 +3210,12 @@ class Runtime:
                 + ". No per-launch failure was recorded and no launch block was "
                 "created. " + RECOVERY_GUIDANCE
             )
+        if evidence.get("host_state_report_error"):
+            error.add_note(
+                "Windows host degradation report could not be persisted; "
+                "host-wide auth-ticket preflight may be unavailable: "
+                + str(evidence["host_state_report_error"])
+            )
         if evidence.get("attributed"):
             error.add_note(
                 "Client log attributed to this launch ("
@@ -3232,10 +3288,40 @@ class Runtime:
                     raise RuntimeError(
                         "Configured client executable does not match Windows host"
                     )
-            if not skip_steam_check and self.bridge.request("steam") is not True:
-                raise RuntimeError(
-                    "STEAM_NOT_RUNNING: Start Steam on the Windows host before launching clients"
+            if not skip_steam_check:
+                steam_status = self.bridge.request("steam_status")
+                host_state = (
+                    steam_status.get("host_state")
+                    if isinstance(steam_status, dict)
+                    else None
                 )
+                if (
+                    not isinstance(steam_status, dict)
+                    or steam_status.get("ok") is not True
+                    or not isinstance(host_state, dict)
+                ):
+                    raise RuntimeError(
+                        "STEAM_HOST_STATUS_UNKNOWN: the Windows host could not "
+                        "provide a verified Steam status before client launch: "
+                        + json.dumps(steam_status, default=str)
+                    )
+                if host_state.get("degraded") is True:
+                    raise ClientPreflightError(
+                        host_state,
+                        "CLIENT_HOST_DEGRADED: client launch refused before "
+                        "spawning because the Windows Steam host is degraded; "
+                        + json.dumps(host_state),
+                    )
+                steam_process = host_state.get("steam_process")
+                if (
+                    host_state.get("degraded") is not False
+                    or not isinstance(steam_process, dict)
+                    or steam_process.get("state") != "running"
+                ):
+                    raise RuntimeError(
+                        "STEAM_HOST_STATUS_UNKNOWN: Windows Steam process state "
+                        "is not verified; launch was refused: " + json.dumps(host_state)
+                    )
         if not self.bridge and not skip_steam_check:
             steam = _powershell(
                 "if(Get-Process -Name steam -ErrorAction SilentlyContinue){'true'}else{'false'}"
