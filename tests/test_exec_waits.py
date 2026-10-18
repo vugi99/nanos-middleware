@@ -353,6 +353,93 @@ class EchoExclusionTests(WaitFixture, unittest.TestCase):
         self.assertEqual(receipt["excluded_echo_lines"], 0)
 
 
+class WaitProvenanceTests(WaitFixture, unittest.TestCase):
+    """Successful matches name their exact raw line, request and transport."""
+
+    def test_success_reports_matched_raw_line_and_request_identity(self):
+        self.output = (
+            "2026-10-16 16:00:00  SCRIPT  [middleware] "
+            "\x1b[32mREADY_W4VN value=ok\x1b[0m\n"
+        )
+        receipt = self.runtime.wait(
+            "pattern",
+            pattern="READY_W4VN",
+            cursor=self.cursor,
+            timeout=0,
+            request_id="request-7",
+            command="middleware_command abc",
+            transport="diagnostic_console",
+        )
+        provenance = receipt["wait_provenance"]
+        self.assertEqual(receipt["request_id"], "request-7")
+        self.assertEqual(receipt["command"], "middleware_command abc")
+        self.assertEqual(receipt["transport"], "diagnostic_console")
+        self.assertEqual(receipt["pattern"], "READY_W4VN")
+        self.assertEqual(provenance["request_id"], "request-7")
+        self.assertEqual(provenance["run_id"], None)
+        self.assertEqual(provenance["checkpoint"], {"offset": 1})
+        self.assertIn("READY_W4VN value=ok", provenance["matched_line"])
+        self.assertIn("\x1b[32m", provenance["matched_raw_line"])
+        self.assertIn("READY_W4VN", receipt["matched_raw_line"])
+        self.assertEqual(provenance["matched_line_index"], 0)
+
+    def test_report_path_matching_a_bare_run_id_is_a_literal_match(self):
+        run_id = "w6-assets-review-focus"
+        self.output = (
+            "2026-10-18 01:54:53  INFO  wrote receipts/"
+            + run_id
+            + "-LifecycleTests.json\n"
+        )
+        receipt = self.runtime.wait("pattern", pattern=run_id, timeout=0)
+        self.assertIn(run_id + "-LifecycleTests.json", receipt["matched_line"])
+        self.assertEqual(receipt["excluded_echo_lines"], 0)
+        self.assertIn(
+            "receipts/" + run_id,
+            receipt["wait_provenance"]["matched_raw_line"],
+        )
+        self.assertEqual(receipt["wait_provenance"]["wait_window"], "retained-history")
+
+    def test_nested_invocation_echo_is_excluded_but_the_report_path_matches(self):
+        self.output = (
+            "2026-10-18 01:54:52  SCRIPT  [middleware] Executing: "
+            "collider testfile Packages/p/Tests/Unit/Test_LifecycleTests.lua\n"
+        )
+        with self.assertRaises(TimeoutError):
+            self.runtime.wait("pattern", pattern="LifecycleTests", timeout=0)
+        self.output += (
+            "2026-10-18 01:54:53  INFO  report receipts/"
+            "w6-assets-review-focus-LifecycleTests.json\n"
+        )
+        receipt = self.runtime.wait("pattern", pattern="LifecycleTests", timeout=0)
+        self.assertIn("receipts/", receipt["matched_line"])
+        self.assertGreaterEqual(receipt["excluded_echo_lines"], 1)
+        self.assertIn("Executing:", self.output.splitlines()[0])
+
+    def test_timeout_records_request_transport_and_source_echo_diagnosis(self):
+        self.output = (
+            "2026-10-18 01:54:52  SCRIPT  [middleware] Executing: "
+            "Console.Log('REQUESTED_MARKER')\n"
+        )
+        with self.assertRaises(TimeoutError) as context:
+            self.runtime.wait(
+                "pattern",
+                pattern="REQUESTED_MARKER",
+                cursor=self.cursor,
+                timeout=0,
+                request_id="request-9",
+                command="middleware_command 7b22696422",
+                transport="diagnostic_console",
+            )
+        error = context.exception
+        self.assertEqual(error.code, "COMMAND_TIMEOUT")
+        self.assertEqual(error.request_id, "request-9")
+        self.assertEqual(error.command, "middleware_command 7b22696422")
+        self.assertEqual(error.transport, "diagnostic_console")
+        self.assertEqual(error.diagnosis, "source_echo_only")
+        self.assertEqual(error.echo_match_lines, 1)
+        self.assertGreaterEqual(error.excluded_echo_lines, 1)
+
+
 class OutcomeAndEvidenceTests(WaitFixture, unittest.TestCase):
     def test_structured_json_outcome_is_order_independent(self):
         marker = "COLLIDER_FOCUSED_RESULT"

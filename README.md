@@ -818,6 +818,15 @@ current launch's failure, and rotated, NUL-padded or UTF-16LE records are decode
 before matching. Evidence carries only the log path, the section bounds and the
 redacted excerpt, so no credential or token is printed.
 
+A fresh client log can contain the exhaustion FATAL without any marker for the
+current launch (for example when the shared log rotated or was overwritten before
+the marker was written). That is reported as `host_wide_unattributed` evidence in
+`error.host_wide_launch_failure` / `error.launch_evidence`, not as this launch's
+failure: no launch block is recorded, because it does not prove that any specific
+client failed. Stale and peer sections are reported as `stale_or_peer` evidence
+instead. Restart Steam once and let the next launch write its own marker and probe
+again; do not treat the host-wide observation as a retryable per-launch timeout.
+
 Client logs are discovered like `logs --target client`: `NANOS_CLIENT_LOG_DIR`
 overrides discovery, otherwise `LOCALAPPDATA` and the mounted Windows user
 profiles under `/mnt/c/Users/*/AppData/Local/NanosWorld/Saved/Logs` are used.
@@ -910,6 +919,21 @@ timeout the error prints the pattern, the literal-match semantics and, when a
 checkpoint was supplied, the closest lines from the command era so the near miss
 is visible without extending the timeout.
 
+`exec`, `server exec` and the eval forms accept `--json` and `--out PATH`.
+Failures print a bounded human summary (pattern, command, run/request identity,
+log path, checkpoint, truncation, closest lines and an output tail), while
+`--json` prints one machine-readable reply and `--out PATH` saves the complete
+reply including the full bounded `command_context`. The same fields are
+attributes on the raised Runtime exception (`error.output`, `error.log_path`,
+`error.run_id`, `error.request_id`, `error.checkpoint`,
+`error.truncated_before`, `error.closest_lines`, `error.matched_line` and
+`error.code`) as well as the backwards-compatible `error.command_context`; do not
+decode the JSON suffix of `error.message`. A correlated command that completed
+without emitting the requested marker is still a timeout, with
+`command_completed_without_marker=true` and
+`diagnosis=command_completed_without_marker`. A timeout whose literal only
+appeared in excluded echo/source lines reports `diagnosis=source_echo_only`.
+
 ```sh
 # Structured test session wait: requires outcome=complete
 python3 nanos-middleware/scripts/runner.py exec "collider ptest collider" \
@@ -927,13 +951,19 @@ fail_fast=False, required_outcome="complete")` and
 required_outcome="complete")`. Use the command's returned cursor for fresh waits.
 For unstructured summary waits in Python, call `Runtime.wait("pattern", pattern="Summary:", timeout=60)`
 or `Runtime.execute_report(command, wait_for="Summary:")` without `required_outcome`.
-A successful pattern wait returns `matched_line`, `matched_line_index`,
-`matched_line_count`, `scanned_lines`, `excluded_echo_lines`, `wait_semantics`,
-`wait_window`, `checkpoint` and `run_id`. `wait_window` is `post-dispatch` when a
+A successful pattern wait returns `matched_line`, `matched_raw_line`,
+`matched_line_index`, `matched_line_count`, `scanned_lines`,
+`excluded_echo_lines`, `echo_match_lines`, `wait_semantics`, `wait_window`,
+`checkpoint`, `run_id`, `pattern`, `request_id`, `command`, `transport` and a
+consolidated `wait_provenance` mapping. `wait_window` is `post-dispatch` when a
 cursor was supplied and `retained-history` otherwise; a retained-history wait is
 not anchored to a command checkpoint and can match an older marker, so always
 pass the cursor returned by the dispatch. `execute_report` additionally returns
-`completion` with the matched `COMMAND_END` frame, its checkpoint and `run_id`.
+`completion` with the matched `COMMAND_END` frame, its checkpoint and `run_id`,
+plus top-level `request_id` and `transport`. Because matching is literal, a
+report filename containing a bare run ID is an ordinary match; inspect
+`matched_line`/`wait_provenance` to see that the selected marker was a filename
+or another nested invocation rather than terminal output.
 
 ### Evaluating in a package environment
 

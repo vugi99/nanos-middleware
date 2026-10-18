@@ -38,6 +38,14 @@ STEAM_AUTH_FATAL_MARKER = "Failed to get Steam Auth Ticket"
 STEAM_AUTH_EXHAUSTED_MARKER = "Too many Steam auth tickets"
 
 LAUNCH_BLOCK_FILENAME = "client_launch_failure.json"
+# Attribution scopes. Only SCOPE_CURRENT_LAUNCH may become a per-launch failure;
+# host-wide observations and stale/peer records are reported without blocking a
+# retry or claiming that a specific client failed.
+SCOPE_CURRENT_LAUNCH = "current_launch"
+SCOPE_HOST_WIDE_UNATTRIBUTED = "host_wide_unattributed"
+SCOPE_STALE_OR_PEER = "stale_or_peer"
+SCOPE_UNAVAILABLE = "unavailable"
+SCOPE_UNATTRIBUTED = "unattributed"
 # Bounded window a launch waits for already-visible terminal evidence.
 DEFAULT_LAUNCH_PROBE_SECONDS = 3.0
 
@@ -226,8 +234,11 @@ def attribute_launch_log(
     files = client_log_files(directory)
     if not files:
         evidence["reason"] = "client_log_unavailable"
+        evidence["scope"] = SCOPE_UNAVAILABLE
         return evidence
     best = None
+    host_wide = []
+    stale_or_peer = []
     for path in files:
         record = {"path": str(path)}
         try:
@@ -244,6 +255,18 @@ def attribute_launch_log(
         if stat.st_mtime < spawn_time - mtime_slack:
             record["status"] = "stale"
             evidence["candidates"].append(record)
+            stale_or_peer.append(
+                {
+                    "path": str(path),
+                    "status": "stale",
+                    "attribution": "excluded",
+                    "modified": stat.st_mtime,
+                    "detail": (
+                        "Client log was last modified before this launch's spawn "
+                        "time; its records cannot belong to this launch."
+                    ),
+                }
+            )
             continue
         try:
             text, window = read_log_window(path, max_scan_bytes)
@@ -252,8 +275,61 @@ def attribute_launch_log(
             evidence["candidates"].append(record)
             continue
         sections = _launch_sections(text, run_id, evidence["marker"])
+        classified_text = classify_launch_failure(text)
         if not sections:
             record["status"] = "marker_absent"
+            record["truncated_before"] = window["truncated_before"]
+            peer_marker = MARKER_RE.search(text) is not None
+            if classified_text and peer_marker:
+                # The file carries another launch's marker but not this one.
+                # The FATAL may belong to that peer; never call it host-wide.
+                record["scope"] = SCOPE_STALE_OR_PEER
+                stale_or_peer.append(
+                    {
+                        "path": str(path),
+                        "modified": stat.st_mtime,
+                        "size": stat.st_size,
+                        "status": "peer_marker_only",
+                        "attribution": "excluded",
+                        "code": classified_text["code"],
+                        "reason": classified_text["reason"],
+                        "matched": classified_text["matched"],
+                        "excerpt": _bounded_lines(text, max_lines=max_lines),
+                        "detail": (
+                            "A fresh client log contains another launch's run "
+                            "marker and the exhaustion FATAL, but not this "
+                            "launch's marker; the record is peer data and is not "
+                            "attributed to this launch."
+                        ),
+                    }
+                )
+            elif classified_text and not window["truncated_before"]:
+                record["scope"] = SCOPE_HOST_WIDE_UNATTRIBUTED
+                host_wide.append(
+                    {
+                        "path": str(path),
+                        "modified": stat.st_mtime,
+                        "size": stat.st_size,
+                        "status": "marker_absent",
+                        "attribution": SCOPE_HOST_WIDE_UNATTRIBUTED,
+                        "code": classified_text["code"],
+                        "reason": classified_text["reason"],
+                        "matched": classified_text["matched"],
+                        "excerpt": _bounded_lines(text, max_lines=max_lines),
+                        "detail": (
+                            "Steam auth-ticket exhaustion was observed in a fresh "
+                            "client log, but this launch's run marker is absent, so "
+                            "it is not safe to attribute it to this launch. "
+                            + classified_text["matched"][0]
+                        ),
+                        "recovery": RECOVERY_GUIDANCE,
+                    }
+                )
+            elif classified_text:
+                # The bounded scan window starts after the record that could
+                # carry this launch's marker, so absence here is not evidence of
+                # a host-wide condition.
+                record["scope"] = SCOPE_UNATTRIBUTED
             evidence["candidates"].append(record)
             continue
         newest = sections[-1]
@@ -265,6 +341,29 @@ def attribute_launch_log(
             section_lines=len(newest["text"].splitlines()),
         )
         evidence["candidates"].append(record)
+        if classified_text and not any(
+            classify_launch_failure(section["text"]) for section in sections
+        ):
+            # The exhaustion text is outside every section carrying this launch's
+            # marker: it belongs to an older record before the marker or to a
+            # peer section after the next marker.
+            stale_or_peer.append(
+                {
+                    "path": str(path),
+                    "status": "outside_current_section",
+                    "attribution": "excluded",
+                    "modified": stat.st_mtime,
+                    "code": classified_text["code"],
+                    "reason": classified_text["reason"],
+                    "matched": classified_text["matched"],
+                    "excerpt": _bounded_lines(text, max_lines=max_lines),
+                    "detail": (
+                        "The exhaustion FATAL is outside this launch's run-marker "
+                        "section (a stale or peer record); it is not attributed "
+                        "to this launch."
+                    ),
+                }
+            )
         candidate = {
             "order": (newest["start"], stat.st_mtime_ns),
             "path": str(path),
@@ -275,13 +374,36 @@ def attribute_launch_log(
         }
         if best is None or candidate["order"] > best["order"]:
             best = candidate
+    host_wide.sort(key=lambda item: item.get("modified") or 0, reverse=True)
     if best is None:
         evidence["reason"] = "no_attributed_log"
+        if host_wide:
+            evidence["scope"] = SCOPE_HOST_WIDE_UNATTRIBUTED
+            evidence["host_wide"] = host_wide[0]
+            evidence["host_wide_candidates"] = host_wide
+        elif stale_or_peer:
+            evidence["scope"] = SCOPE_STALE_OR_PEER
+            evidence["stale_or_peer"] = stale_or_peer[0]
+            evidence["stale_or_peer_candidates"] = stale_or_peer
+        else:
+            evidence["scope"] = SCOPE_UNATTRIBUTED
         return evidence
     newest = best["sections"][-1]
+    current_failure = any(
+        classify_launch_failure(section["text"]) for section in best["sections"]
+    )
+    if current_failure:
+        scope = SCOPE_CURRENT_LAUNCH
+    elif host_wide:
+        scope = SCOPE_HOST_WIDE_UNATTRIBUTED
+    elif stale_or_peer:
+        scope = SCOPE_STALE_OR_PEER
+    else:
+        scope = SCOPE_UNATTRIBUTED
     evidence.update(
         attributed=True,
         reason="run_marker",
+        scope=scope,
         path=best["path"],
         size=best["size"],
         modified=best["modified"],
@@ -299,6 +421,10 @@ def attribute_launch_log(
         _sections=best["sections"],
         _max_lines=max_lines,
     )
+    if host_wide:
+        evidence["host_wide"] = host_wide[0]
+    if stale_or_peer:
+        evidence["stale_or_peer"] = stale_or_peer[0]
     return evidence
 
 
@@ -372,6 +498,7 @@ def compose_launch_failure(evidence):
         **classified,
         "run_id": evidence.get("run_id"),
         "spawn_time": evidence.get("spawn_time"),
+        "scope": SCOPE_CURRENT_LAUNCH,
         "attribution": "run_id_section",
         "log": {
             "path": evidence.get("path"),
