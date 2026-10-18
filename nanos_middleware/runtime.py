@@ -28,6 +28,8 @@ from .client_launch import (
     DEFAULT_LAUNCH_PROBE_SECONDS,
     LAUNCH_BLOCK_FILENAME,
     RECOVERY_COMMAND,
+    RECOVERY_GUIDANCE,
+    SCOPE_STALE_OR_PEER,
     attribute_launch_log,
     client_log_directory,
     compose_launch_failure,
@@ -2960,11 +2962,15 @@ class Runtime:
             return {
                 "available": False,
                 "reason": evidence.get("reason", "no_attributed_log"),
+                "scope": evidence.get("scope"),
                 "candidates": evidence.get("candidates", []),
+                "host_wide": evidence.get("host_wide"),
+                "stale_or_peer": evidence.get("stale_or_peer"),
             }
         return {
             "available": True,
             "reason": "run_marker",
+            "scope": evidence.get("scope"),
             "path": evidence.get("path"),
             "excerpt": evidence.get("excerpt", []),
             "still_present": compose_launch_failure(evidence) is not None,
@@ -2997,11 +3003,16 @@ class Runtime:
                 evidence = {
                     "attributed": False,
                     "reason": "client_log_unavailable",
+                    "scope": "unavailable",
                     "detail": str(error)[:256],
                 }
             best = (spawn_time, evidence)
         if best is None:
-            return {"attributed": False, "reason": "no_launch_records"}
+            return {
+                "attributed": False,
+                "reason": "no_launch_records",
+                "scope": "unattributed",
+            }
         return best[1]
 
     def _record_client_launch_failure(self, failure):
@@ -3137,6 +3148,18 @@ class Runtime:
         failure = self._record_launch_failure(evidence)
         if failure:
             return ClientLaunchError(failure, self._launch_failure_message(failure))
+        error.launch_evidence = evidence
+        host_wide = evidence.get("host_wide")
+        if host_wide:
+            error.host_wide_launch_failure = host_wide
+            error.add_note(
+                "CLIENT_STEAM_AUTH_EXHAUSTED_UNATTRIBUTED: Steam auth-ticket "
+                "exhaustion was observed in a fresh client log but could not be "
+                "attributed to this launch (no run marker): "
+                + str((host_wide.get("matched") or [host_wide.get("detail")])[0])
+                + ". No per-launch failure was recorded and no launch block was "
+                "created. " + RECOVERY_GUIDANCE
+            )
         if evidence.get("attributed"):
             error.add_note(
                 "Client log attributed to this launch ("
@@ -3144,11 +3167,24 @@ class Runtime:
                 + "): "
                 + " | ".join(evidence.get("excerpt", [])[-4:])
             )
-        else:
-            error.add_note(
-                "No client log could be attributed to this launch: "
-                + str(evidence.get("reason", "unknown"))
-            )
+        if not host_wide:
+            stale = evidence.get("stale_or_peer") or {}
+            if evidence.get("scope") == SCOPE_STALE_OR_PEER or stale:
+                error.stale_or_peer_launch_evidence = stale
+                error.add_note(
+                    "Client log evidence was excluded as stale or peer data: "
+                    + str(stale.get("detail", evidence.get("reason", "unknown")))
+                    + (
+                        " Matched: " + str((stale.get("matched") or [""])[0])
+                        if stale.get("matched")
+                        else ""
+                    )
+                )
+            elif not evidence.get("attributed"):
+                error.add_note(
+                    "No client log could be attributed to this launch: "
+                    + str(evidence.get("reason", "unknown"))
+                )
         return error
 
     @_exclusive_launch_state

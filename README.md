@@ -818,6 +818,15 @@ current launch's failure, and rotated, NUL-padded or UTF-16LE records are decode
 before matching. Evidence carries only the log path, the section bounds and the
 redacted excerpt, so no credential or token is printed.
 
+A fresh client log can contain the exhaustion FATAL without any marker for the
+current launch (for example when the shared log rotated or was overwritten before
+the marker was written). That is reported as `host_wide_unattributed` evidence in
+`error.host_wide_launch_failure` / `error.launch_evidence`, not as this launch's
+failure: no launch block is recorded, because it does not prove that any specific
+client failed. Stale and peer sections are reported as `stale_or_peer` evidence
+instead. Restart Steam once and let the next launch write its own marker and probe
+again; do not treat the host-wide observation as a retryable per-launch timeout.
+
 Client logs are discovered like `logs --target client`: `NANOS_CLIENT_LOG_DIR`
 overrides discovery, otherwise `LOCALAPPDATA` and the mounted Windows user
 profiles under `/mnt/c/Users/*/AppData/Local/NanosWorld/Saved/Logs` are used.
