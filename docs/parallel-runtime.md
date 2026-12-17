@@ -331,7 +331,7 @@ never attributed to this launch. A fresh log containing the FATAL without this
 launch's run marker is reported separately as `host_wide_unattributed` evidence
 (`error.host_wide_launch_failure`); it does not create a per-launch block or prove
 which client failed. See
-[Client launch failure and Steam auth-ticket exhaustion](../README.md#client-launch-failure-and-steam-auth-ticket-exhaustion).
+[Client launch failure and Steam auth-ticket exhaustion](operations-and-cleanup.md#client-launch-failure-and-steam-auth-ticket-exhaustion).
 
 ### Attributed client output
 

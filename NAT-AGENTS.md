@@ -134,7 +134,7 @@ Malformed complete lines return errors without stopping the stream. On restart,
 the response `.cursor` resumes consumption; in-flight requests return
 `SESSION_INTERRUPTED` with unknown delivery and are never replayed. Readers must
 ignore unrelated IDs and tolerate a damaged trailing response or duplicate
-interruption diagnostics. See [file session contract](README.md#file-sessions-for-tools-without-writable-stdin)
+interruption diagnostics. See [file session contract](docs/operations-and-cleanup.md)
 for examples, locking, checkpoints and reader recovery.
 
 ### Durable host fallback
@@ -205,12 +205,12 @@ Confirm `STEAM_NOT_RUNNING` before asking the user to start Steam. An
 unavailable query or WSL socket error is not that confirmation. Preserve
 inaccessible state and use the owning context for recovery; do not delete state
 or force-stop a guessed PID. Protocol details and cleanup behavior are in
-[README: Agent tool sessions](README.md#agent-tool-sessions).
+[Agent tool sessions](docs/operations-and-cleanup.md).
 
 For independent clients, select `--client-context <name>` before the runner
 subcommand or set `NANOS_CLIENT_CONTEXT`; retain that context for status, stop,
 signals and native window commands. Session workers and timeout watchers inherit
-it. The default remains `standalone`. See [client ownership contexts](README.md#client-ownership-contexts).
+it. The default remains `standalone`. See [client ownership contexts](docs/operations-and-cleanup.md).
 Windows host inspection is required before launch. `CLIENT_HOST_UNAVAILABLE`
 blocks launch; `CLIENT_PID_UNRESOLVED` after spawn means the real client may still
 be running, and the recorded wrapper PID must never be stopped as a game PID.
@@ -426,7 +426,7 @@ python3 nanos-middleware/scripts/runner.py exec "client_lua_run Collider.RunTest
 > **Keep connected clients' package files current.** For an edited test in a loaded external package, use `collider clientfile --reload <path>`; Collider reloads the owner and waits for readiness before dispatch. After deleting or renaming package files, run `package reload all` so connected clients receive the updated file list. `client cache-clear --package <pkg>` is the fallback when a reload did not reach an offline client; it downloads the package on the next join.
 
 > [!NOTE]
-> **Stable workspace**: All CLI commands resolve the server root from the caller's ancestors or the middleware repository's parent. Select another installation with global `--workspace /path/to/server` before the subcommand. Config.toml, packages, state, logs, and signals use that root. Status preserves invisible instance state and reports occupied ports; process recovery requires the owning host/PID namespace. See [workspace and recovery](README.md#workspace-instance-visibility-and-recovery).
+> **Stable workspace**: All CLI commands resolve the server root from the caller's ancestors or the middleware repository's parent. Select another installation with global `--workspace /path/to/server` before the subcommand. Config.toml, packages, state, logs, and signals use that root. Status preserves invisible instance state and reports occupied ports; process recovery requires the owning host/PID namespace. See [workspace and recovery](docs/operations-and-cleanup.md).
 
 ### Runtime Signals (Server Ready & Client Connected)
 Signals are deterministic runtime milestones detected by the middleware from the current-session server log. **Always use `signals wait` instead of arbitrary sleeps** after starting the server or spawning clients.
@@ -638,7 +638,7 @@ python3 nanos-middleware/scripts/runner.py eval --package <pkg> 'return Package.
 A reply whose value is `function: 0x...` means the probe body never ran. The
 middleware flags it as `incomplete: true` with `probe.executed == false` and
 `probe.code == "PROBE_RETURNED_CALLABLE"`; do not cite such a reply as evidence
-that the probe passed. See [probe scope, staging and the File API](README.md#return-and-print-recipe-for-loaded-file-chunks).
+that the probe passed. See [probe scope, staging and the File API](docs/client-output.md#return-and-print-recipe-for-loaded-file-chunks).
 
 #### Server Log Sources (logs vs signals divergence)
 `runner.py logs --target server` and standalone signals both inspect the owned run log in `.logs/standalone/`. The session-aware API uses its explicit state directory and never selects an archived or unrelated log. Use the cursor returned by command execution to require fresh post-reload readiness.
@@ -654,7 +654,7 @@ that the probe passed. See [probe scope, staging and the File API](README.md#ret
 
 > **Note:** `--client-ready` depends on the `middleware` package being loaded. It reports a per-player **ready state** (idempotent per player), not a raw count of ready events.
 
-File-based completion is available with `exec --wait-for-file PATH [--wait-for-file-max-age SECONDS] --timeout SECONDS`. Existing files require an mtime advance after command issue. `--wait-for` remains a case-insensitive literal substring, not regex alternation; waits are mutually exclusive. Timeouts print recent command-era output plus the pattern, the literal-match semantics and the closest command-era lines. See [completion files](README.md#completion-files-and-timeout-diagnostics).
+File-based completion is available with `exec --wait-for-file PATH [--wait-for-file-max-age SECONDS] --timeout SECONDS`. Existing files require an mtime advance after command issue. `--wait-for` remains a case-insensitive literal substring, not regex alternation; waits are mutually exclusive. Timeouts print recent command-era output plus the pattern, the literal-match semantics and the closest command-era lines. See [completion files](docs/command-waits.md).
 
 
 ### Expected fixture errors and structured completion
