@@ -41,6 +41,7 @@ jobs:
         with:
           repository: vugi99/nanos-middleware-package
           ref: ${{ inputs.middleware_package_ref || '' }}
+          token: ${{ secrets.MIDDLEWARE_PACKAGE_TOKEN || github.token }}
           path: middleware-package
 
       - name: Set up Python
