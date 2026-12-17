@@ -365,6 +365,16 @@ class LiveGateTests(SandboxTestCase):
             if command == "client_lua_run 2147483647 return 1":
                 return {"status": "failed", "output": "Connected players: 1: fixture",
                         "report": {"code": "PLAYER_NOT_CONNECTED"}}
+            if kwargs.get("staged_probe"):
+                return {
+                    "status": "completed",
+                    "output": "staged-large-marker",
+                    "staged_source": {
+                        "path": "Packages/live-probe/" + kwargs["staged_probe"],
+                        "bytes": 10400,
+                        "sha256": "a" * 64,
+                    },
+                }
             return {"status": "completed",
                     "output": kwargs.get("wait_for", "marker") + "\nSummary: 2 passes, 0 errors, 0 skips (Server: 1/0/0 - Client 1: 1/0/0)"}
 

@@ -230,6 +230,7 @@ def _stage_engine_entries(server_root, root):
         "steamclient.so",
         "libsteamwebrtc.so",
         "crashpad_handler",
+        "crashpad_handler.exe",
     ):
         source = server_root / name
         if not source.exists():
@@ -284,6 +285,11 @@ def stage(server_root, output, copy_assets=False):
         (probe / "Shared/Index.lua").write_text('Package.Export("_" .. Package.GetName() .. "_ENV", _ENV)\n')
         marker = "live-shared-" + uuid.uuid4().hex
         (probe / "Shared/Probe.lua").write_text('return "' + marker + '"\n')
+        staged_comment = "-- " + ("staged live probe padding " * 400) + "\n"
+        (probe / "Client/StagedLarge.lua").write_text(
+            staged_comment + 'return "staged-large-' + marker + '"\n',
+            encoding="utf-8",
+        )
         for side in ("Server", "Client"):
             (probe / side / "Index.lua").write_text('Package.Require("Shared/Probe.lua")\n')
         with (
@@ -405,6 +411,20 @@ def run(args):
                 result["status"] == "completed" and marker in result["output"],
                 result,
             )
+        staged_res = runtime.execute_report(
+            "client_lua_run all",
+            package="live-probe",
+            staged_probe="Client/StagedLarge.lua",
+            timeout=30,
+        )
+        check(
+            "staged large client probe (>8192 bytes) round trip",
+            staged_res["status"] == "completed"
+            and f"staged-large-{marker}" in staged_res["output"]
+            and (staged_res.get("staged_source") or {}).get("bytes", 0) > 8192
+            and bool((staged_res.get("staged_source") or {}).get("sha256")),
+            staged_res,
+        )
         missing = runtime.execute_report("client_lua_run 2147483647 return 1", timeout=15)
         check("missing client target returns current roster", missing.get("report", {}).get("code") == "PLAYER_NOT_CONNECTED" and "Connected players:" in missing["output"], missing)
         deferred_marker = "deferred-live-" + uuid.uuid4().hex

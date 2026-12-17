@@ -17,15 +17,31 @@ on:
       - "pyproject.toml"
       - ".github/workflows/**"
   workflow_dispatch:
+    inputs:
+      middleware_package_ref:
+        description: "Git ref of vugi99/nanos-middleware-package to load"
+        required: false
+        default: ""
 
 jobs:
   server-e2e:
-    name: Server e2e (real dedicated server)
-    runs-on: ubuntu-latest
+    name: Server e2e (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
-      - name: Checkout
+      - name: Checkout nanos-middleware
         uses: actions/checkout@v7
+
+      - name: Checkout nanos-middleware-package
+        uses: actions/checkout@v7
+        with:
+          repository: vugi99/nanos-middleware-package
+          ref: ${{ inputs.middleware_package_ref || '' }}
+          path: middleware-package
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -35,7 +51,9 @@ jobs:
       - name: Set up SteamCMD
         uses: andriivitiv/setup-steamcmd@v1
 
-      - name: Install Nanos World dedicated server (bleeding-edge)
+      - name: Install Nanos World dedicated server (bleeding-edge, Linux)
+        if: runner.os == 'Linux'
+        shell: bash
         run: |
           for attempt in $(seq 1 5); do
             echo "--- steamcmd attempt ${attempt}/5 ---"
@@ -48,11 +66,43 @@ jobs:
             fi
             sleep 5
           done
-
-      - name: Verify server binary installed
-        run: |
           test -x ciserver/NanosWorldServer.sh && ls -la ciserver/NanosWorldServer.sh
 
-      - name: Run server e2e tests
+      - name: Install Nanos World dedicated server (bleeding-edge, Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          for ($attempt = 1; $attempt -le 5; $attempt++) {
+            Write-Host "--- steamcmd attempt $attempt/5 ---"
+            & steamcmd +@sSteamCmdForcePlatformType windows +force_install_dir "$env:GITHUB_WORKSPACE\ciserver" +login anonymous "+app_update 1936830 -beta bleeding-edge" validate +quit
+            if ($LASTEXITCODE -eq 0 -and (Test-Path ciserver\NanosWorldServer.exe)) {
+              break
+            }
+            if ($attempt -eq 5) {
+              Write-Error "steamcmd failed to install app 1936830 after 5 attempts"
+              exit 1
+            }
+            Start-Sleep -Seconds 5
+          }
+          if (-not (Test-Path ciserver\NanosWorldServer.exe)) {
+            Write-Error "NanosWorldServer.exe missing after install"
+            exit 1
+          }
+
+      - name: Run zero-package server smoke E2E
         working-directory: ciserver
         run: python "${{ github.workspace }}/scripts/tests/server_e2e.py"
+
+      - name: Run package-enabled server E2E
+        run: python scripts/tests/server_package_e2e.py --server-root ciserver --middleware-package middleware-package --output server-package-e2e-artifacts
+
+      - name: Upload server E2E artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-e2e-${{ matrix.os }}
+          if-no-files-found: ignore
+          path: |
+            server-package-e2e-artifacts/report.json
+            server-package-e2e-artifacts/**/server_stdout.log
+            ciserver/.logs/**/server_stdout.log

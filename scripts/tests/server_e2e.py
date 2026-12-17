@@ -16,7 +16,7 @@ closed runtime records and logs remain available for diagnosis.
 
 The suite temporarily replaces the workspace Config.toml with a zero-package
 configuration (restored afterwards), so it only exercises the built-in console
-commands - it never depends on custom packages such as agent-tools (no
+commands - it never depends on custom packages such as middleware (no
 `lua_run`).
 
 Covered: server start, server_ready signal, signals.json state, status output,
