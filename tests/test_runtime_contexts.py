@@ -498,6 +498,50 @@ for line in sys.stdin:
             "client_disconnect_event", count=1, cursor=cursor_b, timeout=9
         )
 
+    def test_wait_disconnected_starts_timeout_after_stopping_clients(self):
+        a = self.runtimes[0]
+        server_a = {"run_id": "server-a", "identity": "server-a"}
+        cursor_a = {"run_id": "server-a", "inode": 1, "offset": 10}
+        record = {
+            "kind": "client",
+            "run_id": "client-a1",
+            "pid": 101,
+            "root": str(a.context.root),
+            "context": str(a.context.state_dir),
+            "server_run_id": "server-a",
+        }
+        now = [100.0]
+
+        def stop_a(selected, *, wait_disconnected=False, wait_timeout=30):
+            if wait_disconnected:
+                return Runtime.stop_clients(
+                    a,
+                    selected,
+                    wait_disconnected=True,
+                    wait_timeout=wait_timeout,
+                )
+            now[0] += 28.0
+            return True
+
+        with (
+            patch.object(a, "_client_runtime", return_value=a),
+            patch.object(a, "_record", return_value=server_a),
+            patch.object(a, "process_status", return_value="alive"),
+            patch.object(a, "checkpoint", return_value=cursor_a),
+            patch.object(a, "stop_clients", side_effect=stop_a),
+            patch.object(a, "wait", return_value={}) as wait_a,
+            patch(
+                "nanos_middleware.runtime.time.monotonic", side_effect=lambda: now[0]
+            ),
+        ):
+            self.assertTrue(
+                a.stop_clients([record], wait_disconnected=True, wait_timeout=30)
+            )
+
+        wait_a.assert_called_once_with(
+            "client_disconnect_event", count=1, cursor=cursor_a, timeout=30.0
+        )
+
     def test_wait_disconnected_refuses_a_different_owned_server_generation(self):
         a = self.runtimes[0]
         server = {"run_id": "current-run", "identity": "server"}

@@ -3696,10 +3696,10 @@ class Runtime:
             for group in groups.values():
                 group["cursor"] = group["waiter"].checkpoint()
 
-            deadline = time.monotonic() + wait_timeout
             for group in groups.values():
                 for route, route_records in group["routes"].items():
                     route.stop_clients(route_records)
+            deadline = time.monotonic() + wait_timeout
             for group in groups.values():
                 remaining = max(0, deadline - time.monotonic())
                 group["waiter"].wait(
