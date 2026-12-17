@@ -131,6 +131,36 @@ class RuntimeContext:
             raise ValueError(f"Server root does not exist: {self.root}")
 
 
+def _replace_file(source, destination):
+    """Replace ``destination`` with ``source``, retrying transient Windows locks."""
+    deadline = None
+    delay = 0.02
+    while True:
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError:
+            if sys.platform != "win32":
+                raise
+            now = time.monotonic()
+            if deadline is None:
+                deadline = now + 2.0
+            if now >= deadline:
+                raise
+            time.sleep(min(delay, max(0.0, deadline - now)))
+            delay = min(delay * 2, 0.25)
+
+
+def _same_server_run(first, second):
+    """True when both records name the exact same server instance."""
+    if not isinstance(first, dict) or not isinstance(second, dict):
+        return False
+    return all(
+        first.get(key) == second.get(key)
+        for key in ("kind", "run_id", "pid", "identity", "channel")
+    )
+
+
 def _write(path, data):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -141,22 +171,7 @@ def _write(path, data):
             json.dump(data, file)
             file.flush()
             os.fsync(file.fileno())
-        deadline = None
-        delay = 0.02
-        while True:
-            try:
-                os.replace(tmp, path)
-                break
-            except PermissionError:
-                if sys.platform != "win32":
-                    raise
-                now = time.monotonic()
-                if deadline is None:
-                    deadline = now + 2.0
-                if now >= deadline:
-                    raise
-                time.sleep(min(delay, max(0.0, deadline - now)))
-                delay = min(delay * 2, 0.25)
+        _replace_file(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
@@ -1225,7 +1240,7 @@ class Runtime:
         # Retire only the exact active record whose teardown just succeeded.
         # Future namespaces must not have to re-prove an already verified stop.
         current = self._record()
-        if record and current == record:
+        if record and _same_server_run(current, record):
             archive = (
                 self.context.state_dir
                 / "stopped"
@@ -1233,7 +1248,7 @@ class Runtime:
             )
             archive.mkdir(parents=True, mode=0o700)
             _write(self.context.state_dir / "runtime_last_server.json", current)
-            self.state_path.replace(archive / self.state_path.name)
+            _replace_file(self.state_path, archive / self.state_path.name)
         return result
 
     def _stop_server(self, record=None, *, kill=False):

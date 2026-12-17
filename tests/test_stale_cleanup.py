@@ -55,6 +55,34 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(len(archived), 1)
         self.assertEqual(json.loads(archived[0].read_text()), self.record)
 
+    def test_verified_stop_retires_record_after_helper_telemetry_update(self):
+        def stop_with_telemetry(record=None, *, kill=False):
+            updated = dict(self.record, process_exit_code=0)
+            self.runtime.state_path.write_text(json.dumps(updated), encoding="utf-8")
+            return True
+
+        with patch.object(
+            self.runtime, "_stop_server", side_effect=stop_with_telemetry
+        ):
+            self.runtime.stop_server()
+        self.assertIsNone(self.runtime.owned_server())
+        last = json.loads(
+            (self.runtime.context.state_dir / "runtime_last_server.json").read_text()
+        )
+        self.assertEqual(last["process_exit_code"], 0)
+        self.assertEqual(last.get("pid"), self.record.get("pid"))
+
+    def test_verified_stop_does_not_retire_different_run_id(self):
+        def stop_and_replace(record=None, *, kill=False):
+            other = dict(self.record, run_id="newer-run-id")
+            self.runtime.state_path.write_text(json.dumps(other), encoding="utf-8")
+            return True
+
+        with patch.object(self.runtime, "_stop_server", side_effect=stop_and_replace):
+            self.runtime.stop_server()
+        self.assertIsNotNone(self.runtime.owned_server())
+        self.assertEqual(self.runtime.owned_server()["run_id"], "newer-run-id")
+
     def test_failed_stop_preserves_active_record(self):
         with patch.object(
             self.runtime, "_stop_server", side_effect=RuntimeError("uncertain")
