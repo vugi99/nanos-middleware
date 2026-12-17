@@ -514,7 +514,7 @@ class StartClientTests(SandboxTestCase):
                                 cmd = mock_popen.call_args_list[0][0][0]
                                 self.assertEqual(
                                     cmd,
-                                    ["/tmp/NanosWorld.exe", "-NanosMiddlewareLaunch=test", "-playtest", "+connect", "127.0.0.1:7777", "-nullrhi", "-log"],
+                                    ["/tmp/NanosWorld.exe", "-NanosMiddlewareLaunch=test", "-steam_app=playtest", "+connect", "127.0.0.1:7777", "-nullrhi", "-log"],
                                 )
 
 

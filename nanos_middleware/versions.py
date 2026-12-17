@@ -28,20 +28,40 @@ def installation(path, kind):
             }
             if stat.st_size == 0:
                 return result
-            anchors = (
-                (b"Failed to erase Entity #", b"Re-Spawning Entity ID #")
-                if kind == "server"
-                else (b"Destroying Framework.",)
-            )
             with mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
-                matches = set(
-                    re.findall(
-                        rb"\x00([0-9]+\.[0-9]+\.[0-9]+)\x00(?:"
-                        + b"|".join(re.escape(anchor) for anchor in anchors)
-                        + b")",
-                        data,
+                if kind == "server":
+                    anchors = (
+                        b"Failed to erase Entity #",
+                        b"Re-Spawning Entity ID #",
                     )
-                )
+                    matches = set(
+                        re.findall(
+                            rb"\x00([0-9]+\.[0-9]+\.[0-9]+)\x00+(?:"
+                            + b"|".join(re.escape(anchor) for anchor in anchors)
+                            + b")",
+                            data,
+                        )
+                    )
+                    if not matches:
+                        # Windows PE builds (1.176+) place the engine version in .rdata
+                        # next to Destroying Framework. with NUL padding/string pooling.
+                        matches = set(
+                            re.findall(
+                                rb"\x00([0-9]+\.[0-9]+\.[0-9]+)\x00+"
+                                rb"(?:[^0-9\x00]\x00+Player\x00+)?"
+                                rb"Destroying Framework\.",
+                                data,
+                            )
+                        )
+                else:
+                    # MSVC/clang-cl string pooling can omit a leading NUL before the literal.
+                    matches = set(
+                        re.findall(
+                            rb"(?<![0-9.])([0-9]+\.[0-9]+\.[0-9]+)\x00+"
+                            rb"Destroying Framework\.",
+                            data,
+                        )
+                    )
             if len(matches) == 1:
                 result.update(status="known", version=matches.pop().decode("ascii"))
             else:

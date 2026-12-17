@@ -504,8 +504,11 @@ def start_client(connect=None, light=True, count=1, client_path=None, timeout=No
         parsed_extra = split_windows_args(extra_args) if extra_args else []
         marker = "-NanosMiddlewareLaunch=" + uuid.uuid4().hex
         cmd = [exe_path, marker]
-        if not any(arg.casefold() == "-playtest" for arg in parsed_extra):
-            cmd.append("-playtest")
+        if not any(
+            arg.casefold() == "-playtest" or arg.casefold().startswith("-steam_app=")
+            for arg in parsed_extra
+        ):
+            cmd.append("-steam_app=playtest")
         cmd.extend(["+connect", resolved_connect])
         if light:
             cmd.extend(['-nullrhi', '-log'])
@@ -524,7 +527,8 @@ def start_client(connect=None, light=True, count=1, client_path=None, timeout=No
                 host_cmd = [window_capture._windows_path(exe_path), *cmd[1:]]
                 proc = SimpleNamespace(**windows_host.request('launch', {'argv': host_cmd}))
             else:
-                proc = subprocess.Popen(cmd, start_new_session=True,
+                proc = subprocess.Popen(cmd, cwd=os.path.dirname(exe_path) or None,
+                                        start_new_session=True,
                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError as exc:
             # A host timeout can happen after launch; keep the marker for reconciliation.

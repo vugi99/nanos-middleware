@@ -87,3 +87,18 @@ class VersionTests(unittest.TestCase):
             self.assertFalse(evidence["allowed"])
             self.assertEqual(evidence["client"]["path"], str(root / "absent.exe"))
             self.assertEqual(runtime.owned_clients(), [])
+
+    def test_windows_1176_pe_version_literals_and_exe_default(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            server_exe = root / "NanosWorldServer.exe"
+            server_exe.write_bytes(
+                b"5.7.4\x00\x00\x001.176.0\x00\x00\x00\x00\x00'\x00\x00\x00Player\x00\x00Destroying Framework.\x00"
+            )
+            client_exe = root / "NanosWorld.exe"
+            client_exe.write_bytes(b"launcher")
+            shipping = root / "NanosWorld/Binaries/Win64/NanosWorld-Win64-Shipping.exe"
+            shipping.parent.mkdir(parents=True)
+            shipping.write_bytes(b"abcdefghijkl1.176.0\x00Destroying Framework.\x00")
+            self.assertEqual(installation(server_exe, "server")["version"], "1.176.0")
+            self.assertEqual(client_installation(client_exe)["version"], "1.176.0")
