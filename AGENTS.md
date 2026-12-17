@@ -23,10 +23,10 @@ This file governs development in the `nanos-middleware` repository. Read [NAT-AG
 
 ## Linting and Formatting
 
-Run the same checks as `.github/workflows/ruff.yml` from this repository root. CI pins Ruff to **0.16.9**:
+Run the same checks as `.github/workflows/ruff.yml` from this repository root. CI pins Ruff to **0.17.7**:
 
 ```bash
-python3 -m pip install ruff==0.16.9
+python3 -m pip install ruff==0.17.7
 ruff check --output-format=github .
 ruff format --check nanos_middleware tests scripts/standalone.py scripts/steam_control.py
 ```
