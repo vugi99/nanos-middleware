@@ -20,6 +20,7 @@ This file governs development in the `nanos-middleware` repository. Read [NAT-AG
 - Preserve private IPC authentication, bounded requests, command correlation, and uncertain-delivery reporting. Never infer process ownership from a PID or executable name alone.
 - Keep process-tree memory enforcement distinct from sampled RSS monitoring. Strict cgroup requests must fail before launching the game when containment cannot be established.
 - Write repository content and comments in English. Keep changes scoped to the requested behavior and preserve unrelated user edits.
+- **Evidence and validation logs**: Do not commit validation logs, crash reports, or evidence files containing server/client IP addresses (public or private LAN/WSL IPs) or raw native Unreal client logs (`NanosWorld.log`, `NanosWorldCore*.log`). Steam IDs and Nanos account UUIDs are acceptable. Run `nanos-agent-tools/scripts/nat-evidence-anonymize.py` (or redact IPs to `<REDACTED_IP>`) before committing any validation capture under `docs/validation/`.
 
 ## Linting and Formatting
 
