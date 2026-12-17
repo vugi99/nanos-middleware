@@ -707,14 +707,18 @@ ConvertTo-Json -InputObject @{
                 exit_code=2,
                 details={"platform": self.platform, "supported_platform": "win32"},
             )
+        launch_options = (
+            {"creationflags": 0x00000008 | 0x00000200} if os.name == "nt" else {}
+        )
         try:
             process = subprocess.Popen(
                 [executable],
+                cwd=os.path.dirname(executable) or None,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 close_fds=True,
-                **_hidden_process_options(),
+                **launch_options,
             )
         except (OSError, ValueError) as exc:
             raise SteamError(
