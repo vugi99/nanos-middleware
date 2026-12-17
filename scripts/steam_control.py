@@ -447,10 +447,38 @@ def _atomic_write(path, document):
             pass
 
 
+def _is_unc_path(path):
+    """True when ``path`` points at a Windows UNC/network share (e.g. ``\\\\wsl.localhost\\...``)."""
+    text = str(path).replace("/", "\\")
+    upper = text.upper()
+    if upper.startswith("\\\\?\\UNC\\") or upper.startswith("\\\\.\\UNC\\"):
+        return True
+    if text.startswith("\\\\?\\") or text.startswith("\\\\.\\"):
+        return False
+    return text.startswith("\\\\")
+
+
+def _unsupported_state_fs_error(path, *, lock_path=None, detail=None):
+    suffix = f" ({detail})" if detail else ""
+    details = {"state_file": _bounded_text(path, MAX_PATH_CHARS)}
+    if lock_path is not None:
+        details["lock_file"] = _bounded_text(lock_path, MAX_PATH_CHARS)
+    return SteamError(
+        "state_fs_unsupported",
+        f"Steam control state file {path} is on a UNC/network or unsupported filesystem{suffix}. "
+        "Windows byte-range locking (msvcrt.locking) requires a local state file path; "
+        "configure 'steam_control.state_file' to a local Windows drive (for example under C:\\tools\\nanos-middleware\\.logs).",
+        details=details,
+    )
+
+
 @contextmanager
-def _state_lock(path):
+def _state_lock(path, *, state_path=None):
     """Hold an inter-process lock so only one mutating command can run."""
     path = Path(path)
+    reported_state = Path(state_path) if state_path is not None else path
+    if os.name == "nt" and (_is_unc_path(path) or _is_unc_path(reported_state)):
+        raise _unsupported_state_fs_error(reported_state, lock_path=path)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         descriptor = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
@@ -479,6 +507,10 @@ def _state_lock(path):
                 acquired = True
                 break
             except OSError as exc:
+                if os.name == "nt" and getattr(exc, "winerror", None) in (1, 50):
+                    raise _unsupported_state_fs_error(
+                        reported_state, lock_path=path, detail=str(exc)
+                    ) from exc
                 if time.monotonic() >= deadline:
                     raise SteamError(
                         "cooldown_state_busy",
@@ -1079,7 +1111,7 @@ class SteamController:
             return self._start_noop(self._read_state(), matched)
         state = self._read_state()
         self._check_cooldown(state, "start")
-        with _state_lock(self.lock_path):
+        with _state_lock(self.lock_path, state_path=self.state_path):
             state = self._read_state()
             matched = self._inspect()
             if matched:
@@ -1156,7 +1188,7 @@ class SteamController:
         self._require_windows("restart")
         state = self._read_state()
         self._check_cooldown(state, "restart")
-        with _state_lock(self.lock_path):
+        with _state_lock(self.lock_path, state_path=self.state_path):
             state = self._read_state()
             self._check_cooldown(state, "restart")
             matched = self._inspect()
