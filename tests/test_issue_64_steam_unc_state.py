@@ -5,7 +5,8 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
@@ -57,9 +58,12 @@ class SteamUncStateFileTests(unittest.TestCase):
             lock = Path(tmp) / "steam.json.lock"
             err = OSError("not supported")
             err.winerror = 50
+            fake_msvcrt = SimpleNamespace(
+                LK_NBLCK=1, LK_UNLCK=2, locking=Mock(side_effect=err)
+            )
             with (
                 patch.object(steam_control.os, "name", "nt"),
-                patch("msvcrt.locking", side_effect=err, create=True),
+                patch.dict(sys.modules, {"msvcrt": fake_msvcrt}),
             ):
                 started = time.monotonic()
                 with self.assertRaises(steam_control.SteamError) as ctx:
