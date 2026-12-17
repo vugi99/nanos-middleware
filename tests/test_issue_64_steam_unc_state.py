@@ -1,5 +1,6 @@
 """Issue #64: fail fast when Steam control state_file points at a UNC/network path."""
 
+import os
 import sys
 import tempfile
 import time
@@ -52,6 +53,7 @@ class SteamUncStateFileTests(unittest.TestCase):
         self.assertIn("wsl.localhost", ctx.exception.message)
         self.assertEqual(ctx.exception.details["state_file"], unc_state)
 
+    @unittest.skipUnless(os.name == "nt", "msvcrt.locking is Windows-only")
     def test_state_lock_fails_fast_on_winerror_not_supported(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp) / "steam.json"
