@@ -31,7 +31,7 @@ Read [the explicit runtime/operator guide](docs/parallel-runtime.md) for API con
   ```
   Steam launch options can also add `-playtest` outside the middleware, so account for configured launch options when diagnosing app ID behavior.
 - **`middleware` Is Mandatory for NAT Runtime Work**: Load `Packages/middleware/` in the server's `Config.toml` `[game].packages`. It supplies the client readiness handshake used by `signals wait --client-ready` and the agent WebUI inspection bridge.
-- **Middleware Owns Diagnostics**: Load the `middleware` package for `lua_run` / `client_lua_run`, readiness, WebUI commands and client error forwarding. `agent-tools` is a compatibility API shim. Dynamic Lua and JavaScript evaluation grant arbitrary execution privileges; use these development packages only on trusted development and testing servers.
+- **Middleware Owns Diagnostics**: Load the `middleware` package for `lua_run` / `client_lua_run`, readiness, WebUI commands and client error forwarding. Dynamic Lua and JavaScript evaluation grant arbitrary execution privileges; use these development packages only on trusted development and testing servers.
 
 The explicit runtime guide describes shared multiline encoding, deduplicated IPC retries, completion-file waits, owned immediate shutdown, current client health signals and the operator-configured Windows bridge. Legacy untracked-PID/session recovery is not available through the standalone adapter; preserve uncertain ownership and use operator recovery.
 
@@ -364,6 +364,11 @@ python3 nanos-middleware/scripts/runner.py exec --file /tmp/probe.lua package ru
 >   ```python
 >   runtime.execute_report('lua_run return Package.Require("Server/Probe.lua")', package="<pkg>")
 >   ```
+>   For **client** probes larger than 8192 bytes, stage the `.lua` file under `Packages/<pkg>/Client/` or `Packages/<pkg>/Shared/` (reload the package after adding or editing it so clients receive the file) and run it with `--staged` (or `staged_probe=` in Python):
+>   ```bash
+>   python3 nanos-middleware/scripts/runner.py client eval --player 1 --staged Packages/<pkg>/Client/Probe.lua --json
+>   ```
+>   The reply keeps the same request correlation, output bounds, and explicit `truncated` / `incomplete` reporting, and attaches `staged_source` with the canonical path and SHA-256 digest of the server-staged file.
 >   This preserves authentication, package scoping, and the bounded transport contract.
 > - **Scope matters.** A plain `lua_run` evaluates in the middleware's own environment and cannot see another package's exported globals (`_G["_<pkg>_ENV"]` is nil there) — that is scope, not a missing package. Use `--package <pkg>` for package-scoped evaluation.
 > - **`Package.LoadFile(path)` returns a compiled chunk, never the file's value.** Call it (`Package.LoadFile(path)()`) to run the body; a file ending in `return function() ... end` needs a second call. `Package.Require(path)` runs the file and returns its values (cached). A probe whose value is a callable is reported as `incomplete: true` with `probe.executed == false` (`PROBE_RETURNED_CALLABLE`) — never treat that reply as a passing probe.
@@ -647,7 +652,7 @@ that the probe passed. See [probe scope, staging and the File API](README.md#ret
 
 `--client-ready` solves this: the client's **mandatory `middleware`** package sends a "ready" handshake to the server once its scripts are loaded and the local player is available — on a first join this is deferred until `SpawnLocalPlayer` fires, and on `package reload all` it is re-sent when the reload completes. The server logs `[middleware] Player ready: ...`, which the middleware detects. Always wait for `--client-ready` before dispatching WebUI requests, `client_lua_run`, or client tests, and after reload use `exec "package reload all" --wait-for "[middleware] Player ready:"` or the API's returned cursor so an earlier ready line cannot satisfy the wait.
 
-> **Note:** `--client-ready` depends on the `middleware` package being loaded. `agent-tools` is optional. It reports a per-player **ready state** (idempotent per player), not a raw count of ready events.
+> **Note:** `--client-ready` depends on the `middleware` package being loaded. It reports a per-player **ready state** (idempotent per player), not a raw count of ready events.
 
 File-based completion is available with `exec --wait-for-file PATH [--wait-for-file-max-age SECONDS] --timeout SECONDS`. Existing files require an mtime advance after command issue. `--wait-for` remains a case-insensitive literal substring, not regex alternation; waits are mutually exclusive. Timeouts print recent command-era output plus the pattern, the literal-match semantics and the closest command-era lines. See [completion files](README.md#completion-files-and-timeout-diagnostics).
 

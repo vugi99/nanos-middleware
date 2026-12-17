@@ -44,7 +44,7 @@ For full operational rules (ownership constraints, client log limitations, signa
 - **Python 3.11+** on `PATH`. No external pip dependencies required.
 - **Nanos World Server**: server executable in the workspace root (`NanosWorldServer.sh` / `NanosWorldServer` on Linux/WSL, `NanosWorldServer.exe` on Windows).
 - **`middleware` runtime package (mandatory for NAT runtime work)**: install in `Packages/middleware/` and list it in server `Config.toml` `[game].packages`. It provides the client readiness handshake and the WebUI inspection bridge.
-- **`middleware` package**: supplies Lua diagnostics, readiness, WebUI inspection and client error forwarding. The optional `agent-tools` package preserves legacy Lua API names.
+- **`middleware` package**: supplies Lua diagnostics, readiness, WebUI inspection and client error forwarding.
 - **Nanos World Client (Windows)** — for client management only: installed via Steam at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world\NanosWorld.exe`, or at `C:\Program Files (x86)\Steam\steamapps\common\nanos-world-playtest\NanosWorld.exe` for playtest-only accounts. The middleware prefers the regular install and falls back to the playtest install. Client launches include `-playtest`. When running under WSL, the middleware resolves `/mnt/c/...` paths and rewrites loopback connect targets to the WSL2 VM IP automatically.
 
 ---
@@ -526,7 +526,7 @@ eviction. Native Windows tests also repair and restart disposable real bridges.
 
 ### Server End-to-End Test (real server binary, no client, manual run)
 
-Requires only the **Nanos World Server binary** (`.sh` on Linux/WSL or `.exe` on Windows) — no client installation needed. It temporarily replaces the workspace `Config.toml` with a **zero-package** configuration (restored afterwards), so it only exercises the built-in console commands and never depends on custom packages (no `agent-tools`, no `lua_run`). It boots the real server, waits for the `server_ready` signal, verifies `signals.json` state and `server status`, then runs authenticated IPC command round trips with built-in commands (`players` → "There is no Player connected.", `chat <marker>` → marker echoed in the server log, `log_level 2` → change confirmed) and verifies only the default map package was loaded. It finishes by stopping the server and verifying all state files are cleaned up.
+Requires only the **Nanos World Server binary** (`.sh` on Linux/WSL or `.exe` on Windows) — no client installation needed. It temporarily replaces the workspace `Config.toml` with a **zero-package** configuration (restored afterwards), so it only exercises the built-in console commands and never depends on custom packages (no `middleware`, no `lua_run`). It boots the real server, waits for the `server_ready` signal, verifies `signals.json` state and `server status`, then runs authenticated IPC command round trips with built-in commands (`players` → "There is no Player connected.", `chat <marker>` → marker echoed in the server log, `log_level 2` → change confirmed) and verifies only the default map package was loaded. It finishes by stopping the server and verifying all state files are cleaned up.
 
 ```bash
 # WSL / Linux
@@ -543,6 +543,19 @@ The file name deliberately has no `test_` prefix, so `unittest discover` never p
 - **The test aborts if a server is already running** — these legacy live harnesses share their temporary workspace configuration.
 - **The workspace `Config.toml` is temporarily replaced with a zero-package test configuration and always restored afterwards** (even on failure).
 - All spawned processes are stopped in a `finally` block, even on failure.
+
+### Package-Enabled Server End-to-End Test (real server + `middleware`, no client)
+
+`scripts/tests/server_package_e2e.py` stages isolated offline server roots (without modifying the workspace `Config.toml`) with a checked-out `nanos-middleware-package` loaded as `Packages/middleware`, then runs correlated diagnostics (`lua_run`, `eval --file`, stdin, multiline/UTF-8, compile/runtime error codes, `list_players`, `list_entities`, `server_stats`, `list_packages`, `dump_table`, `dump_special`), reload, `--require-outcome`, `--wait-for-file`, invalid IPC token rejection, two-context isolation, and restart. Client-dependent paths stay outside this suite.
+
+```bash
+python3 nanos-middleware/scripts/tests/server_package_e2e.py \
+  --server-root /path/to/server \
+  --middleware-package /path/to/nanos-middleware-package \
+  --output /path/to/new-output-dir
+```
+
+CI runs both `server_e2e.py` and `server_package_e2e.py` on `ubuntu-latest` and `windows-latest` in `.github/workflows/server-e2e.yml` (`fail-fast: false`), accepting an optional `middleware_package_ref` input on `workflow_dispatch` and uploading sanitized reports and logs.
 
 Options:
 
@@ -1098,6 +1111,24 @@ result = runtime.execute_report(
     package="<package>",
 )
 ```
+
+For **client** probes larger than 8192 bytes, use the first-class staged probe path (`--staged` on `client eval`, `eval --client`/`--player`, or `exec`, or `staged_probe=` on `Runtime.execute_report`). Place the `.lua` file under `Packages/<package>/Client/` or `Packages/<package>/Shared/` (because `Server/` files are not downloaded to clients):
+
+```bash
+python3 nanos-middleware/scripts/runner.py client eval --staged Packages/<package>/Client/Probe.lua
+python3 nanos-middleware/scripts/runner.py client eval --player 7 --package <package> --staged Client/Probe.lua --json
+python3 nanos-middleware/scripts/runner.py exec --staged Packages/<package>/Shared/Probe.lua client_lua_run 7
+```
+
+```python
+result = runtime.execute_report(
+    "client_lua_run 7",
+    package="<package>",
+    staged_probe="Client/Probe.lua",
+)
+```
+
+The middleware validates that the path stays inside `Packages/<package>/Client/` or `Shared/` (rejecting traversal, symlinks escaping the package, `Server/` paths, and non-`.lua` files), hashes the server-staged file with SHA-256, and dispatches a short `return Package.LoadFile("<package>/<rel>")()` loader over the existing correlated `client_lua_run` transport. Replies include `staged_source` (`path`, `load_path`, `package`, `scope`, `bytes`, `sha256`, `digest`, `digest_source`, `client_sync`) and preserve the exact same output bounds (`report["truncated"]`, top-level `truncated`, and `incomplete: true` whenever any output is truncated or not provably complete). Because Nanos client Lua cannot read `.lua` bytes via `File`, the digest covers the server-staged file at dispatch time; reload the package after adding or editing a staged probe so connected clients receive the updated file.
 
 This pattern preserves authentication, package scoping, and the bounded transport
 contract while allowing larger probe logic to execute reliably. The scope,
