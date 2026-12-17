@@ -236,11 +236,71 @@ class HostTests(SandboxTestCase):
         with patch('windows_host.sys.platform', 'win32'), \
                 patch('windows_host.ctypes.WinDLL', return_value=kernel, create=True), \
                 patch('windows_host.ctypes.get_last_error', return_value=0, create=True), \
-                patch('windows_host.publish', side_effect=[None, PermissionError('UNC access denied')]), \
+                patch('windows_host.HEARTBEAT_INTERVAL_SECONDS', 0.01), \
+                patch('windows_host.HEARTBEAT_BACKOFF_MAX_SECONDS', 0.02), \
+                patch('windows_host.HEARTBEAT_MAX_CONSECUTIVE_FAILURES', 3), \
+                patch(
+                    'windows_host.publish',
+                    side_effect=[
+                        None,
+                        PermissionError('UNC access denied'),
+                        PermissionError('UNC access denied'),
+                        PermissionError('UNC access denied'),
+                    ],
+                ), \
                 redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(windows_host.HostError, 'heartbeat publication failed'):
                 windows_host.serve(str(windows_host.Path.cwd()), 'game.exe')
         kernel.CloseHandle.assert_called_once_with(123)
+        error_file = windows_host.directory() / windows_host.HEARTBEAT_ERROR_FILE
+        self.assertTrue(error_file.is_file())
+        recorded = json.loads(error_file.read_text(encoding='utf-8'))
+        self.assertIn('UNC access denied', recorded['error'])
+        self.assertEqual(recorded['consecutive_failures'], 3)
+
+    def test_transient_heartbeat_failures_recover_without_stopping_host(self):
+        kernel = Mock()
+        kernel.CreateMutexW.return_value = 456
+        calls = {'n': 0}
+
+        def publish_side_effect(value):
+            calls['n'] += 1
+            if calls['n'] in (2, 3):
+                raise PermissionError('transient UNC lock')
+            # Write host.json on call 1 and 4; send shutdown on call 4.
+            windows_host.directory().mkdir(parents=True, exist_ok=True)
+            (windows_host.directory() / 'host.json').write_text(json.dumps(value), encoding='utf-8')
+            if calls['n'] == 4:
+                req = windows_host.directory() / 'stop.request'
+                req.write_text(json.dumps({
+                    'id': 'stop', 'token': value['token'], 'action': 'shutdown',
+                    'payload': {}, 'expires': time.time() + 10,
+                }), encoding='utf-8')
+
+        with patch('windows_host.sys.platform', 'win32'), \
+                patch('windows_host.ctypes.WinDLL', return_value=kernel, create=True), \
+                patch('windows_host.ctypes.get_last_error', return_value=0, create=True), \
+                patch('windows_host.HEARTBEAT_INTERVAL_SECONDS', 0.01), \
+                patch('windows_host.HEARTBEAT_BACKOFF_MAX_SECONDS', 0.02), \
+                patch('windows_host.HEARTBEAT_MAX_CONSECUTIVE_FAILURES', 4), \
+                patch('windows_host.publish', side_effect=publish_side_effect), \
+                redirect_stdout(io.StringIO()):
+            windows_host.serve(str(windows_host.Path.cwd()), 'game.exe')
+        kernel.CloseHandle.assert_called_once_with(456)
+        self.assertGreaterEqual(calls['n'], 4)
+        self.assertFalse((windows_host.directory() / windows_host.HEARTBEAT_ERROR_FILE).exists())
+
+    def test_publish_fallback_heartbeat_and_bridge_error_surfacing(self):
+        from nanos_middleware.windows_bridge import WindowsBridge
+
+        payload = {'pid': 1, 'token': 'tok', 'heartbeat': time.time(), 'executable': 'game.exe'}
+        with patch('windows_host.atomic', side_effect=PermissionError('sharing violation')):
+            windows_host.publish(payload)
+        bridge = WindowsBridge(windows_host.directory())
+        health = bridge.health_status()
+        self.assertTrue(health['available'])
+        self.assertEqual(health['source'], 'fallback_heartbeat')
+        self.assertIn('sharing violation', health['last_error']['error'])
 
     def test_bootstrap_timeout_includes_new_host_log_diagnostics(self):
         def bootstrap(*args, **kwargs):

@@ -25,6 +25,14 @@ class HostError(OSError):
     """Host unavailable or operation unconfirmed; callers must preserve state."""
 
 
+HEARTBEAT_INTERVAL_SECONDS = 1.0
+HEARTBEAT_MAX_CONSECUTIVE_FAILURES = 5
+HEARTBEAT_BACKOFF_MAX_SECONDS = 4.0
+HEARTBEAT_FALLBACK_RETAIN = 3
+HEARTBEAT_FALLBACK_PREFIX = 'host.heartbeat.'
+HEARTBEAT_ERROR_FILE = 'host.error.json'
+
+
 def directory():
     return Path('.logs/windows-host').resolve()
 
@@ -34,6 +42,7 @@ def atomic(path, value):
     try:
         temporary.write_text(json.dumps(value), encoding='utf-8')
         deadline = time.monotonic() + 2
+        delay = 0.02
         while True:
             try:
                 temporary.replace(path)
@@ -42,15 +51,67 @@ def atomic(path, value):
                 # Windows/UNC readers can briefly deny replacement of an open file.
                 if time.monotonic() >= deadline:
                     raise
-                time.sleep(0.02)
+                time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
+                delay = min(delay * 2, 0.25)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def _record_heartbeat_error(root, error_text, consecutive_failures, *, degraded=False):
+    payload = {
+        'error': str(error_text)[:512],
+        'at': time.time(),
+        'consecutive_failures': int(consecutive_failures),
+        'pid': os.getpid(),
+        'degraded': bool(degraded),
+    }
+    try:
+        (root / HEARTBEAT_ERROR_FILE).write_text(json.dumps(payload), encoding='utf-8')
+    except OSError:
+        pass
+
+
+def _clear_heartbeat_error(root):
+    try:
+        (root / HEARTBEAT_ERROR_FILE).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _publish_fallback_heartbeat(root, value):
+    """Write a versioned heartbeat file when atomic replacement of host.json is denied."""
+    stamp_ms = int(time.time() * 1000)
+    target = root / f'{HEARTBEAT_FALLBACK_PREFIX}{stamp_ms}.{uuid.uuid4().hex[:8]}.json'
+    target.write_text(json.dumps(value), encoding='utf-8')
+    try:
+        existing = sorted(root.glob(f'{HEARTBEAT_FALLBACK_PREFIX}*.json'))
+        for stale in existing[:-HEARTBEAT_FALLBACK_RETAIN]:
+            stale.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return target
+
+
+def _cleanup_fallback_heartbeats(root):
+    try:
+        for path in root.glob(f'{HEARTBEAT_FALLBACK_PREFIX}*.json'):
+            path.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def publish(value):
     root = directory()
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    atomic(root / 'host.json', value)
+    try:
+        atomic(root / 'host.json', value)
+        _clear_heartbeat_error(root)
+    except PermissionError as exc:
+        # On WSL/UNC shares, a concurrent reader can deny os.replace on host.json.
+        # Fall back to a fresh versioned heartbeat file so the bridge stays healthy
+        # while exposing the replacement error for diagnosis.
+        _publish_fallback_heartbeat(root, value)
+        _record_heartbeat_error(root, exc, 0, degraded=True)
 
 
 def endpoint(max_age=5):
@@ -59,15 +120,33 @@ def endpoint(max_age=5):
     return _read_endpoint(max_age)
 
 
+def _read_endpoint_from(root, max_age=5):
+    """Read the newest valid bridge endpoint from host.json or versioned fallbacks."""
+    best = None
+    best_ts = None
+    candidates = [root / 'host.json']
+    try:
+        candidates.extend(sorted(root.glob(f'{HEARTBEAT_FALLBACK_PREFIX}*.json')))
+    except OSError:
+        pass
+    now = time.time()
+    for candidate in candidates:
+        try:
+            value = json.loads(candidate.read_text(encoding='utf-8'))
+            if isinstance(value, dict) and value.get('token') and isinstance(value.get('heartbeat'), (int, float)):
+                ts = float(value['heartbeat'])
+                if max_age is None or 0 <= now - ts < max_age:
+                    if best_ts is None or ts >= best_ts:
+                        best = value
+                        best_ts = ts
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return best
+
+
 def _read_endpoint(max_age=5):
     """Read bridge health on either OS, including operator-side recovery."""
-    try:
-        value = json.loads((directory() / 'host.json').read_text(encoding='utf-8'))
-        if isinstance(value, dict) and value.get('token') and (max_age is None or 0 <= time.time() - value['heartbeat'] < max_age):
-            return value
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    return None
+    return _read_endpoint_from(directory(), max_age=max_age)
 
 
 def available():
@@ -267,7 +346,8 @@ def dispatch(action, payload, executable):
         if (not argv or os.path.normcase(argv[0]) != os.path.normcase(executable)
                 or not any(arg.startswith('-NanosMiddlewareLaunch=') or client.re.fullmatch(r'-nanos-session-[0-9a-f]{24}', arg) for arg in argv[1:])):
             raise HostError('Launch requires the configured client executable and launch marker')
-        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        proc = subprocess.Popen(argv, cwd=os.path.dirname(executable) or None,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, **runtime.hidden_process_options())
         return {'pid': proc.pid}
     if action in ('stop', 'monitor', 'watch'):
@@ -385,16 +465,43 @@ def serve(workspace, executable):
         publish_heartbeat()
 
         def heartbeat():
-            while not finished.wait(1):
+            consecutive_failures = 0
+            wait_seconds = HEARTBEAT_INTERVAL_SECONDS
+            while not finished.wait(wait_seconds):
                 try:
                     publish_heartbeat()
                 except OSError as exc:
-                    # atomic() already retries transient Windows sharing errors.
-                    # Release the host mutex on sustained failure so operators
-                    # can restart the bridge instead of accumulating silent exits.
-                    heartbeat_errors.append(exc)
-                    print(f'Windows host heartbeat failed; shutting down bridge: {exc}', flush=True)
-                    finished.set()
+                    consecutive_failures += 1
+                    _record_heartbeat_error(root, exc, consecutive_failures)
+                    if consecutive_failures >= HEARTBEAT_MAX_CONSECUTIVE_FAILURES:
+                        # Release the host mutex on sustained failure so operators
+                        # can restart the bridge instead of accumulating silent exits.
+                        heartbeat_errors.append(exc)
+                        print(
+                            f'Windows host heartbeat failed {consecutive_failures} consecutive times; '
+                            f'shutting down bridge: {exc}',
+                            flush=True,
+                        )
+                        finished.set()
+                        break
+                    print(
+                        f'Windows host heartbeat failed ({consecutive_failures}/'
+                        f'{HEARTBEAT_MAX_CONSECUTIVE_FAILURES}); retrying: {exc}',
+                        flush=True,
+                    )
+                    wait_seconds = min(
+                        HEARTBEAT_INTERVAL_SECONDS * (2 ** (consecutive_failures - 1)),
+                        HEARTBEAT_BACKOFF_MAX_SECONDS,
+                    )
+                else:
+                    if consecutive_failures > 0:
+                        print(
+                            f'Windows host heartbeat recovered after {consecutive_failures} failure(s).',
+                            flush=True,
+                        )
+                        consecutive_failures = 0
+                        wait_seconds = HEARTBEAT_INTERVAL_SECONDS
+                        _clear_heartbeat_error(root)
 
         thread = threading.Thread(target=heartbeat, daemon=True)
         thread.start()
@@ -433,6 +540,9 @@ def serve(workspace, executable):
             finished.set()
             thread.join()
             (root / 'host.json').unlink(missing_ok=True)
+            _cleanup_fallback_heartbeats(root)
+            if not heartbeat_errors:
+                _clear_heartbeat_error(root)
         if heartbeat_errors:
             raise HostError(f'Windows host heartbeat publication failed: {heartbeat_errors[0]}')
 

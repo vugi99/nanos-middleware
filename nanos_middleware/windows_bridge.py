@@ -12,21 +12,73 @@ class WindowsBridge:
     def __init__(self, directory):
         self.directory = Path(directory)
 
+    def _read_last_error(self):
+        try:
+            data = json.loads((self.directory / "host.error.json").read_text())
+            if isinstance(data, dict) and data.get("error"):
+                return data
+        except (OSError, ValueError, TypeError):
+            pass
+        return None
+
+    def _read_host(self):
+        best = None
+        best_source = None
+        best_ts = None
+        last_err = None
+        candidates = [(self.directory / "host.json", "host.json")]
+        try:
+            for path in sorted(self.directory.glob("host.heartbeat.*.json")):
+                candidates.append((path, "fallback_heartbeat"))
+        except OSError:
+            pass
+        for path, source in candidates:
+            try:
+                host = json.loads(path.read_text())
+                if (
+                    isinstance(host, dict)
+                    and host.get("token")
+                    and isinstance(host.get("heartbeat"), (int, float))
+                ):
+                    ts = float(host["heartbeat"])
+                    if best_ts is None or ts >= best_ts:
+                        best = host
+                        best_source = source
+                        best_ts = ts
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                if source == "host.json":
+                    last_err = error
+        if best is None:
+            raise (
+                last_err
+                if last_err is not None
+                else FileNotFoundError(self.directory / "host.json")
+            )
+        return best, best_source
+
     def health_status(self):
         """Heartbeat availability is not client process or command readiness."""
+        last_error = self._read_last_error()
         try:
-            host = json.loads((self.directory / "host.json").read_text())
+            host, source = self._read_host()
             age = time.time() - host["heartbeat"]
-            return {
+            status = {
                 "available": bool(host.get("token")) and 0 <= age < 5,
                 "heartbeat_age_seconds": age,
+                "source": source,
             }
+            if last_error is not None:
+                status["last_error"] = last_error
+            return status
         except (OSError, ValueError, KeyError, TypeError) as error:
-            return {"available": False, "detail": str(error)}
+            status = {"available": False, "detail": str(error)}
+            if last_error is not None:
+                status["last_error"] = last_error
+            return status
 
     def request(self, action, payload=None, timeout=20):
         try:
-            host = json.loads((self.directory / "host.json").read_text())
+            host, _ = self._read_host()
             if (
                 not isinstance(host, dict)
                 or not host.get("token")
@@ -34,8 +86,15 @@ class WindowsBridge:
             ):
                 raise ValueError("Host heartbeat is stale")
         except (OSError, ValueError, KeyError, TypeError) as error:
+            last_error = self._read_last_error()
+            error_suffix = (
+                f"; last host error: {last_error.get('error')}"
+                if last_error and last_error.get("error")
+                else ""
+            )
             raise RuntimeError(
-                f"CLIENT_HOST_UNAVAILABLE: Windows bridge at {self.directory} is missing or unhealthy; "
+                f"CLIENT_HOST_UNAVAILABLE: Windows bridge at {self.directory} is missing or unhealthy"
+                f"{error_suffix}; "
                 "from an allowed Windows host context run "
                 f"runner.py --workspace {str(self.directory.parent.parent)!r} host start --repair-stale "
                 "for a workspace .logs/windows-host bridge (otherwise restart its original operator launcher), "
