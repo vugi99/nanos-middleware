@@ -1,8 +1,11 @@
 """Correlated middleware diagnostics without shell-style rewriting of Lua source."""
 
+import hashlib
 import json
+import os
 import re
 import secrets
+from pathlib import Path
 
 from .errors import InputValidationError
 from .redaction import redact_secrets
@@ -43,6 +46,11 @@ STAGING_RECIPE = 'lua_run return Package.Require("Server/Probe.lua")'
 STAGING_REFERENCE = (
     "Packages/<pkg>/Server/Probe.lua (Client/ or Shared/ for the client scope)"
 )
+STAGED_PROBE_SCOPES = frozenset({"Client", "Shared"})
+STAGED_PROBE_MAX_BYTES = 1024 * 1024
+STAGED_PROBE_PATH_LIMIT = 256
+_STAGED_PACKAGE_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_UNSAFE_SEGMENT_RE = re.compile(r'["\'\\\x00-\x1f\x7f]')
 PROBE_CALLABLE_CODE = "PROBE_RETURNED_CALLABLE"
 TRUNCATED_CODE = "LUA_INPUT_TRUNCATED"
 SYNTAX_CODE = "LUA_SYNTAX_ERROR"
@@ -263,7 +271,11 @@ def artifact_reference(path, package=None):
     if path.startswith("Packages/"):
         return path
     if package:
-        return "Packages/" + package.strip("/") + "/" + path.lstrip("/")
+        pkg = package.strip("/")
+        rel = path.lstrip("/")
+        if rel == pkg or rel.startswith(pkg + "/"):
+            return "Packages/" + rel
+        return "Packages/" + pkg + "/" + rel
     return "Packages/" + path.lstrip("/")
 
 
@@ -496,6 +508,194 @@ def probe_diagnostic(output, *, source=None, package=None):
             "incomplete and is not evidence that the probe passed."
         ),
     }
+
+
+def parse_staged_client_command(command):
+    """Validate a staged-probe command header and return its client target.
+
+    Accepts ``client_lua_run``, ``client_lua_run all``, or
+    ``client_lua_run <positive-player-id>``. Rejects non-client commands and
+    any inline Lua source combined with a staged probe path.
+    """
+    if not isinstance(command, str) or not command.strip():
+        raise InputValidationError("Command must be nonempty text")
+    tokens = command.strip().split()
+    if tokens[0] != "client_lua_run":
+        raise InputValidationError("staged_probe is only supported for client_lua_run")
+    if len(tokens) == 1:
+        return "all"
+    if len(tokens) > 2:
+        raise InputValidationError(
+            "staged_probe cannot be combined with inline Lua source"
+        )
+    target = tokens[1]
+    if target == "all":
+        return "all"
+    if target.isdigit() and int(target) >= 1:
+        return target
+    raise InputValidationError(
+        "staged_probe target must be 'all' or a positive player ID "
+        "(do not combine staged_probe with inline Lua source)"
+    )
+
+
+def resolve_staged_probe(path, root, *, package=None, max_bytes=STAGED_PROBE_MAX_BYTES):
+    """Resolve, validate, and hash a package-staged client Lua probe file.
+
+    Clients execute staged probes via ``Package.LoadFile(<pkg>/<rel>)()`` so
+    sources larger than the 8192-byte inline console bound run without
+    minification while preserving the bounded correlated transport. Only files
+    under ``<root>/Packages/<package>/Client/`` or ``Shared/`` are accepted
+    because ``Server/`` files are not downloaded to clients.
+
+    Returns ``(loader_expression, metadata)``. The digest is computed from the
+    server-staged file on disk at dispatch time because Nanos client Lua cannot
+    open ``.lua`` files through the ``File`` API; callers should reload the
+    package after adding or editing a staged probe.
+    """
+    if not isinstance(path, (str, os.PathLike)):
+        raise InputValidationError("Staged probe path must be nonempty text")
+    raw_text = os.fspath(path).strip()
+    if not raw_text:
+        raise InputValidationError("Staged probe path must be nonempty text")
+    if "\x00" in raw_text:
+        raise InputValidationError("Staged probe path must not contain NUL bytes")
+    if package is not None and (
+        not isinstance(package, str)
+        or not package.strip()
+        or len(package.encode("utf-8")) > 256
+    ):
+        raise InputValidationError(
+            "Package selector must be nonempty text of at most 256 bytes"
+        )
+
+    packages_root = (Path(root) / "Packages").resolve()
+    normalized = raw_text.replace("\\", "/")
+    candidate_input = Path(raw_text)
+    if candidate_input.is_absolute():
+        resolved_input = candidate_input.resolve(strict=False)
+        try:
+            rel_to_packages = resolved_input.relative_to(packages_root)
+        except ValueError as error:
+            raise InputValidationError(
+                f"Staged client probe must be inside {packages_root}: {raw_text}"
+            ) from error
+        segments = list(rel_to_packages.parts)
+    else:
+        while normalized.startswith("./"):
+            normalized = normalized[2:]
+        if not normalized or normalized.startswith("/"):
+            raise InputValidationError(
+                f"Staged client probe path is invalid: {raw_text}"
+            )
+        segments = normalized.split("/")
+        if any(seg in ("", ".", "..") for seg in segments):
+            raise InputValidationError(
+                f"Staged client probe path must not contain empty or traversal segments: {raw_text}"
+            )
+        if segments[0].lower() == "packages":
+            segments = segments[1:]
+        if segments and segments[0] in ("Client", "Shared", "Server"):
+            if not package:
+                raise InputValidationError(
+                    "Package-relative staged probe path requires 'package' "
+                    "(or pass Packages/<package>/Client/... or Shared/...)"
+                )
+            segments = [package.strip()] + segments
+
+    if len(segments) < 3:
+        raise InputValidationError(
+            "Staged client probe path must be Packages/<package>/Client/<file>.lua "
+            "or Packages/<package>/Shared/<file>.lua"
+        )
+    owner_package, scope = segments[0], segments[1]
+    rest = segments[2:]
+    if not _STAGED_PACKAGE_RE.match(owner_package):
+        raise InputValidationError(
+            f"Invalid staged probe package name: {owner_package!r}"
+        )
+    if scope not in STAGED_PROBE_SCOPES:
+        if scope == "Server":
+            raise InputValidationError(
+                "Staged client probes must be under Client/ or Shared/, not Server/ "
+                "(Server/ files are not downloaded to clients)"
+            )
+        raise InputValidationError(
+            f"Staged client probe scope must be Client or Shared, got {scope!r}"
+        )
+    for segment in rest:
+        if segment in ("", ".", "..") or _UNSAFE_SEGMENT_RE.search(segment):
+            raise InputValidationError(
+                f"Staged client probe path contains disallowed characters: {raw_text}"
+            )
+    if not rest[-1].lower().endswith(".lua"):
+        raise InputValidationError(
+            f"Staged client probe must be a .lua file: {raw_text}"
+        )
+
+    load_path = "/".join([owner_package, scope] + rest)
+    if len(load_path.encode("utf-8")) > STAGED_PROBE_PATH_LIMIT:
+        raise InputValidationError(
+            f"Staged client probe path exceeds {STAGED_PROBE_PATH_LIMIT} bytes: {load_path}"
+        )
+
+    package_root = (packages_root / owner_package).resolve()
+    disk_path = packages_root.joinpath(owner_package, scope, *rest)
+    if not disk_path.exists():
+        raise InputValidationError(
+            f"Staged client probe not found: Packages/{load_path}"
+        )
+    if not disk_path.is_file():
+        raise InputValidationError(
+            f"Staged client probe is not a regular file: Packages/{load_path}"
+        )
+    resolved_disk = disk_path.resolve()
+    try:
+        resolved_disk.relative_to(package_root)
+    except ValueError as error:
+        raise InputValidationError(
+            f"Staged client probe escapes package directory: Packages/{load_path}"
+        ) from error
+
+    try:
+        size = resolved_disk.stat().st_size
+    except OSError as error:
+        raise InputValidationError(
+            f"Unable to read staged client probe Packages/{load_path}: {error}"
+        ) from error
+    if size > max_bytes:
+        raise InputValidationError(
+            f"Staged client probe Packages/{load_path} exceeds {max_bytes} bytes "
+            f"(received {size} bytes)"
+        )
+    try:
+        raw_bytes = resolved_disk.read_bytes()
+    except OSError as error:
+        raise InputValidationError(
+            f"Unable to read staged client probe Packages/{load_path}: {error}"
+        ) from error
+    try:
+        raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise InputValidationError(
+            f"Staged client probe Packages/{load_path} is not valid UTF-8: {error}"
+        ) from error
+
+    sha256 = hashlib.sha256(raw_bytes).hexdigest()
+    loader = f"return Package.LoadFile({json.dumps(load_path)})()"
+    metadata = {
+        "kind": "staged_file",
+        "path": f"Packages/{load_path}",
+        "load_path": load_path,
+        "package": owner_package,
+        "scope": scope,
+        "bytes": len(raw_bytes),
+        "sha256": sha256,
+        "digest": f"sha256:{sha256}",
+        "digest_source": "server_staged_file",
+        "client_sync": "unverified_without_reload",
+    }
+    return loader, metadata
 
 
 def diagnostic_request(command, *, package=None):

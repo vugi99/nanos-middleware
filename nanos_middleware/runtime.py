@@ -135,12 +135,26 @@ def _write(path, data):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + "." + secrets.token_hex(6) + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as file:
-        json.dump(data, file)
-        file.flush()
-        os.fsync(file.fileno())
-    os.replace(tmp, path)
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            json.dump(data, file)
+            file.flush()
+            os.fsync(file.fileno())
+        deadline = time.monotonic() + (2.0 if sys.platform == "win32" else 0.0)
+        delay = 0.02
+        while True:
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:
+                if sys.platform != "win32" or time.monotonic() >= deadline:
+                    raise
+                time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
+                delay = min(delay * 2, 0.25)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     if sys.platform != "win32":
         directory = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
         try:
@@ -1558,6 +1572,7 @@ class Runtime:
         fail_fast=True,
         required_outcome=None,
         package=None,
+        staged_probe=None,
     ):
         """Await a nonce-bound diagnostic result; native dispatch is separately labelled.
 
@@ -1568,8 +1583,11 @@ class Runtime:
 
         Enforces transport bounds (8192 UTF-8 bytes for arguments, 9000 bytes /
         18,000 hex characters for encoded requests) locally before dispatch,
-        raising InputValidationError on overflow. For larger probes, stage them
-        in a package source file and execute via Package.Require.
+        raising InputValidationError on overflow. For larger client probes,
+        pass ``staged_probe`` pointing at a ``.lua`` file under
+        ``Packages/<package>/Client/`` or ``Shared/``; the file is hashed on
+        disk and executed via ``Package.LoadFile(...)()`` with the same request
+        correlation and output bounds, and the reply carries ``staged_source``.
 
         Rejected reports carry `report["input_diagnostic"]` (code, truncation
         flags, byte counts, location, redacted excerpt, actionable message). Probes
@@ -1583,12 +1601,21 @@ class Runtime:
             echoed_source,
             encoded_limit_error,
             parse_report,
+            parse_staged_client_command,
             probe_diagnostic,
+            resolve_staged_probe,
         )
         from .errors import InputValidationError
 
         if required_outcome is not None and not wait_for:
             raise InputValidationError("required_outcome requires wait_for")
+        staged_source = None
+        if staged_probe is not None:
+            target = parse_staged_client_command(command)
+            loader, staged_source = resolve_staged_probe(
+                staged_probe, self.context.root, package=package
+            )
+            command = f"client_lua_run {target} {loader}"
         request = diagnostic_request(command, package=package)
         if request is None:
             cursor = self.execute(command)
@@ -1644,19 +1671,24 @@ class Runtime:
                         + " not found. Connected players: "
                         + ", ".join(pid + ": " + name for pid, name in players)
                     )
-                    return {
+                    missing_report = {
+                        "id": request["id"],
+                        "command": request["command"],
+                        "ok": False,
+                        "status": "failed",
+                        "code": "PLAYER_NOT_CONNECTED",
+                        "error": error,
+                    }
+                    missing_result = {
                         "cursor": roster["cursor"],
                         "output": error,
                         "status": "failed",
-                        "report": {
-                            "id": request["id"],
-                            "command": request["command"],
-                            "ok": False,
-                            "status": "failed",
-                            "code": "PLAYER_NOT_CONNECTED",
-                            "error": error,
-                        },
+                        "report": missing_report,
                     }
+                    if staged_source is not None:
+                        missing_report["staged_source"] = staged_source
+                        missing_result["staged_source"] = staged_source
+                    return missing_result
         encoded = (
             json.dumps(request, separators=(",", ":"), ensure_ascii=False)
             .encode("utf-8")
@@ -1693,6 +1725,8 @@ class Runtime:
                 command_completed_without_marker=False,
                 diagnosis="completion_missing",
             )
+            if staged_source is not None:
+                context["staged_source"] = staged_source
             self._set_command_context(error, context)
             if request["command"] == "client_lua_run":
                 diagnostics = self._client_diagnostic_snapshot(cursor)
@@ -1792,9 +1826,19 @@ class Runtime:
                     command_completed_without_marker=True,
                     diagnosis="command_completed_without_marker",
                 )
+                if staged_source is not None:
+                    context["staged_source"] = staged_source
                 self._set_command_context(error, context)
                 raise
             output = self.logs(cursor)
+        truncated = bool(report.get("truncated")) or bool(
+            client_output
+            and (client_output["document"].get("truncation") or {}).get("any")
+        )
+        if staged_source is not None:
+            report["staged_source"] = staged_source
+        if truncated:
+            report["incomplete"] = True
         result = {
             "cursor": cursor,
             "output": output,
@@ -1803,6 +1847,7 @@ class Runtime:
             "wait": wait_result,
             "request_id": request["id"],
             "transport": "diagnostic_console",
+            "truncated": truncated,
             "completion_observed": bool(completion),
             # Structured completion contract: the id-bound protocol frame, never
             # a JSON key order or a source echo. `parse_report` validates the
@@ -1820,8 +1865,11 @@ class Runtime:
             result["client_output"] = client_output["document"]
         if "input_diagnostic" in report:
             result["input_diagnostic"] = report["input_diagnostic"]
+        if staged_source is not None:
+            result["staged_source"] = staged_source
         if probe is not None:
             result["probe"] = probe
+        if probe is not None or truncated:
             result["incomplete"] = True
         return result
 
@@ -2822,12 +2870,16 @@ class Runtime:
 
         record = self._record() or {}
         launched = record.get("installation")
+        default_server = self.context.root / "NanosWorldServer"
+        if (
+            sys.platform == "win32"
+            and (self.context.root / "NanosWorldServer.exe").is_file()
+        ):
+            default_server = self.context.root / "NanosWorldServer.exe"
         exe = (
             Path(launched["path"])
             if launched
-            else (
-                self.context.server_executable or self.context.root / "NanosWorldServer"
-            )
+            else (self.context.server_executable or default_server)
         )
         server = installation(exe, "server")
         if record and not launched:
@@ -3373,12 +3425,18 @@ class Runtime:
                 ["wslpath", "-w", str(exe)], capture_output=True, text=True, check=True
             )
             windows_exe = result.stdout.strip()
-        args = ["-playtest", "+connect", address]
+        parsed_extra = (
+            shlex.split(extra_args) if isinstance(extra_args, str) else list(extra_args)
+        )
+        args = ["+connect", address]
+        if not any(
+            arg.casefold() == "-playtest" or arg.casefold().startswith("-steam_app=")
+            for arg in parsed_extra
+        ):
+            args.append("-steam_app=playtest")
         if light:
             args.extend(["-nullrhi", "-log"])
-        args.extend(
-            shlex.split(extra_args) if isinstance(extra_args, str) else extra_args
-        )
+        args.extend(parsed_extra)
         records = _read(self.clients_path, [])
         spawned = []
         try:
@@ -3408,13 +3466,17 @@ class Runtime:
                 records.append(uncertain)
                 _write(self.clients_path, records)
                 launch_args = args + ["-nanos-session-" + uncertain["run_id"]]
+                work_dir = ntpath.dirname(windows_exe)
+                cwd_flag = (
+                    f" -WorkingDirectory {_psquote(work_dir)}" if work_dir else ""
+                )
                 raw = (
                     self.bridge.request(
                         "launch", {"argv": [windows_exe, *launch_args]}
                     )["pid"]
                     if self.bridge
                     else _powershell(
-                        f"$p=Start-Process -FilePath {_psquote(windows_exe)} -ArgumentList {_psquote(subprocess.list2cmdline(launch_args))} -PassThru; $p.Id"
+                        f"$p=Start-Process -FilePath {_psquote(windows_exe)}{cwd_flag} -ArgumentList {_psquote(subprocess.list2cmdline(launch_args))} -PassThru; $p.Id"
                     )
                 )
                 pid = int(raw)

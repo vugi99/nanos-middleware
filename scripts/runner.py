@@ -392,6 +392,12 @@ def main(argv=None):
                                     help='Keep waiting through native Lua compile errors from expected fixtures')
         command_parser.add_argument('--require-outcome', dest='required_outcome',
                                     help='Require exactly one structured outcome on the matched --wait-for line, written as outcome=VALUE or JSON "outcome":"VALUE" (order-independent); other or missing outcomes fail (use for structured markers such as PTEST_SESSION_FINISH or COLLIDER_FOCUSED_RESULT; do not use for unstructured testfile/testdir summaries)')
+        command_parser.add_argument(
+            "--staged",
+            type=str,
+            default=None,
+            help="Execute a package-staged client Lua probe (Packages/<pkg>/Client/... or Shared/...) without inline size limits",
+        )
         _add_command_reply_options(command_parser)
 
     # Lua evaluation always uses the correlated diagnostics route, even for one line.
@@ -399,6 +405,10 @@ def main(argv=None):
         evaluation = parent.add_parser("eval", help="Evaluate raw Lua source")
         evaluation.add_argument("cmd", nargs="*")
         evaluation.add_argument("--file", "-f")
+        evaluation.add_argument(
+            "--staged",
+            help="Execute a package-staged client Lua probe (Packages/<pkg>/Client/... or Shared/...) without inline size limits",
+        )
         evaluation.add_argument("--package", "-p", help="Evaluate in this loaded package environment")
         evaluation.add_argument(
             "--client",
@@ -424,6 +434,10 @@ def main(argv=None):
     client_eval = client_sub.add_parser("eval", help="Evaluate Lua on ready clients")
     client_eval.add_argument("cmd", nargs="*")
     client_eval.add_argument("--file", "-f")
+    client_eval.add_argument(
+        "--staged",
+        help="Execute a package-staged client Lua probe (Packages/<pkg>/Client/... or Shared/...) without inline size limits",
+    )
     client_eval.add_argument("--package", "-p", help="Evaluate in this loaded client package environment")
     client_eval.add_argument("--player", dest="client", default="all")
     client_eval.add_argument("--wait-for")
@@ -697,9 +711,7 @@ def main(argv=None):
     )
     if is_eval:
         try:
-            source = resolve_command_input(
-                args.cmd, file_path=args.file, raw_source=True
-            )
+            staged = getattr(args, "staged", None)
             target = args.client
             if (
                 target is not None
@@ -707,11 +719,25 @@ def main(argv=None):
                 and (not str(target).isdigit() or int(target) < 1)
             ):
                 raise ValueError("Client target must be a positive player ID or all")
-            command = (
-                "client_lua_run " + str(target) + " "
-                if target is not None
-                else "lua_run "
-            ) + source
+            if staged is not None:
+                if args.file or args.cmd:
+                    raise ValueError(
+                        "--staged cannot be combined with --file or inline code"
+                    )
+                if target is None:
+                    raise ValueError(
+                        "--staged requires --client or --player (or use 'client eval --staged')"
+                    )
+                command = "client_lua_run " + str(target)
+            else:
+                source = resolve_command_input(
+                    args.cmd, file_path=args.file, raw_source=True
+                )
+                command = (
+                    "client_lua_run " + str(target) + " "
+                    if target is not None
+                    else "lua_run "
+                ) + source
             if args.wait_for and args.wait_for_file:
                 raise ValueError("Choose --wait-for or --wait-for-file")
             if args.wait_for_file_max_age is not None and not args.wait_for_file:
@@ -726,6 +752,7 @@ def main(argv=None):
             wait_for_file_max_age=args.wait_for_file_max_age,
             verbose=args.verbose,
             **({"package": args.package} if args.package is not None else {}),
+            **({"staged_probe": staged} if staged is not None else {}),
             **({"as_json": True} if getattr(args, "json_reply", False) else {}),
             **({"out": args.out} if getattr(args, "out", None) else {}),
         ):
@@ -748,13 +775,23 @@ def main(argv=None):
             if not started:
                 sys.exit(1)
         elif args.action == "exec":
-            if not args.cmd and not getattr(args, "file", None):
-                server_exec.error("the following arguments are required: cmd (or --file)")
-            try:
-                cmd_str = resolve_command_input(args.cmd, file_path=args.file, force_lua=args.lua)
-            except (OSError, UnicodeError, ValueError) as error:
-                server_exec.error(str(error))
+            staged = getattr(args, "staged", None)
+            if not args.cmd and not getattr(args, "file", None) and staged is None:
+                server_exec.error("the following arguments are required: cmd (or --file / --staged)")
+            if staged is not None:
+                if getattr(args, "file", None):
+                    server_exec.error("--staged cannot be combined with --file")
+                if args.lua:
+                    server_exec.error("--staged cannot be combined with --lua")
+                cmd_str = " ".join(args.cmd).strip() if args.cmd else "client_lua_run all"
+            else:
+                try:
+                    cmd_str = resolve_command_input(args.cmd, file_path=args.file, force_lua=args.lua)
+                except (OSError, UnicodeError, ValueError) as error:
+                    server_exec.error(str(error))
             execute_options = {"wait_for": args.wait_for, "wait_timeout": args.timeout}
+            if staged is not None:
+                execute_options["staged_probe"] = staged
             if not args.fail_fast:
                 execute_options["fail_fast"] = False
             if args.required_outcome is not None:
@@ -794,13 +831,23 @@ def main(argv=None):
             server_parser.print_help()
 
     elif args.component == "exec":
-        if not args.cmd and not getattr(args, "file", None):
-            exec_parser.error("the following arguments are required: cmd (or --file)")
-        try:
-            cmd_str = resolve_command_input(args.cmd, file_path=args.file, force_lua=args.lua)
-        except (OSError, UnicodeError, ValueError) as error:
-            exec_parser.error(str(error))
+        staged = getattr(args, "staged", None)
+        if not args.cmd and not getattr(args, "file", None) and staged is None:
+            exec_parser.error("the following arguments are required: cmd (or --file / --staged)")
+        if staged is not None:
+            if getattr(args, "file", None):
+                exec_parser.error("--staged cannot be combined with --file")
+            if args.lua:
+                exec_parser.error("--staged cannot be combined with --lua")
+            cmd_str = " ".join(args.cmd).strip() if args.cmd else "client_lua_run all"
+        else:
+            try:
+                cmd_str = resolve_command_input(args.cmd, file_path=args.file, force_lua=args.lua)
+            except (OSError, UnicodeError, ValueError) as error:
+                exec_parser.error(str(error))
         execute_options = {"wait_for": args.wait_for, "wait_timeout": args.timeout}
+        if staged is not None:
+            execute_options["staged_probe"] = staged
         if not args.fail_fast:
             execute_options["fail_fast"] = False
         if args.required_outcome is not None:

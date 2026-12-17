@@ -252,6 +252,14 @@ def report_result_diagnostics(result):
     this notice an operator only sees the raw engine output, which is how a
     truncated payload was mistaken for bad Lua.
     """
+    staged = result.get("staged_source") or {}
+    if staged.get("path") and staged.get("digest"):
+        print(
+            f"[staged source] {staged['path']} ({staged.get('bytes')} bytes, "
+            f"{staged['digest']}, {staged.get('digest_source', 'server_staged_file')}; "
+            "reload the package if edited since client load)",
+            file=sys.stderr,
+        )
     input_diagnostic = result.get("input_diagnostic") or {}
     if input_diagnostic.get("message"):
         print(f"[input diagnostic] {input_diagnostic['message']}", file=sys.stderr)
@@ -573,6 +581,7 @@ def install(host_dir=None):
         fail_fast=True,
         required_outcome=None,
         package=None,
+        staged_probe=None,
         as_json=False,
         out=None,
     ):
@@ -588,7 +597,10 @@ def install(host_dir=None):
             )
             from nanos_middleware.commands import diagnostic_request
 
-            is_diagnostic = diagnostic_request(command_str, package=package) is not None
+            is_diagnostic = (
+                staged_probe is not None
+                or diagnostic_request(command_str, package=package) is not None
+            )
             if is_diagnostic:
                 result = runtime.execute_report(
                     command_str,
@@ -598,6 +610,7 @@ def install(host_dir=None):
                     fail_fast=fail_fast,
                     required_outcome=required_outcome,
                     package=package,
+                    staged_probe=staged_probe,
                 )
                 cursor = result["cursor"]
                 report_client_truncation(result)
@@ -617,6 +630,9 @@ def install(host_dir=None):
                         "completion": result.get("completion"),
                         "exit_code": 1,
                     }
+                    for key in ("staged_source", "truncated", "incomplete"):
+                        if key in result:
+                            failed[key] = result[key]
                     if out:
                         failed["saved_to"] = str(Path(out).expanduser())
                         save_reply(out, failed)
@@ -711,6 +727,8 @@ def install(host_dir=None):
                         "transport",
                         "client_output",
                         "input_diagnostic",
+                        "staged_source",
+                        "truncated",
                         "probe",
                         "incomplete",
                     ):
