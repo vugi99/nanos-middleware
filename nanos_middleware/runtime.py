@@ -141,16 +141,21 @@ def _write(path, data):
             json.dump(data, file)
             file.flush()
             os.fsync(file.fileno())
-        deadline = time.monotonic() + (2.0 if sys.platform == "win32" else 0.0)
+        deadline = None
         delay = 0.02
         while True:
             try:
                 os.replace(tmp, path)
                 break
             except PermissionError:
-                if sys.platform != "win32" or time.monotonic() >= deadline:
+                if sys.platform != "win32":
                     raise
-                time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
+                now = time.monotonic()
+                if deadline is None:
+                    deadline = now + 2.0
+                if now >= deadline:
+                    raise
+                time.sleep(min(delay, max(0.0, deadline - now)))
                 delay = min(delay * 2, 0.25)
     except BaseException:
         tmp.unlink(missing_ok=True)
