@@ -99,7 +99,7 @@ jobs:
 
       - name: Upload server E2E artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: server-e2e-${{ matrix.os }}
           if-no-files-found: ignore
