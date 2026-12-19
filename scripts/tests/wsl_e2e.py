@@ -98,8 +98,8 @@ def run(args):
 
         installed = installation(args.server_root / "NanosWorldServer", "server")
         version = tuple(map(int, (installed.get("version") or "0.0.0").split(".")))
-        if version >= (1, 158, 0):
-            template = template.replace("[discover]", "[server]")
+        if (1, 158, 0) <= version < (1, 173, 0):
+            template = template.replace("[network]", "[server]")
             template = template.replace(
                 "[server]", '[server]\npassword=""\nmax_players=64\nlog_level=1', 1
             )

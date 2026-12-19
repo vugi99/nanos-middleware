@@ -55,15 +55,19 @@ def owner_context():
 
 
 def configured_ports(port=None):
-    discover = {}
+    network = {}
     try:
         import tomllib
         with open('Config.toml', 'rb') as stream:
-            discover = tomllib.load(stream).get('discover', {})
+            data = tomllib.load(stream)
+        for section in ('discover', 'server', 'network'):
+            table = data.get(section)
+            if isinstance(table, dict):
+                network.update(table)
     except (OSError, ValueError, ImportError):
         pass
-    game = int(port if port is not None else discover.get('port', 7777))
-    query = int(discover.get('query_port', 7778))
+    game = int(port if port is not None else network.get('port', 7777))
+    query = int(network.get('query_port', 7778))
     if not 1 <= game <= 65535 or not 1 <= query <= 65535:
         raise ValueError('Server and query ports must be between 1 and 65535')
     return [('tcp', game), ('udp', game), ('udp', query)]

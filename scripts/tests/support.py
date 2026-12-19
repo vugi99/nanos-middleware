@@ -57,18 +57,18 @@ TEST_CONFIG_TOML = """\
     name = "nanos world server (e2e test)"
     description = ""
     language = "global"
+    announce = false
+
+[network]
     ip = "0.0.0.0"
     port = 7777
     query_port = 7778
-    announce = false
-    dedicated_server = true
+    steam_relay = false
 
 [general]
     max_players = 64
+    max_held_connections = 0
     password = ""
-    token = ""
-    banned_ids = [
-    ]
 
 [game]
     map = "default-blank-map"
@@ -78,6 +78,10 @@ TEST_CONFIG_TOML = """\
     assets = [
     ]
     loading_screen = ""
+
+[vault]
+    download = "none"
+    full_assets = false
 
 [debug]
     log_level = 1
@@ -89,8 +93,14 @@ TEST_CONFIG_TOML = """\
     max_sync_rate = 30
     max_send_rate = 1024
     max_file_transfer_rate = 1024
-    compression = 1
+    max_http_transfer_rate = 0
     distance_optimization = 4
+
+[secrets]
+    token = ""
+    tebex_secret = ""
+
+[custom_settings]
 """
 
 
@@ -193,7 +203,7 @@ class SandboxTestCase(unittest.TestCase):
             server.CMD_PORT = command
             os.environ["NANOS_MIDDLEWARE_IPC_PORT"] = str(command)
             with open('Config.toml', 'w', encoding='utf-8') as stream:
-                stream.write(f'[discover]\nport={game}\nquery_port={query}\n')
+                stream.write(f'[network]\nport={game}\nquery_port={query}\n')
 
     def tearDown(self):
         import server

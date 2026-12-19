@@ -220,3 +220,17 @@ class RuntimeTests(SandboxTestCase):
         finally:
             if runtime.read_state():
                 server.stop_server()
+
+    def test_configured_ports_reads_network_section_over_discover(self):
+        Path('Config.toml').write_text(
+            '[discover]\nport=7000\nquery_port=7001\n[network]\nport=7787\nquery_port=7788\n',
+            encoding='utf-8',
+        )
+        self.assertEqual(
+            runtime.configured_ports(),
+            [('tcp', 7787), ('udp', 7787), ('udp', 7788)],
+        )
+        self.assertEqual(
+            runtime.configured_ports(port=7797),
+            [('tcp', 7797), ('udp', 7797), ('udp', 7788)],
+        )

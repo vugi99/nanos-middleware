@@ -308,8 +308,8 @@ def stage(server_root, output, copy_assets=False):
         version = tuple(
             map(int, (installation(exe, "server").get("version") or "0.0.0").split("."))
         )
-        if version >= (1, 158, 0):
-            config = config.replace("[discover]", "[server]").replace(
+        if (1, 158, 0) <= version < (1, 173, 0):
+            config = config.replace("[network]", "[server]").replace(
                 "[server]", '[server]\npassword=""\nmax_players=64\nlog_level=1', 1
             )
             config += '\n[world]\nmap="default-blank-map"\ngame_mode=""\npackages=["middleware","collider","live-probe"]\nassets=[]\nloading_screen=""\n'
