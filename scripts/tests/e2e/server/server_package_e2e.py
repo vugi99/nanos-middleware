@@ -30,7 +30,7 @@ for entry in (str(REPO_ROOT), str(TESTS_DIR), str(E2E_DIR / "all")):
     if entry not in sys.path:
         sys.path.insert(0, entry)
 
-from runtime_e2e import _stage_engine_entries  # noqa: E402
+from runtime_e2e import _stage_engine_entries, cleanup_staged_root  # noqa: E402
 
 from support import TEST_CONFIG_TOML, reserved_test_port  # noqa: E402
 from nanos_middleware import Runtime, RuntimeContext  # noqa: E402
@@ -167,8 +167,9 @@ def run(args):
 
     primary = None
     secondary = None
+    root_a = output / "server-a"
+    root_b = output / "server-b"
     try:
-        root_a = output / "server-a"
         port_a, version = _stage_root(server_root, middleware_pkg, root_a)
         report["engine_version"] = version
         # Use .logs/standalone so runner.py --workspace discovers the same owned server.
@@ -373,6 +374,20 @@ def run(args):
                 report["cleanup"].append({"target": label, "confirmed_dead": ok})
                 if not ok:
                     report["status"] = "failed"
+        for label, staged_dir in (("server-b", root_b), ("server-a", root_a)):
+            if staged_dir.exists():
+                try:
+                    pruned = cleanup_staged_root(
+                        staged_dir,
+                        output,
+                        passed=(report["status"] == "passed"),
+                        keep_staged=getattr(args, "keep_staged", False),
+                    )
+                    report["cleanup"].append({"target": label, **pruned})
+                except Exception as exc:
+                    report["cleanup"].append(
+                        {"target": label, "removed": False, "error": f"{type(exc).__name__}: {exc}"}
+                    )
         (output / "report.json").write_text(
             json.dumps(report, indent=2), encoding="utf-8"
         )
@@ -387,6 +402,11 @@ def main(argv=None):
     parser.add_argument("--server-root", required=True)
     parser.add_argument("--middleware-package", required=True)
     parser.add_argument("--output", required=True)
+    parser.add_argument(
+        "--keep-staged",
+        action="store_true",
+        help="Retain staged server directories even when the run passes.",
+    )
     return run(parser.parse_args(argv))
 
 

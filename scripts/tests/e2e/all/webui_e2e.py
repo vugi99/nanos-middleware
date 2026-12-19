@@ -35,7 +35,7 @@ for entry in (str(REPO_ROOT), str(TESTS_DIR), str(THIS_DIR)):
     if entry not in sys.path:
         sys.path.insert(0, entry)
 
-from runtime_e2e import _stage_engine_entries  # noqa: E402
+from runtime_e2e import _stage_engine_entries, cleanup_staged_root  # noqa: E402
 
 from support import TEST_CONFIG_TOML, reserved_test_port  # noqa: E402
 from nanos_middleware.versions import installation  # noqa: E402
@@ -232,6 +232,11 @@ def main():
         help="Use a --light client instead of --full (skips native DevTools window verification)",
     )
     parser.add_argument("--timeout", type=int, default=300)
+    parser.add_argument(
+        "--keep-staged",
+        action="store_true",
+        help="Retain the staged server/ directory even when the run passes.",
+    )
     args = parser.parse_args()
 
     server_root = args.server_root.resolve()
@@ -504,6 +509,16 @@ def main():
             if key.endswith("_rc")
         ):
             report["ok"] = False
+        if staged.exists():
+            try:
+                cleanup["staged"] = cleanup_staged_root(
+                    staged,
+                    output,
+                    passed=report["ok"],
+                    keep_staged=args.keep_staged,
+                )
+            except Exception as exc:
+                cleanup["staged"] = {"removed": False, "error": f"{type(exc).__name__}: {exc}"}
         report_path = output / "report.json"
         report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
         print(f"Report written to {report_path} (ok={report['ok']})", flush=True)

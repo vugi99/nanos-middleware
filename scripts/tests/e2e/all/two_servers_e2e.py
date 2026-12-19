@@ -51,7 +51,7 @@ for _entry in (str(REPO_ROOT), str(TESTS_DIR), str(SCRIPTS_DIR), str(THIS_DIR)):
     if _entry not in sys.path:
         sys.path.insert(0, _entry)
 
-from runtime_e2e import _stage_engine_entries  # noqa: E402
+from runtime_e2e import _stage_engine_entries, cleanup_staged_root  # noqa: E402
 
 from support import TEST_CONFIG_TOML, reserved_test_port  # noqa: E402
 
@@ -208,6 +208,11 @@ def main():
     parser.add_argument("--context1", default="e2e-srv1")
     parser.add_argument("--context2", default="e2e-srv2")
     parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument(
+        "--keep-staged",
+        action="store_true",
+        help="Retain the staged server/ directory even when the run passes.",
+    )
     args = parser.parse_args()
 
     server_root = _detect_server_root(args.server_root)
@@ -559,6 +564,16 @@ def main():
             for rc in item.values()
         ):
             report["ok"] = False
+        if staged_ready and args.output is not None:
+            try:
+                cleanup["staged"] = cleanup_staged_root(
+                    staged,
+                    output_dir,
+                    passed=report["ok"],
+                    keep_staged=args.keep_staged,
+                )
+            except Exception as exc:
+                cleanup["staged"] = {"removed": False, "error": f"{type(exc).__name__}: {exc}"}
         if args.output is not None:
             args.output.mkdir(parents=True, exist_ok=True)
             (args.output / "report.json").write_text(

@@ -70,6 +70,11 @@ def main():
         action="store_true",
         help="Stop after the first failing suite",
     )
+    parser.add_argument(
+        "--keep-staged",
+        action="store_true",
+        help="Retain staged server directories even when suites pass",
+    )
     args = parser.parse_args()
 
     server_root = args.server_root.resolve()
@@ -97,22 +102,19 @@ def main():
             )
         )
     if "server_package_e2e" in selected:
-        suites.append(
-            (
-                "server_package_e2e",
-                [
-                    sys.executable,
-                    str(HERE / "server_package_e2e.py"),
-                    "--server-root",
-                    str(server_root),
-                    "--middleware-package",
-                    str(middleware_pkg),
-                    "--output",
-                    str(output_dir / "server_package_e2e"),
-                ],
-                None,
-            )
-        )
+        cmd = [
+            sys.executable,
+            str(HERE / "server_package_e2e.py"),
+            "--server-root",
+            str(server_root),
+            "--middleware-package",
+            str(middleware_pkg),
+            "--output",
+            str(output_dir / "server_package_e2e"),
+        ]
+        if args.keep_staged:
+            cmd.append("--keep-staged")
+        suites.append(("server_package_e2e", cmd, None))
 
     results = []
     for name, cmd, cwd in suites:

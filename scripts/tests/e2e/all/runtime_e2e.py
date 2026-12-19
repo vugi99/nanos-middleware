@@ -138,6 +138,46 @@ def staging_evidence(output):
         return None
 
 
+def cleanup_staged_root(
+    staged,
+    output=None,
+    *,
+    passed=True,
+    keep_staged=False,
+    preserve_logs=True,
+):
+    """Prune a staged server root after a passing run, keeping output artifacts.
+
+    On failure or when ``keep_staged`` is True, the staged directory is left
+    intact for post-mortem debugging. On pass, ``<staged>/.logs`` (if present
+    and ``preserve_logs`` is True) is moved into ``<output>/logs`` before
+    ``discard_staged_root`` removes the staged binaries and packages without
+    traversing symlinks or Windows junctions.
+    """
+    staged = Path(staged)
+    if keep_staged or not passed:
+        return {
+            "removed": False,
+            "kept_reason": "keep_staged" if keep_staged else "failed",
+            "path": str(staged),
+        }
+    logs_preserved = None
+    if preserve_logs and output is not None:
+        staged_logs = staged / ".logs"
+        if staged_logs.is_dir() and not _is_directory_link(staged_logs):
+            output_path = Path(output)
+            dest = output_path / "logs"
+            if dest.exists():
+                dest = output_path / f"logs-{staged.name}"
+            shutil.move(str(staged_logs), str(dest))
+            logs_preserved = str(dest)
+    removed = discard_staged_root(staged)
+    result = {"removed": removed, "path": str(staged)}
+    if logs_preserved is not None:
+        result["logs_preserved"] = logs_preserved
+    return result
+
+
 def _create_windows_junction(source, destination):
     """Create an NTFS junction, the Windows directory link without a privilege."""
     result = subprocess.run(

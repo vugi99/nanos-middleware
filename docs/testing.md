@@ -180,11 +180,13 @@ python3 nanos-middleware/scripts/tests/e2e/all/run_all.py \
   --server-root /absolute/operator-server \
   --host-dir /absolute/operator-server/.logs/windows-host
 
-# Combined runner (both server-only and server+client tiers; supports --server-only, --all-only, --include-wsl, --fail-fast)
+# Combined runner (both server-only and server+client tiers; supports --only server|all, --include-wsl, --fail-fast, --keep-staged)
 python3 nanos-middleware/scripts/tests/e2e/run_all.py \
   --server-root /absolute/operator-server \
   --host-dir /absolute/operator-server/.logs/windows-host
 ```
+
+Staged E2E suites (`server_package_e2e`, `two_servers_e2e`, `screenshot_e2e`, `webui_e2e`) automatically prune their staged `server/` directories on pass after moving any `<staged>/.logs` into `<output>/logs`, leaving only `report.json`, logs, and captured screenshots; failed runs retain the staged directory for debugging. Pass `--keep-staged` to retain staged server directories even on pass.
 
 ---
 

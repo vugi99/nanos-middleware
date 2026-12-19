@@ -91,6 +91,11 @@ def main():
         action="store_true",
         help="Stop after the first failing suite",
     )
+    parser.add_argument(
+        "--keep-staged",
+        action="store_true",
+        help="Retain staged server directories even when suites pass",
+    )
     args = parser.parse_args()
 
     server_root = args.server_root.resolve()
@@ -107,6 +112,7 @@ def main():
         selected.append("wsl_e2e")
 
     host_args = ["--host-dir", str(host_dir)] if host_dir is not None else []
+    keep_args = ["--keep-staged"] if args.keep_staged else []
     suites = []
     for name in selected:
         if name == "live_e2e":
@@ -118,22 +124,18 @@ def main():
                 )
             )
         elif name == "runtime_e2e":
-            suites.append(
-                (
-                    name,
-                    [
-                        sys.executable,
-                        str(HERE / "runtime_e2e.py"),
-                        "--server-root",
-                        str(server_root),
-                        "--output",
-                        str(output_dir / "runtime_e2e"),
-                        "--prune-staged",
-                        *host_args,
-                    ],
-                    None,
-                )
-            )
+            cmd = [
+                sys.executable,
+                str(HERE / "runtime_e2e.py"),
+                "--server-root",
+                str(server_root),
+                "--output",
+                str(output_dir / "runtime_e2e"),
+                *host_args,
+            ]
+            if not args.keep_staged:
+                cmd.append("--prune-staged")
+            suites.append((name, cmd, None))
         elif name == "two_servers_e2e":
             suites.append(
                 (
@@ -146,6 +148,7 @@ def main():
                         "--output",
                         str(output_dir / "two_servers_e2e"),
                         *host_args,
+                        *keep_args,
                     ],
                     None,
                 )
@@ -162,6 +165,7 @@ def main():
                         "--output",
                         str(output_dir / "screenshot_e2e"),
                         *host_args,
+                        *keep_args,
                     ],
                     None,
                 )
@@ -175,6 +179,7 @@ def main():
                 "--output",
                 str(output_dir / "webui_e2e"),
                 *host_args,
+                *keep_args,
             ]
             if args.middleware_package is not None:
                 cmd.extend(["--middleware-package", str(args.middleware_package.resolve())])

@@ -84,6 +84,11 @@ def main():
         action="store_true",
         help="Stop after the first failing subgroup",
     )
+    parser.add_argument(
+        "--keep-staged",
+        action="store_true",
+        help="Forward --keep-staged to subgroup runners",
+    )
     args = parser.parse_args()
 
     server_root = args.server_root.resolve()
@@ -108,6 +113,8 @@ def main():
         ]
         if args.fail_fast:
             cmd.append("--fail-fast")
+        if args.keep_staged:
+            cmd.append("--keep-staged")
         if group in ("server", "all") and args.middleware_package is not None:
             cmd.extend(["--middleware-package", str(args.middleware_package.resolve())])
         if group == "all" and args.host_dir is not None:
