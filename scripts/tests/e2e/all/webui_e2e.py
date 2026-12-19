@@ -91,15 +91,6 @@ def _write_server_config(root, game_port, query_port, packages):
         "NanosWorldServer.exe" if sys.platform == "win32" else "NanosWorldServer"
     )
     ver_str = installation(exe, "server").get("version") or "0.0.0"
-    version = tuple(map(int, ver_str.split(".")))
-    if (1, 158, 0) <= version < (1, 173, 0):
-        config = config.replace("[network]", "[server]").replace(
-            "[server]", '[server]\npassword=""\nmax_players=16\nlog_level=1', 1
-        )
-        config += (
-            '\n[world]\nmap="default-blank-map"\ngame_mode=""\n'
-            f'packages={pkg_json}\nassets=[]\nloading_screen=""\n'
-        )
     (root / "Config.toml").write_text(config, encoding="utf-8")
     return ver_str
 
@@ -280,16 +271,18 @@ def main():
         report["engine_version"] = version
         report["ports"] = {"port": game_port, "query_port": query_port}
 
+        server_started = True
         _run_runner(
             staged,
             host_dir,
             ["server", "start", "--offline", "--port", str(game_port), "--timeout", str(args.timeout)],
+            timeout=max(120, args.timeout + 30),
         )
-        server_started = True
         _run_runner(staged, host_dir, ["signals", "wait", "--server-ready", "--timeout", "90"])
         record("staged server started with middleware + webui-e2e-probe", True)
 
         mode_flag = "--light" if args.light else "--full"
+        client_started = True
         _run_runner(
             staged,
             host_dir,
@@ -304,9 +297,8 @@ def main():
                 "--timeout",
                 str(args.timeout),
             ],
-            timeout=180,
+            timeout=max(180, args.timeout + 30),
         )
-        client_started = True
         _run_runner(staged, host_dir, ["signals", "wait", "--client-ready", "--timeout", "120"], timeout=150)
         player_id = _discover_player_id(staged, host_dir)
         record("client ready and player discovered", True, {"player_id": player_id, "mode": mode_flag})
@@ -486,19 +478,31 @@ def main():
     finally:
         cleanup = {}
         if client_started:
-            p = _run_runner(
-                staged,
-                host_dir,
-                ["client", "stop", "--wait-disconnected", "--wait-timeout", "30"],
-                timeout=90,
-                check=False,
-            )
-            cleanup["client_stop_rc"] = p.returncode
+            try:
+                p = _run_runner(
+                    staged,
+                    host_dir,
+                    ["client", "stop", "--wait-disconnected", "--wait-timeout", "30"],
+                    timeout=90,
+                    check=False,
+                )
+                cleanup["client_stop_rc"] = p.returncode
+            except Exception as exc:
+                cleanup["client_stop_rc"] = -1
+                cleanup["client_stop_error"] = f"{type(exc).__name__}: {exc}"
         if server_started:
-            p = _run_runner(staged, host_dir, ["server", "stop"], timeout=60, check=False)
-            cleanup["server_stop_rc"] = p.returncode
+            try:
+                p = _run_runner(staged, host_dir, ["server", "stop"], timeout=60, check=False)
+                cleanup["server_stop_rc"] = p.returncode
+            except Exception as exc:
+                cleanup["server_stop_rc"] = -1
+                cleanup["server_stop_error"] = f"{type(exc).__name__}: {exc}"
         report["cleanup"] = cleanup
-        if any(rc != 0 for rc in cleanup.values()):
+        if any(
+            value != 0
+            for key, value in cleanup.items()
+            if key.endswith("_rc")
+        ):
             report["ok"] = False
         report_path = output / "report.json"
         report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")

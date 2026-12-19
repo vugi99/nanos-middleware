@@ -29,7 +29,6 @@ for _entry in (str(REPO_ROOT), str(TESTS_DIR)):
 import support  # noqa: E402, F401
 from support import TEST_CONFIG_TOML, reserved_test_port  # noqa: E402
 from nanos_middleware import Runtime, RuntimeContext  # noqa: E402
-from nanos_middleware.versions import installation  # noqa: E402
 
 STAGED_MARKER = "staged-session.json"
 STAGED_ROOT_NAME = "server"
@@ -306,17 +305,6 @@ def stage(server_root, output, copy_assets=False):
         config = config.replace(
             "packages = [\n    ]", 'packages = ["middleware", "collider", "live-probe"]'
         )
-        exe = root / (
-            "NanosWorldServer.exe" if sys.platform == "win32" else "NanosWorldServer"
-        )
-        version = tuple(
-            map(int, (installation(exe, "server").get("version") or "0.0.0").split("."))
-        )
-        if (1, 158, 0) <= version < (1, 173, 0):
-            config = config.replace("[network]", "[server]").replace(
-                "[server]", '[server]\npassword=""\nmax_players=64\nlog_level=1', 1
-            )
-            config += '\n[world]\nmap="default-blank-map"\ngame_mode=""\npackages=["middleware","collider","live-probe"]\nassets=[]\nloading_screen=""\n'
         (root / "Config.toml").write_text(config)
         staged = {
             "root": STAGED_ROOT_NAME,

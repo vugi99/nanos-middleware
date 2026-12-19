@@ -193,7 +193,7 @@ Client-ready signal before sending Client Lua or tests. Files shared between
 contexts do not imply shared process visibility.
 
 Run the manual WSL live regression from a retained sandbox invocation after
-bootstrap: `python3 -u nanos-middleware/scripts/tests/wsl_e2e.py --require-blocked-interop`.
+bootstrap: `python3 -u nanos-middleware/scripts/tests/e2e/all/wsl_e2e.py --require-blocked-interop`.
 It verifies the actual socket failure, readiness, native window inspection, two
 ownership contexts, isolated stopping, and Windows timeout/monitor survival
 after the Linux launchers exit. It aborts for active/inaccessible runtimes,

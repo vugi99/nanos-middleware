@@ -95,17 +95,6 @@ def run(args):
         template = TEST_CONFIG_TOML.replace(
             "packages = [\n    ]", 'packages = ["middleware", "collider"]'
         )
-        # The selected 1.158 server requires its server port table.
-        from nanos_middleware.versions import installation
-
-        installed = installation(args.server_root / "NanosWorldServer", "server")
-        version = tuple(map(int, (installed.get("version") or "0.0.0").split(".")))
-        if (1, 158, 0) <= version < (1, 173, 0):
-            template = template.replace("[network]", "[server]")
-            template = template.replace(
-                "[server]", '[server]\npassword=""\nmax_players=64\nlog_level=1', 1
-            )
-            template += '\n[world]\nmap="default-blank-map"\ngame_mode=""\npackages=["middleware","collider"]\nassets=[]\nloading_screen=""\n'
         private_config.write_text(template)
         manager = Manager(
             output / "manager",

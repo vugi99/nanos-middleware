@@ -35,20 +35,11 @@ def context_matches(owner):
 
 
 def _extract_network_config(data):
-    """Extract port/query_port from Config.toml across schema versions.
-
-    Nanos World 1.173.0+ stores `port` and `query_port` under `[network]`;
-    older configurations used `[discover]` or `[server]`. `[network]` wins
-    when present so migrated files do not fall back to stale keys.
-    """
+    """Extract port/query_port from Config.toml's [network] section."""
     if not isinstance(data, dict):
         return {}
-    merged = {}
-    for section in ("discover", "server", "network"):
-        table = data.get(section)
-        if isinstance(table, dict):
-            merged.update(table)
-    return merged
+    table = data.get("network")
+    return dict(table) if isinstance(table, dict) else {}
 
 
 def configured_ports(root, port=None, extra_args=(), custom_settings=None):

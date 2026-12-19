@@ -349,7 +349,7 @@ test suite covers only the deterministic fake-host behavior described below.
 
 ## Automated test coverage
 
-`scripts/tests/test_steam_control.py` uses a fake Windows process table, fake
+`scripts/tests/unit/test_steam_control.py` uses a fake Windows process table, fake
 clock, fake path checker and temporary workspace. It covers:
 
 - committed default allow-list and default values;
@@ -371,7 +371,7 @@ clock, fake path checker and temporary workspace. It covers:
 - corrupt cooldown state failing closed and status returning a partial receipt
   when process inspection fails.
 
-`scripts/tests/test_runner_cli.py` verifies the `runner.py steam` wiring and exit
+`scripts/tests/unit/test_runner_cli.py` verifies the `runner.py steam` wiring and exit
 codes. Run them with:
 
 ```bash

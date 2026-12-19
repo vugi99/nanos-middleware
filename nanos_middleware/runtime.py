@@ -600,7 +600,9 @@ class Runtime:
     def _windows_actions(self, nodes, action):
         if self.bridge is None:
             return _windows_actions(nodes, action)
-        checked_at = time.time()
+        # Subtract the 2 s WSL/Windows clock-skew margin so a PID reused within
+        # that window cannot appear born before the parent was verified alive.
+        checked_at = time.time() - 2.0
         snapshot = self._windows_snapshot([node["pid"] for node in nodes])
         live_nodes = []
         for node in nodes:
@@ -808,7 +810,11 @@ class Runtime:
             raise RuntimeError("Client record belongs to another context")
         routed = self._client_runtime(record)
         if routed is not self:
-            return routed._refresh_client_tree(record, recover=recover)
+            result = routed._refresh_client_tree(record, recover=recover)
+            self._last_tree_uncertain_settleable = getattr(
+                routed, "_last_tree_uncertain_settleable", False
+            )
+            return result
         try:
             if snapshots is None:
                 before_at = time.time()
@@ -823,6 +829,7 @@ class Runtime:
             RuntimeError,
             subprocess.SubprocessError,
         ):
+            self._last_tree_uncertain_settleable = False
             record["tree_uncertain"] = True
             self._persist_client(record)
             return record
@@ -848,6 +855,8 @@ class Runtime:
             children.setdefault(child.get("parent"), []).append(child)
         queue, visited, live_ids = list(nodes.values()), set(), set()
         uncertain = False
+        late_child_uncertain = False
+        non_settleable = False
         while queue:
             parent = queue.pop(0)
             pid = int(parent["pid"])
@@ -856,6 +865,7 @@ class Runtime:
             visited.add(pid)
             if len(visited) > 256:
                 uncertain = True
+                non_settleable = True
                 break
             earlier, current = before.get(pid), after.get(pid)
             if current and current.get("identity") == parent.get("identity"):
@@ -886,6 +896,7 @@ class Runtime:
                         born = datetime.fromisoformat(child["identity"]).timestamp()
                     except (ValueError, TypeError, KeyError):
                         uncertain = True
+                        non_settleable = True
                         continue
                     if proof is None or born > proof:
                         # A presently reused parent owns its own later children;
@@ -897,6 +908,7 @@ class Runtime:
                         ):
                             continue
                         uncertain = True
+                        late_child_uncertain = True
                         continue
                 child = dict(child, parent_identity=parent["identity"])
                 nodes[child_pid] = child
@@ -917,16 +929,27 @@ class Runtime:
             )
         record["processes"] = list(nodes.values())
         record["tree_uncertain"] = uncertain
+        self._last_tree_uncertain_settleable = bool(
+            uncertain and late_child_uncertain and not non_settleable
+        )
         self._persist_client(record)
         return record
 
-    def _settle_client_tree(self, record, timeout=5.0):
+    def _settle_client_tree(self, record, timeout=2.0):
         """Refresh the client tree, allowing brief settle time for dying late children."""
         self._refresh_client_tree(record)
-        if not record.get("tree_uncertain") or timeout <= 0:
+        if (
+            not record.get("tree_uncertain")
+            or not getattr(self, "_last_tree_uncertain_settleable", False)
+            or timeout <= 0
+        ):
             return record
         deadline = time.monotonic() + timeout
-        while record.get("tree_uncertain") and time.monotonic() < deadline:
+        while (
+            record.get("tree_uncertain")
+            and getattr(self, "_last_tree_uncertain_settleable", False)
+            and time.monotonic() < deadline
+        ):
             time.sleep(0.25)
             self._refresh_client_tree(record)
         return record

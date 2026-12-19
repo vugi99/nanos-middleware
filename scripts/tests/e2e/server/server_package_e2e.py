@@ -60,15 +60,6 @@ def _write_server_config(root, game_port, query_port, packages):
         "NanosWorldServer.exe" if sys.platform == "win32" else "NanosWorldServer"
     )
     ver_str = installation(exe, "server").get("version") or "0.0.0"
-    version = tuple(map(int, ver_str.split(".")))
-    if (1, 158, 0) <= version < (1, 173, 0):
-        config = config.replace("[network]", "[server]").replace(
-            "[server]", '[server]\npassword=""\nmax_players=16\nlog_level=1', 1
-        )
-        config += (
-            '\n[world]\nmap="default-blank-map"\ngame_mode=""\n'
-            f"packages={pkg_json}\nassets=[]\nloading_screen=\"\"\n"
-        )
     (root / "Config.toml").write_text(config, encoding="utf-8")
     return ver_str
 

@@ -75,7 +75,7 @@ for line in sys.stdin:
 
     def test_server_record_keeps_effective_udp_port(self):
         runtime = self.runtimes[0]
-        (runtime.context.root / "Config.toml").write_text("[discover]\nport = 7130\n")
+        (runtime.context.root / "Config.toml").write_text("[network]\nport = 7130\n")
         configured = runtime.start_server()
         self.assertEqual(configured["port"], 7130)
         runtime.stop_server(configured)
@@ -1145,6 +1145,65 @@ for line in sys.stdin:
         ):
             self.assertTrue(a.stop_clients([record]))
         self.assertEqual(a.recorded_clients(), [])
+
+    def test_windows_actions_bridge_updates_verified_at_with_clock_skew_margin(self):
+        a = self.runtimes[0]
+        bridge = unittest.mock.Mock()
+        a.bridge = bridge
+        node = {
+            "pid": 501,
+            "identity": "2026-10-03T10:00:00+00:00",
+            "executable": "C:\\game\\NanosWorld-Win64-Shipping.exe",
+            "verified_at": 1000.0,
+        }
+        bridge.request.side_effect = [
+            [{"pid": 501, "identity": "2026-10-03T10:00:00+00:00"}],
+            [{"pid": 501, "verified_at": 1010.0}],
+        ]
+        with patch("nanos_middleware.runtime.time.time", return_value=1010.0):
+            a._windows_actions([node], "terminate")
+        # 2 s WSL/Windows clock skew margin must be subtracted from checked_at.
+        self.assertEqual(node["verified_at"], 1008.0)
+        action_call = bridge.request.call_args_list[1]
+        self.assertEqual(action_call.args[0], "runtime_actions")
+        self.assertEqual(action_call.args[1]["nodes"][0]["verified_at"], 1008.0)
+
+        # Existing higher verified_at is never moved backward.
+        node["verified_at"] = 1020.0
+        bridge.request.side_effect = [
+            [{"pid": 501, "identity": "2026-10-03T10:00:00+00:00"}],
+            [{"pid": 501, "verified_at": 1015.0}],
+        ]
+        with patch("nanos_middleware.runtime.time.time", return_value=1015.0):
+            a._windows_actions([node], "terminate")
+        self.assertEqual(node["verified_at"], 1020.0)
+
+    def test_settle_client_tree_does_not_loop_on_snapshot_failure(self):
+        a = self.runtimes[0]
+        record = {
+            "kind": "client",
+            "platform": "windows",
+            "run_id": "snapshot-error-no-settle",
+            "pid": 601,
+            "identity": "2026-10-03T10:00:00+00:00",
+            "context": str(a.context.state_dir),
+            "root": str(a.context.root),
+            "connect": "127.0.0.1:7001",
+            "executable": "C:\\game\\NanosWorld.exe",
+            "verified_tree": True,
+            "processes": [],
+        }
+        with (
+            patch(
+                "nanos_middleware.runtime._windows_snapshot",
+                side_effect=RuntimeError("bridge unavailable"),
+            ) as mock_snap,
+            patch("nanos_middleware.runtime.time.sleep") as mock_sleep,
+        ):
+            a._settle_client_tree(record, timeout=2.0)
+        self.assertTrue(record["tree_uncertain"])
+        self.assertEqual(mock_snap.call_count, 1)
+        mock_sleep.assert_not_called()
 
 
 class RuntimeFileRetryTests(unittest.TestCase):

@@ -4,11 +4,11 @@ The middleware ships with a cross-platform test suite built exclusively on the P
 
 | Tier | Files | Requires Nanos binaries | Default |
 |------|-------|-------------------------|---------|
-| Unit tests | `tests/test_*.py` (`server`, `client`, `signals`, `read_logs`, `runner` CLI) | No | ✅ always |
-| Sandbox end-to-end | `tests/test_sandbox_e2e.py` | No (stub server scripts) | ✅ always (POSIX/WSL; skipped on native Windows) |
-| Required runtime gate | `tests/runtime_e2e.py` | Real server + client + middleware/collider packages | Required after agent changes; see `AGENTS.md` |
-| Server end-to-end | `tests/server_e2e.py` | Yes — real server binary only (`.sh`/`.exe`) | ❌ manual run only |
-| Live end-to-end | `tests/live_e2e.py` | Yes — real server + client | ❌ manual run only |
+| Unit, integration & probe tests | `scripts/tests/unit/`, `scripts/tests/integration/`, `scripts/tests/probes/`, `tests/` | No (stub server scripts for sandbox/integration) | ✅ always (`scripts/tests/run_all.py`) |
+| Required runtime gate | `scripts/tests/e2e/all/runtime_e2e.py` | Real server + client + middleware/collider packages | Required after agent changes; see `AGENTS.md` |
+| Server end-to-end | `scripts/tests/e2e/server/server_e2e.py`, `server_package_e2e.py` | Yes — real server binary only (`.sh`/`.exe`) | ❌ manual / CI (`scripts/tests/e2e/server/run_all.py`) |
+| Full server + client end-to-end | `scripts/tests/e2e/all/` (`live_e2e.py`, `runtime_e2e.py`, `two_servers_e2e.py`, `screenshot_e2e.py`, `webui_e2e.py`, `wsl_e2e.py`) | Yes — real server + client | ❌ manual (`scripts/tests/e2e/all/run_all.py`) |
+| Combined E2E runner | `scripts/tests/e2e/run_all.py` | Yes — runs server-only and server+client tiers | ❌ manual run only |
 
 ### Prerequisites
 
@@ -75,7 +75,7 @@ Requires only the **Nanos World Server binary** (`.sh` on Linux/WSL or `.exe` on
 python3 nanos-middleware/scripts/tests/e2e/server/server_e2e.py
 
 # Windows PowerShell
-python3 nanos-middleware\scripts\tests\server_e2e.py
+python3 nanos-middleware\scripts\tests\e2e\server\server_e2e.py
 ```
 
 The file name deliberately has no `test_` prefix, so `unittest discover` never picks it up; invoke it explicitly.
@@ -118,7 +118,7 @@ Client-focused: it temporarily replaces the workspace `Config.toml` with a **zer
 python3 nanos-middleware/scripts/tests/e2e/all/live_e2e.py
 
 # Windows PowerShell
-python3 nanos-middleware\scripts\tests\live_e2e.py
+python3 nanos-middleware\scripts\tests\e2e\all\live_e2e.py
 ```
 
 To verify Windows client ownership across two contexts, run
@@ -160,6 +160,31 @@ Environment variables fall back into the flags above: `NANOS_TEST_SERVER_EXE`, `
 - **`players` reports unexpected output** (`server_e2e.py`) — expected with zero packages loaded: `There is no Player connected.`; the suite replaces `Config.toml` with a zero-package configuration for this.
 - **Sandbox tests skip on Windows** — expected: the stub-server tier needs a POSIX shell; run the live tiers instead (`server_e2e.py` needs no client).
 - **IPC startup failures** — inspect the selected run's `ipc-<run>/helper.log`; each run has its own private endpoint and cannot reuse another session's channel.
+
+### Additional Live E2E Suites & Unified Runners
+
+All opt-in live suites live under `scripts/tests/e2e/`:
+
+- **`scripts/tests/e2e/all/two_servers_e2e.py`**: Stages an isolated server root with dynamic free ports, starts two concurrent servers on distinct `port`/`query_port` pairs via separate `--client-context` names, swaps staged `Config.toml` between two probe packages without reloading Server 1, joins two lightweight clients simultaneously, and verifies single-client reconnect to Server 2.
+- **`scripts/tests/e2e/all/screenshot_e2e.py`**: Stages an isolated offline server root, launches a `--full` client, and verifies `windows list` and `windows screenshot` (default framed, `--no-frame`, and explicit `--hwnd`) with valid PNG output.
+- **`scripts/tests/e2e/all/webui_e2e.py`**: Stages an isolated offline server root with `Packages/middleware` and a minimal probe WebUI package, launches a `--full` client (or `--light` to skip native DevTools window checks), and verifies `webui list`, `webui inspect`, sync/async/error `webui eval`, `webui open-devtools` / `close-devtools`, and unknown UI ID error handling.
+
+Use the unified E2E runners to execute suites in batch:
+
+```bash
+# Server-only E2E suites (server_e2e, server_package_e2e)
+python3 nanos-middleware/scripts/tests/e2e/server/run_all.py --server-root /absolute/operator-server
+
+# Server + client E2E suites (live_e2e, runtime_e2e, two_servers_e2e, screenshot_e2e, webui_e2e; add --include-wsl for wsl_e2e)
+python3 nanos-middleware/scripts/tests/e2e/all/run_all.py \
+  --server-root /absolute/operator-server \
+  --host-dir /absolute/operator-server/.logs/windows-host
+
+# Combined runner (both server-only and server+client tiers; supports --server-only, --all-only, --include-wsl, --fail-fast)
+python3 nanos-middleware/scripts/tests/e2e/run_all.py \
+  --server-root /absolute/operator-server \
+  --host-dir /absolute/operator-server/.logs/windows-host
+```
 
 ---
 

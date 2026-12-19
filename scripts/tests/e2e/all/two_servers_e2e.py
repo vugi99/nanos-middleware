@@ -3,6 +3,10 @@
 between two packages (`e2e-1` and `e2e-2`) without package reload, simultaneous
 2-client join, and single-client reconnect to server 2.
 
+Stages an isolated server root (never mutating the real workspace `Config.toml`
+or `Packages/`) and allocates dynamic free ports by default so it cannot clash
+with an already-running server on port 7777.
+
 Intentionally has NO `test_` prefix so `run_all.py` / `unittest discover`
 never picks it up. Run directly from the Nanos World Server workspace root (or
 pass `--server-root`):
@@ -10,24 +14,23 @@ pass `--server-root`):
     python3 nanos-middleware/scripts/tests/e2e/all/two_servers_e2e.py
 
 What this exercises:
-1. Creates minimal `Packages/e2e-1` and `Packages/e2e-2` packages on the fly
-   if they do not already exist, each with distinct `Shared/Index.lua` code
-   that logs a unique startup line and exports `E2E_SWAP_MARKER`.
-2. Server 1 starts on port 7777 / query_port 7778 with `e2e-1` in `Config.toml`;
-   verifies both the Shared log print and server Lua probe.
-3. `Config.toml` is swapped in place to port 7787 / query_port 7788 and `e2e-2`
-   WITHOUT reloading packages on Server 1.
-4. Server 2 starts on port 7787 / query_port 7788 via a second
+1. Stages an isolated server root with `Packages/middleware`, `Packages/e2e-1`,
+   and `Packages/e2e-2`, each probe with distinct `Shared/Index.lua` code that
+   logs a unique startup line and exports `E2E_SWAP_MARKER`.
+2. Server 1 starts on its allocated game/query ports with `e2e-1` in staged
+   `Config.toml`; verifies both the Shared log print and server Lua probe.
+3. Staged `Config.toml` is swapped in place to Server 2's game/query ports and
+   `e2e-2` WITHOUT reloading packages on Server 1.
+4. Server 2 starts on its allocated game/query ports via a second
    `--client-context` (verifying `configured_ports` reads `[network]`
-   `query_port` instead of colliding on `udp:7778`); verifies Server 2's Shared
-   log print + server Lua probe while Server 1 still runs `e2e-1`.
+   `query_port` instead of colliding); verifies Server 2's Shared log print +
+   server Lua probe while Server 1 still runs `e2e-1`.
 5. Two lightweight clients join Server 1 and Server 2 simultaneously; client
    Lua probes prove Server 1 + Client 1 run `e2e-1` while Server 2 + Client 2
    run `e2e-2`.
 6. Both clients disconnect cleanly, and a single fresh client reconnects to
    Server 2, proving it receives `e2e-2`.
-7. Both servers stop, `Config.toml` is restored byte-for-byte, and any
-   packages created by this test are removed even on failure.
+7. Both servers stop cleanly even on failure.
 """
 
 import argparse
@@ -35,16 +38,22 @@ import json
 import shutil
 import subprocess
 import sys
+import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 
-TESTS_DIR = Path(__file__).resolve().parents[2]
+THIS_DIR = Path(__file__).resolve().parent
+TESTS_DIR = THIS_DIR.parents[1]
 SCRIPTS_DIR = TESTS_DIR.parent
+REPO_ROOT = SCRIPTS_DIR.parent
 RUNNER = SCRIPTS_DIR / "runner.py"
-for _entry in (str(TESTS_DIR), str(SCRIPTS_DIR)):
+for _entry in (str(REPO_ROOT), str(TESTS_DIR), str(SCRIPTS_DIR), str(THIS_DIR)):
     if _entry not in sys.path:
         sys.path.insert(0, _entry)
 
-from support import TEST_CONFIG_TOML  # noqa: E402
+from runtime_e2e import _stage_engine_entries  # noqa: E402
+
+from support import TEST_CONFIG_TOML, reserved_test_port  # noqa: E402
 
 SERVER_PROBE = (
     "local names = {}; "
@@ -162,6 +171,29 @@ def _extract_client_eval_outputs(reply):
     return [entry.get("output") for entry in clients if entry.get("ok")]
 
 
+def _allocate_ports(port1, query_port1, port2, query_port2):
+    """Allocate any unspecified game/query ports from free ephemeral UDP+TCP ports."""
+    with ExitStack() as stack:
+        p1 = port1 if port1 is not None else stack.enter_context(reserved_test_port(udp=True))
+        q1 = query_port1 if query_port1 is not None else stack.enter_context(reserved_test_port(udp=True))
+        p2 = port2 if port2 is not None else stack.enter_context(reserved_test_port(udp=True))
+        q2 = query_port2 if query_port2 is not None else stack.enter_context(reserved_test_port(udp=True))
+    return p1, q1, p2, q2
+
+
+def _stage_root(server_root, target_dir):
+    target_dir.mkdir(parents=True, exist_ok=True)
+    _stage_engine_entries(server_root, target_dir)
+    packages_dir = target_dir / "Packages"
+    packages_dir.mkdir(exist_ok=True)
+    shutil.copytree(
+        server_root / "Packages" / "middleware",
+        packages_dir / "middleware",
+        ignore=shutil.ignore_patterns(".git", ".agents", "__pycache__"),
+    )
+    return packages_dir
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server-root", type=Path, default=None)
@@ -169,41 +201,36 @@ def main():
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--pkg1", default="e2e-1")
     parser.add_argument("--pkg2", default="e2e-2")
-    parser.add_argument("--port1", type=int, default=7777)
-    parser.add_argument("--query-port1", type=int, default=7778)
-    parser.add_argument("--port2", type=int, default=7787)
-    parser.add_argument("--query-port2", type=int, default=7788)
+    parser.add_argument("--port1", type=int, default=None)
+    parser.add_argument("--query-port1", type=int, default=None)
+    parser.add_argument("--port2", type=int, default=None)
+    parser.add_argument("--query-port2", type=int, default=None)
     parser.add_argument("--context1", default="e2e-srv1")
     parser.add_argument("--context2", default="e2e-srv2")
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args()
 
     server_root = _detect_server_root(args.server_root)
-    config_path = server_root / "Config.toml"
-    packages_dir = server_root / "Packages"
-    if not (packages_dir / "middleware").is_dir():
-        print(f"ABORT: middleware package missing in {packages_dir}")
+    if not (server_root / "Packages" / "middleware").is_dir():
+        print(f"ABORT: middleware package missing in {server_root / 'Packages'}")
         return 2
 
-    # Refuse if either test context already owns live or uncertain processes.
-    for ctx in (args.context1, args.context2):
-        snap = json.loads(
-            _run_cli(server_root, args.host_dir, ctx, "status").stdout
-        )
-        if snap["server"]["state"] != "STOPPED" or snap["clients"]["state"] != "STOPPED":
-            print(
-                f"ABORT: Context {ctx} is not clean "
-                f"(server={snap['server']['state']}, clients={snap['clients']['state']})."
-            )
-            return 2
+    temp_dir = None
+    if args.output is not None:
+        output_dir = args.output.resolve()
+        output_dir.mkdir(parents=True, exist_ok=True)
+        staged = output_dir / "server"
+    else:
+        temp_dir = tempfile.TemporaryDirectory(prefix="two-servers-e2e-")
+        staged = Path(temp_dir.name) / "server"
 
+    port1, query_port1, port2, query_port2 = _allocate_ports(
+        args.port1, args.query_port1, args.port2, args.query_port2
+    )
     marker1 = f"{args.pkg1}-shared-marker"
     marker2 = f"{args.pkg2}-shared-marker"
     log_line1 = f"[e2e-swap] Loaded {args.pkg1}: {marker1}"
     log_line2 = f"[e2e-swap] Loaded {args.pkg2}: {marker2}"
-
-    original_config_bytes = config_path.read_bytes() if config_path.is_file() else None
-    created_packages = []
 
     checks = []
 
@@ -216,44 +243,48 @@ def main():
 
     report = {
         "server_root": str(server_root),
+        "staged": str(staged),
         "packages": {"srv1": args.pkg1, "srv2": args.pkg2},
         "markers": {"srv1": marker1, "srv2": marker2},
         "ports": {
-            "srv1": {"port": args.port1, "query_port": args.query_port1},
-            "srv2": {"port": args.port2, "query_port": args.query_port2},
+            "srv1": {"port": port1, "query_port": query_port1},
+            "srv2": {"port": port2, "query_port": query_port2},
         },
         "checks": checks,
         "ok": False,
     }
 
+    staged_ready = False
     try:
-        # 0. Create e2e-1 and e2e-2 on the fly if they do not already exist.
-        if _ensure_e2e_package(packages_dir, args.pkg1, marker1, log_line1):
-            created_packages.append(packages_dir / args.pkg1)
-        if _ensure_e2e_package(packages_dir, args.pkg2, marker2, log_line2):
-            created_packages.append(packages_dir / args.pkg2)
+        packages_dir = _stage_root(server_root, staged)
+        staged_ready = True
+        config_path = staged / "Config.toml"
+
+        # 0. Create e2e-1 and e2e-2 inside the staged server root.
+        _ensure_e2e_package(packages_dir, args.pkg1, marker1, log_line1)
+        _ensure_e2e_package(packages_dir, args.pkg2, marker2, log_line2)
 
         # 1. Write Config.toml for Server 1 (e2e-1) and start Server 1.
         cfg1 = _build_config(
-            port=args.port1,
-            query_port=args.query_port1,
+            port=port1,
+            query_port=query_port1,
             package_name=args.pkg1,
         )
         config_path.write_text(cfg1, encoding="utf-8", newline="\n")
         _run_cli(
-            server_root,
+            staged,
             args.host_dir,
             args.context1,
             "server",
             "start",
             "--offline",
             "--port",
-            str(args.port1),
+            str(port1),
             "--timeout",
             str(args.timeout),
         )
         _run_cli(
-            server_root,
+            staged,
             args.host_dir,
             args.context1,
             "signals",
@@ -263,7 +294,7 @@ def main():
             "60",
         )
         s1_logs = _run_cli(
-            server_root, args.host_dir, args.context1, "logs", "--target", "server", "--lines", "100"
+            staged, args.host_dir, args.context1, "logs", "--target", "server", "--lines", "100"
         ).stdout
         check(
             "srv1 server log printed Shared output for e2e-1",
@@ -271,7 +302,7 @@ def main():
             log_line1,
         )
         s1_before = json.loads(
-            _run_cli(server_root, args.host_dir, args.context1, "eval", "--json", SERVER_PROBE).stdout
+            _run_cli(staged, args.host_dir, args.context1, "eval", "--json", SERVER_PROBE).stdout
         )
         s1_before_res = _extract_server_eval_result(s1_before)
         check(
@@ -284,26 +315,26 @@ def main():
 
         # 2. Swap Config.toml to point to e2e-2 & second ports (DO NOT reload packages on srv1).
         cfg2 = _build_config(
-            port=args.port2,
-            query_port=args.query_port2,
+            port=port2,
+            query_port=query_port2,
             package_name=args.pkg2,
         )
         config_path.write_text(cfg2, encoding="utf-8", newline="\n")
 
         _run_cli(
-            server_root,
+            staged,
             args.host_dir,
             args.context2,
             "server",
             "start",
             "--offline",
             "--port",
-            str(args.port2),
+            str(port2),
             "--timeout",
             str(args.timeout),
         )
         _run_cli(
-            server_root,
+            staged,
             args.host_dir,
             args.context2,
             "signals",
@@ -314,7 +345,7 @@ def main():
         )
 
         s2_logs = _run_cli(
-            server_root, args.host_dir, args.context2, "logs", "--target", "server", "--lines", "100"
+            staged, args.host_dir, args.context2, "logs", "--target", "server", "--lines", "100"
         ).stdout
         check(
             "srv2 server log printed Shared output for e2e-2",
@@ -323,7 +354,7 @@ def main():
         )
 
         s1_after = json.loads(
-            _run_cli(server_root, args.host_dir, args.context1, "eval", "--json", SERVER_PROBE).stdout
+            _run_cli(staged, args.host_dir, args.context1, "eval", "--json", SERVER_PROBE).stdout
         )
         s1_after_res = _extract_server_eval_result(s1_after)
         check(
@@ -335,7 +366,7 @@ def main():
         )
 
         s2_eval = json.loads(
-            _run_cli(server_root, args.host_dir, args.context2, "eval", "--json", SERVER_PROBE).stdout
+            _run_cli(staged, args.host_dir, args.context2, "eval", "--json", SERVER_PROBE).stdout
         )
         s2_res = _extract_server_eval_result(s2_eval)
         check(
@@ -348,7 +379,7 @@ def main():
 
         # 3. Simultaneous 2-client join (1 light client per server).
         _run_cli(
-            server_root,
+            staged,
             args.host_dir,
             args.context1,
             "client",
@@ -357,10 +388,10 @@ def main():
             "--count",
             "1",
             "--connect",
-            f"127.0.0.1:{args.port1}",
+            f"127.0.0.1:{port1}",
         )
         _run_cli(
-            server_root,
+            staged,
             args.host_dir,
             args.context1,
             "signals",
@@ -373,7 +404,7 @@ def main():
         )
         c1_eval = json.loads(
             _run_cli(
-                server_root, args.host_dir, args.context1, "eval", "--client", "--json", CLIENT_PROBE
+                staged, args.host_dir, args.context1, "eval", "--client", "--json", CLIENT_PROBE
             ).stdout
         )
         c1_outs = _extract_client_eval_outputs(c1_eval)
@@ -384,7 +415,7 @@ def main():
         )
 
         _run_cli(
-            server_root,
+            staged,
             args.host_dir,
             args.context2,
             "client",
@@ -393,10 +424,10 @@ def main():
             "--count",
             "1",
             "--connect",
-            f"127.0.0.1:{args.port2}",
+            f"127.0.0.1:{port2}",
         )
         _run_cli(
-            server_root,
+            staged,
             args.host_dir,
             args.context2,
             "signals",
@@ -409,7 +440,7 @@ def main():
         )
         c2_eval = json.loads(
             _run_cli(
-                server_root, args.host_dir, args.context2, "eval", "--client", "--json", CLIENT_PROBE
+                staged, args.host_dir, args.context2, "eval", "--client", "--json", CLIENT_PROBE
             ).stdout
         )
         c2_outs = _extract_client_eval_outputs(c2_eval)
@@ -421,7 +452,7 @@ def main():
 
         c1_simul = json.loads(
             _run_cli(
-                server_root, args.host_dir, args.context1, "eval", "--client", "--json", CLIENT_PROBE
+                staged, args.host_dir, args.context1, "eval", "--client", "--json", CLIENT_PROBE
             ).stdout
         )
         c1_simul_outs = _extract_client_eval_outputs(c1_simul)
@@ -433,7 +464,7 @@ def main():
 
         # 4. Single-client disconnect & reconnect to Server 2.
         _run_cli(
-            server_root,
+            staged,
             args.host_dir,
             args.context2,
             "client",
@@ -443,7 +474,7 @@ def main():
             "30",
         )
         _run_cli(
-            server_root,
+            staged,
             args.host_dir,
             args.context1,
             "client",
@@ -453,7 +484,7 @@ def main():
             "30",
         )
         _run_cli(
-            server_root,
+            staged,
             args.host_dir,
             args.context2,
             "client",
@@ -462,10 +493,10 @@ def main():
             "--count",
             "1",
             "--connect",
-            f"127.0.0.1:{args.port2}",
+            f"127.0.0.1:{port2}",
         )
         _run_cli(
-            server_root,
+            staged,
             args.host_dir,
             args.context2,
             "signals",
@@ -478,7 +509,7 @@ def main():
         )
         c2_reconnect = json.loads(
             _run_cli(
-                server_root, args.host_dir, args.context2, "eval", "--client", "--json", CLIENT_PROBE
+                staged, args.host_dir, args.context2, "eval", "--client", "--json", CLIENT_PROBE
             ).stdout
         )
         c2_reconnect_outs = _extract_client_eval_outputs(c2_reconnect)
@@ -490,51 +521,54 @@ def main():
         )
 
         report["ok"] = True
-        return 0
     except Exception as exc:
         report["error"] = str(exc)
         print(f"\nFAIL: {exc}", file=sys.stderr, flush=True)
-        return 1
     finally:
         print("\n=== CLEANUP ===", flush=True)
         cleanup = {}
-        for ctx in (args.context2, args.context1):
-            c_stop = _run_cli(
-                server_root,
-                args.host_dir,
-                ctx,
-                "client",
-                "stop",
-                "--wait-disconnected",
-                "--wait-timeout",
-                "30",
-                check=False,
-            )
-            s_stop = _run_cli(
-                server_root,
-                args.host_dir,
-                ctx,
-                "server",
-                "stop",
-                check=False,
-            )
-            cleanup[ctx] = {
-                "client_stop_rc": c_stop.returncode,
-                "server_stop_rc": s_stop.returncode,
-            }
-        if original_config_bytes is not None:
-            config_path.write_bytes(original_config_bytes)
-        elif config_path.exists():
-            config_path.unlink()
-        for pkg_path in created_packages:
-            shutil.rmtree(pkg_path, ignore_errors=True)
+        if staged_ready:
+            for ctx in (args.context2, args.context1):
+                c_stop = _run_cli(
+                    staged,
+                    args.host_dir,
+                    ctx,
+                    "client",
+                    "stop",
+                    "--wait-disconnected",
+                    "--wait-timeout",
+                    "30",
+                    check=False,
+                )
+                s_stop = _run_cli(
+                    staged,
+                    args.host_dir,
+                    ctx,
+                    "server",
+                    "stop",
+                    check=False,
+                )
+                cleanup[ctx] = {
+                    "client_stop_rc": c_stop.returncode,
+                    "server_stop_rc": s_stop.returncode,
+                }
         report["cleanup"] = cleanup
+        if any(
+            rc != 0
+            for item in cleanup.values()
+            for rc in item.values()
+        ):
+            report["ok"] = False
         if args.output is not None:
             args.output.mkdir(parents=True, exist_ok=True)
             (args.output / "report.json").write_text(
                 json.dumps(report, indent=2) + "\n", encoding="utf-8"
             )
             print(f"Report written to {args.output / 'report.json'}", flush=True)
+        if temp_dir is not None:
+            temp_dir.cleanup()
+
+    return 0 if report["ok"] else 1
 
 
 if __name__ == "__main__":
