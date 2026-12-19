@@ -7,6 +7,11 @@ from pathlib import Path
 
 from .runtime import RuntimeError, _write
 
+HEARTBEAT_MAX_AGE_SECONDS = 5
+HEARTBEAT_FUTURE_SKEW_SECONDS = 2.0
+HOST_READ_ATTEMPTS = 3
+HOST_READ_RETRY_DELAY_SECONDS = 0.05
+
 
 class WindowsBridge:
     def __init__(self, directory):
@@ -63,7 +68,8 @@ class WindowsBridge:
             host, source = self._read_host()
             age = time.time() - host["heartbeat"]
             status = {
-                "available": bool(host.get("token")) and 0 <= age < 5,
+                "available": bool(host.get("token"))
+                and -HEARTBEAT_FUTURE_SKEW_SECONDS <= age < HEARTBEAT_MAX_AGE_SECONDS,
                 "heartbeat_age_seconds": age,
                 "source": source,
             }
@@ -76,15 +82,30 @@ class WindowsBridge:
                 status["last_error"] = last_error
             return status
 
+    def _read_fresh_host(self):
+        last_error = None
+        for attempt in range(HOST_READ_ATTEMPTS):
+            try:
+                host, _ = self._read_host()
+                age = time.time() - host["heartbeat"]
+                if (
+                    not isinstance(host, dict)
+                    or not host.get("token")
+                    or not -HEARTBEAT_FUTURE_SKEW_SECONDS
+                    <= age
+                    < HEARTBEAT_MAX_AGE_SECONDS
+                ):
+                    raise ValueError("Host heartbeat is stale")
+                return host
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                last_error = error
+                if attempt + 1 < HOST_READ_ATTEMPTS:
+                    time.sleep(HOST_READ_RETRY_DELAY_SECONDS)
+        raise last_error
+
     def request(self, action, payload=None, timeout=20):
         try:
-            host, _ = self._read_host()
-            if (
-                not isinstance(host, dict)
-                or not host.get("token")
-                or not 0 <= time.time() - host["heartbeat"] < 5
-            ):
-                raise ValueError("Host heartbeat is stale")
+            host = self._read_fresh_host()
         except (OSError, ValueError, KeyError, TypeError) as error:
             last_error = self._read_last_error()
             error_suffix = (

@@ -586,16 +586,17 @@ class Runtime:
     def _windows_actions(self, nodes, action):
         if self.bridge is None:
             return _windows_actions(nodes, action)
+        checked_at = time.time()
         snapshot = self._windows_snapshot([node["pid"] for node in nodes])
-        nodes = [
-            node
-            for node in nodes
-            if snapshot.get(node["pid"], {}).get("identity") == node.get("identity")
-        ]
-        if not nodes:
+        live_nodes = []
+        for node in nodes:
+            if snapshot.get(node["pid"], {}).get("identity") == node.get("identity"):
+                node["verified_at"] = max(node.get("verified_at") or 0.0, checked_at)
+                live_nodes.append(node)
+        if not live_nodes:
             return []
         return self.bridge.request(
-            "runtime_actions", {"nodes": nodes, "action": action}
+            "runtime_actions", {"nodes": live_nodes, "action": action}
         )
 
     def _owned(self, record):
@@ -903,6 +904,17 @@ class Runtime:
         record["processes"] = list(nodes.values())
         record["tree_uncertain"] = uncertain
         self._persist_client(record)
+        return record
+
+    def _settle_client_tree(self, record, timeout=5.0):
+        """Refresh the client tree, allowing brief settle time for dying late children."""
+        self._refresh_client_tree(record)
+        if not record.get("tree_uncertain") or timeout <= 0:
+            return record
+        deadline = time.monotonic() + timeout
+        while record.get("tree_uncertain") and time.monotonic() < deadline:
+            time.sleep(0.25)
+            self._refresh_client_tree(record)
         return record
 
     def _record(self):
@@ -3785,7 +3797,7 @@ class Runtime:
                         time.sleep(0.1)
                 # Refresh before force-stop so newly created CEF descendants are
                 # recorded while their verified parent still anchors the graph.
-                self._refresh_client_tree(record)
+                self._settle_client_tree(record)
                 if record.get("tree_uncertain"):
                     raise RuntimeError(
                         "Client tree inspection failed before termination"
@@ -3843,12 +3855,14 @@ class Runtime:
                         None,
                     )
                     if node and proof.get("verified_at") is not None:
-                        node["verified_at"] = proof["verified_at"]
+                        node["verified_at"] = max(
+                            node.get("verified_at") or 0.0, proof["verified_at"]
+                        )
                 self._persist_client(record)
                 # Audit descendants after stopping the recorded parents. Children
                 # born while a verified parent existed are attributable even after
                 # its exit. Later/unprovable births retain unknown capacity.
-                self._refresh_client_tree(record)
+                self._settle_client_tree(record)
                 if record.get("tree_uncertain"):
                     raise RuntimeError(
                         "A late client descendant could not be safely attributed; ownership retained"

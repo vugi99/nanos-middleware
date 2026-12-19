@@ -1083,6 +1083,69 @@ for line in sys.stdin:
         finally:
             run("server", "stop")
 
+    def test_stop_clients_settles_transient_late_dying_cef_child(self):
+        from nanos_middleware.runtime import _shipping_path
+
+        a = self.runtimes[0]
+        launcher = "C:\\game\\NanosWorld.exe"
+        shipping_exe = _shipping_path(launcher)
+        cef_exe = "C:\\game\\NanosWorldWebUIHelper.exe"
+        shipping = {
+            "pid": 401,
+            "identity": "2026-10-03T10:00:00+00:00",
+            "executable": shipping_exe,
+            "verified_at": 1791021602.0,
+        }
+        late_cef = {
+            "pid": 402,
+            "parent": 401,
+            "identity": "2026-10-03T10:00:05+00:00",
+            "executable": cef_exe,
+        }
+        record = {
+            "kind": "client",
+            "platform": "windows",
+            "run_id": "late-cef-settle",
+            "pid": 401,
+            "identity": shipping["identity"],
+            "context": str(a.context.state_dir),
+            "root": str(a.context.root),
+            "connect": "127.0.0.1:7001",
+            "executable": launcher,
+            "verified_tree": True,
+            "processes": [shipping],
+        }
+        _write(a.clients_path, [record])
+        # Initial refresh sees shipping alive; after close+terminate shipping is dead
+        # while late_cef briefly lingers (tree_uncertain=True) before exiting on its own.
+        snapshots = [
+            {401: shipping},
+            {401: shipping},  # initial _refresh_client_tree
+            {401: shipping},  # process_status alive
+            {401: shipping},  # _single_process_status alive -> close
+            {401: shipping},  # close wait loop -> still alive
+            {401: shipping},
+            {401: shipping},  # pre-terminate _settle_client_tree
+            {401: shipping},  # process_status alive
+            {401: shipping},  # _single_process_status alive -> skip await_external
+            {402: late_cef},
+            {402: late_cef},  # post-terminate _settle_client_tree attempt 1 (uncertain)
+            {},
+            {},  # post-terminate _settle_client_tree attempt 2 (late_cef exited!)
+            {},  # remaining process_status -> dead
+            {},  # deadline loop process_status -> dead
+            {},  # final process_status -> dead
+        ]
+        mono = [0.0, 3.0, 0.0, 0.25, 0.5, 0.0, 0.1]
+        with (
+            patch("nanos_middleware.runtime._windows_snapshot", side_effect=snapshots),
+            patch("nanos_middleware.runtime._windows_actions", return_value=[]),
+            patch("nanos_middleware.runtime.time.monotonic", side_effect=mono),
+            patch("nanos_middleware.runtime.time.sleep"),
+        ):
+            self.assertTrue(a.stop_clients([record]))
+        self.assertEqual(a.recorded_clients(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -30,6 +30,7 @@ HEARTBEAT_MAX_CONSECUTIVE_FAILURES = 5
 HEARTBEAT_BACKOFF_MAX_SECONDS = 4.0
 HEARTBEAT_FALLBACK_RETAIN = 3
 HEARTBEAT_FALLBACK_PREFIX = 'host.heartbeat.'
+HEARTBEAT_FUTURE_SKEW_SECONDS = 2.0
 HEARTBEAT_ERROR_FILE = 'host.error.json'
 
 
@@ -135,7 +136,7 @@ def _read_endpoint_from(root, max_age=5):
             value = json.loads(candidate.read_text(encoding='utf-8'))
             if isinstance(value, dict) and value.get('token') and isinstance(value.get('heartbeat'), (int, float)):
                 ts = float(value['heartbeat'])
-                if max_age is None or 0 <= now - ts < max_age:
+                if max_age is None or -HEARTBEAT_FUTURE_SKEW_SECONDS <= now - ts < max_age:
                     if best_ts is None or ts >= best_ts:
                         best = value
                         best_ts = ts

@@ -60,8 +60,8 @@ def _write_server_config(root, game_port, query_port, packages):
     )
     ver_str = installation(exe, "server").get("version") or "0.0.0"
     version = tuple(map(int, ver_str.split(".")))
-    if version >= (1, 158, 0):
-        config = config.replace("[discover]", "[server]").replace(
+    if (1, 158, 0) <= version < (1, 173, 0):
+        config = config.replace("[network]", "[server]").replace(
             "[server]", '[server]\npassword=""\nmax_players=16\nlog_level=1', 1
         )
         config += (
