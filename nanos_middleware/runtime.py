@@ -222,10 +222,24 @@ def _startup_failure_details(record, helper_log=None):
 
 
 def _read(path, default=None):
-    try:
-        return json.loads(Path(path).read_text())
-    except FileNotFoundError:
-        return default
+    """Read JSON from ``path``, retrying transient Windows replace locks."""
+    deadline = None
+    delay = 0.02
+    while True:
+        try:
+            return json.loads(Path(path).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return default
+        except PermissionError:
+            if sys.platform != "win32":
+                raise
+            now = time.monotonic()
+            if deadline is None:
+                deadline = now + 2.0
+            if now >= deadline:
+                raise
+            time.sleep(min(delay, max(0.0, deadline - now)))
+            delay = min(delay * 2, 0.25)
 
 
 def _powershell(script):

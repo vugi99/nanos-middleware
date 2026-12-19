@@ -1147,5 +1147,46 @@ for line in sys.stdin:
         self.assertEqual(a.recorded_clients(), [])
 
 
+class RuntimeFileRetryTests(unittest.TestCase):
+    def test_read_retries_transient_win32_permission_error(self):
+        from nanos_middleware.runtime import _read
+
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "runtime_server.json"
+            target.write_text('{"run_id": "ok"}', encoding="utf-8")
+            real_read_text = Path.read_text
+            attempts = {"n": 0}
+
+            def flaky_read(path_self, *args, **kwargs):
+                attempts["n"] += 1
+                if attempts["n"] <= 2:
+                    raise PermissionError(13, "Permission denied", str(path_self))
+                return real_read_text(path_self, *args, **kwargs)
+
+            with (
+                patch("nanos_middleware.runtime.sys.platform", "win32"),
+                patch.object(Path, "read_text", flaky_read),
+                patch("nanos_middleware.runtime.time.sleep"),
+            ):
+                self.assertEqual(_read(target), {"run_id": "ok"})
+            self.assertEqual(attempts["n"], 3)
+
+    def test_read_does_not_retry_permission_error_on_posix(self):
+        from nanos_middleware.runtime import _read
+
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "runtime_server.json"
+            target.write_text('{"run_id": "ok"}', encoding="utf-8")
+            with (
+                patch("nanos_middleware.runtime.sys.platform", "linux"),
+                patch.object(
+                    Path, "read_text", side_effect=PermissionError("denied")
+                ) as mock_read,
+            ):
+                with self.assertRaises(PermissionError):
+                    _read(target)
+            self.assertEqual(mock_read.call_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
