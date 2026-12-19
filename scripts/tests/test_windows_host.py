@@ -463,6 +463,7 @@ class HostTests(SandboxTestCase):
         dispatch.assert_called_with('stop', {'entry': entry, 'force': True}, 'game.exe')
         save.assert_not_called()
 
+    @patch('windows_host.sys.platform', 'linux')
     def test_heartbeat_tolerates_small_wsl_clock_skew_and_transient_read_error(self):
         from nanos_middleware.windows_bridge import WindowsBridge
 
