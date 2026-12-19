@@ -186,7 +186,7 @@ python3 nanos-middleware/scripts/tests/e2e/run_all.py \
   --host-dir /absolute/operator-server/.logs/windows-host
 ```
 
-Staged E2E suites (`server_package_e2e`, `two_servers_e2e`, `screenshot_e2e`, `webui_e2e`) automatically prune their staged `server/` directories on pass after moving any `<staged>/.logs` into `<output>/logs`, leaving only `report.json`, logs, and captured screenshots; failed runs retain the staged directory for debugging. Pass `--keep-staged` to retain staged server directories even on pass.
+Staged E2E suites (`server_package_e2e`, `two_servers_e2e`, `screenshot_e2e`, `webui_e2e`, `wsl_e2e`) automatically prune their staged `server/` directories on pass after moving any `<staged>/.logs` into `<output>/logs`, leaving only `report.json`, logs, and captured screenshots; failed runs retain the staged directory for debugging. Pass `--keep-staged` to retain staged server directories even on pass.
 
 ---
 

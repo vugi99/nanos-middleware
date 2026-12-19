@@ -204,6 +204,7 @@ def main():
                         "--output",
                         str(output_dir / "wsl_e2e"),
                         *host_args,
+                        *keep_args,
                     ],
                     None,
                 )

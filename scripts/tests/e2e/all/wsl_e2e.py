@@ -15,13 +15,17 @@ import sys
 import time
 from pathlib import Path
 
-TESTS_DIR = Path(__file__).resolve().parents[2]
+THIS_DIR = Path(__file__).resolve().parent
+TESTS_DIR = THIS_DIR.parents[1]
 REPO_ROOT = TESTS_DIR.parents[1]
-sys.path.insert(0, str(REPO_ROOT))
-from nanos_middleware import Runtime, RuntimeContext  # noqa: E402
+for _entry in (str(REPO_ROOT), str(TESTS_DIR), str(THIS_DIR)):
+    if _entry not in sys.path:
+        sys.path.insert(0, _entry)
 
-sys.path.insert(0, str(TESTS_DIR))
+from runtime_e2e import cleanup_staged_root  # noqa: E402
+
 from support import TEST_CONFIG_TOML  # noqa: E402
+from nanos_middleware import Runtime, RuntimeContext  # noqa: E402
 
 
 def run(args):
@@ -35,6 +39,7 @@ def run(args):
     report = {"checks": [], "cleanup": [], "status": "running"}
     manager = None
     sessions = []
+    session_roots = []
     runtimes = []
     sources = {
         "middleware": args.middleware_source.resolve(),
@@ -113,6 +118,7 @@ def run(args):
                 label, str(private_config), selections, workspace_id="wsl-live-" + label
             )
             sessions.append((label, session["id"]))
+            session_roots.append((label, Path(session["root"])))
             required_fixture = Path(session["root"]) / "Packages/middleware/Shared/NATInvalid.lua"
             required_fixture.write_text("return )\n")
             manager.start(
@@ -268,6 +274,24 @@ def run(args):
         report["shared_sources_unchanged"] = immutable
         if not immutable:
             report["status"] = "failed"
+        for label, staged_root in reversed(session_roots):
+            if staged_root.exists():
+                try:
+                    pruned = cleanup_staged_root(
+                        staged_root,
+                        output,
+                        passed=(report["status"] == "passed"),
+                        keep_staged=getattr(args, "keep_staged", False),
+                    )
+                    report["cleanup"].append({"target": f"session-{label}", **pruned})
+                except Exception as error:
+                    report["cleanup"].append(
+                        {
+                            "target": f"session-{label}",
+                            "removed": False,
+                            "error": f"{type(error).__name__}: {error}",
+                        }
+                    )
         (output / "report.json").write_text(
             json.dumps(report, indent=2, ensure_ascii=False)
         )
@@ -289,6 +313,11 @@ def main():
     parser.add_argument("--host-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--require-blocked-interop", action="store_true")
+    parser.add_argument(
+        "--keep-staged",
+        action="store_true",
+        help="Retain staged session server directories even when the run passes.",
+    )
     args = parser.parse_args()
     if sys.platform != "linux" or not os.environ.get("WSL_DISTRO_NAME"):
         parser.error("Run Linux Python inside WSL")
