@@ -7,7 +7,7 @@ Intentionally has NO `test_` prefix so `run_all.py` / `unittest discover`
 never picks it up. Run directly from the Nanos World Server workspace root (or
 pass `--server-root`):
 
-    python3 nanos-middleware/scripts/tests/two_servers_e2e.py
+    python3 nanos-middleware/scripts/tests/e2e/all/two_servers_e2e.py
 
 What this exercises:
 1. Creates minimal `Packages/e2e-1` and `Packages/e2e-2` packages on the fly
@@ -37,11 +37,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-TESTS_DIR = Path(__file__).resolve().parent
+TESTS_DIR = Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = TESTS_DIR.parent
 RUNNER = SCRIPTS_DIR / "runner.py"
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
+for _entry in (str(TESTS_DIR), str(SCRIPTS_DIR)):
+    if _entry not in sys.path:
+        sys.path.insert(0, _entry)
 
 from support import TEST_CONFIG_TOML  # noqa: E402
 

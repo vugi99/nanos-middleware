@@ -59,7 +59,7 @@ Add focused regression coverage for behavioral fixes. Test both successful and r
 After changing middleware code, tests, runtime instructions or startup workflows, run the real server/client/shared gate as well as the unit and lint checks. Unit tests and a server-only run cannot satisfy this requirement. Documentation-only edits outside runtime instructions may omit it with an explicit explanation.
 
 ```bash
-python3 scripts/tests/runtime_e2e.py --server-root /absolute/operator-server \
+python3 scripts/tests/e2e/all/runtime_e2e.py --server-root /absolute/operator-server \
   --host-dir /absolute/operator-server/.logs/windows-host \
   --output /absolute/operator-server/.logs/live-gate-<unique-run>
 ```

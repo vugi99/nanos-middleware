@@ -72,7 +72,7 @@ Requires only the **Nanos World Server binary** (`.sh` on Linux/WSL or `.exe` on
 
 ```bash
 # WSL / Linux
-python3 nanos-middleware/scripts/tests/server_e2e.py
+python3 nanos-middleware/scripts/tests/e2e/server/server_e2e.py
 
 # Windows PowerShell
 python3 nanos-middleware\scripts\tests\server_e2e.py
@@ -88,10 +88,10 @@ The file name deliberately has no `test_` prefix, so `unittest discover` never p
 
 ### Package-Enabled Server End-to-End Test (real server + `middleware`, no client)
 
-`scripts/tests/server_package_e2e.py` stages isolated offline server roots (without modifying the workspace `Config.toml`) with a checked-out `nanos-middleware-package` loaded as `Packages/middleware`, then runs correlated diagnostics (`lua_run`, `eval --file`, stdin, multiline/UTF-8, compile/runtime error codes, `list_players`, `list_entities`, `server_stats`, `list_packages`, `dump_table`, `dump_special`), reload, `--require-outcome`, `--wait-for-file`, invalid IPC token rejection, two-context isolation, and restart. Client-dependent paths stay outside this suite.
+`scripts/tests/e2e/server/server_package_e2e.py` stages isolated offline server roots (without modifying the workspace `Config.toml`) with a checked-out `nanos-middleware-package` loaded as `Packages/middleware`, then runs correlated diagnostics (`lua_run`, `eval --file`, stdin, multiline/UTF-8, compile/runtime error codes, `list_players`, `list_entities`, `server_stats`, `list_packages`, `dump_table`, `dump_special`), reload, `--require-outcome`, `--wait-for-file`, invalid IPC token rejection, two-context isolation, and restart. Client-dependent paths stay outside this suite.
 
 ```bash
-python3 nanos-middleware/scripts/tests/server_package_e2e.py \
+python3 nanos-middleware/scripts/tests/e2e/server/server_package_e2e.py \
   --server-root /path/to/server \
   --middleware-package /path/to/nanos-middleware-package \
   --output /path/to/new-output-dir
@@ -115,14 +115,14 @@ Client-focused: it temporarily replaces the workspace `Config.toml` with a **zer
 
 ```bash
 # WSL / Linux
-python3 nanos-middleware/scripts/tests/live_e2e.py
+python3 nanos-middleware/scripts/tests/e2e/all/live_e2e.py
 
 # Windows PowerShell
 python3 nanos-middleware\scripts\tests\live_e2e.py
 ```
 
 To verify Windows client ownership across two contexts, run
-`python scripts/tests/live_e2e.py --client-contexts --timeout 600` from the middleware
+`python scripts/tests/e2e/all/live_e2e.py --client-contexts --timeout 600` from the middleware
 repository, or use its workspace-qualified path. The offline test launches two
 clients, stops the first context, verifies that the second remains connected,
 then cleans up both contexts and restores Config.toml. Tracking selects the
@@ -169,7 +169,7 @@ Install the session manager from the matching source branch, bootstrap the durab
 Windows host from an authorized host context, then run the opt-in suite:
 
 ```bash
-python scripts/tests/wsl_e2e.py --server-root /workspace/server \
+python scripts/tests/e2e/all/wsl_e2e.py --server-root /workspace/server \
   --middleware-source /workspace/Packages/middleware \
   --collider-source /workspace/Packages/collider \
   --host-dir /workspace/server/.logs/windows-host --output /workspace/validation/wsl-run
@@ -187,7 +187,7 @@ process-to-player identity bridge is available.
 Run the isolated gate after middleware changes, from one retained host invocation:
 
 ```bash
-python3 nanos-middleware/scripts/tests/runtime_e2e.py --server-root /absolute/operator-server \
+python3 nanos-middleware/scripts/tests/e2e/all/runtime_e2e.py --server-root /absolute/operator-server \
   --host-dir /absolute/operator-server/.logs/windows-host \
   --output /absolute/operator-server/.logs/live-gate-<unique-run>
 ```

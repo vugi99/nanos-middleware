@@ -26,9 +26,16 @@ import time
 import unittest
 from contextlib import ExitStack, contextmanager
 
-SCRIPTS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
+SCRIPTS_DIR = os.path.dirname(TESTS_DIR)
 if SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, SCRIPTS_DIR)
+for _e2e_dir in (
+    os.path.join(TESTS_DIR, "e2e", "server"),
+    os.path.join(TESTS_DIR, "e2e", "all"),
+):
+    if _e2e_dir not in sys.path:
+        sys.path.append(_e2e_dir)
 
 IS_WINDOWS = sys.platform.startswith("win")
 if not hasattr(signal, "SIGKILL"):

@@ -17,7 +17,7 @@ import session_route
 import windows_host
 from support import SandboxTestCase
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from nanos_middleware import Runtime, RuntimeContext, RuntimeError
 from nanos_middleware.runtime import _write
 from nanos_middleware.windows_bridge import WindowsBridge

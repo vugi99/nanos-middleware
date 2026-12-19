@@ -20,12 +20,16 @@ import time
 import uuid
 from pathlib import Path
 
-import support  # noqa: F401
-from support import TEST_CONFIG_TOML, reserved_test_port
+TESTS_DIR = Path(__file__).resolve().parents[2]
+REPO_ROOT = TESTS_DIR.parents[1]
+for _entry in (str(REPO_ROOT), str(TESTS_DIR)):
+    if _entry not in sys.path:
+        sys.path.insert(0, _entry)
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from nanos_middleware import Runtime, RuntimeContext
-from nanos_middleware.versions import installation
+import support  # noqa: E402, F401
+from support import TEST_CONFIG_TOML, reserved_test_port  # noqa: E402
+from nanos_middleware import Runtime, RuntimeContext  # noqa: E402
+from nanos_middleware.versions import installation  # noqa: E402
 
 STAGED_MARKER = "staged-session.json"
 STAGED_ROOT_NAME = "server"

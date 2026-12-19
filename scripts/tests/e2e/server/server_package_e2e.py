@@ -21,11 +21,12 @@ import tempfile
 import uuid
 from pathlib import Path
 
-TESTS_DIR = Path(__file__).resolve().parent
+E2E_DIR = Path(__file__).resolve().parents[1]
+TESTS_DIR = E2E_DIR.parent
 SCRIPTS_DIR = TESTS_DIR.parent
 REPO_ROOT = SCRIPTS_DIR.parent
 RUNNER = SCRIPTS_DIR / "runner.py"
-for entry in (str(REPO_ROOT), str(TESTS_DIR)):
+for entry in (str(REPO_ROOT), str(TESTS_DIR), str(E2E_DIR / "all")):
     if entry not in sys.path:
         sys.path.insert(0, entry)
 

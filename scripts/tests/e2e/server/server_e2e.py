@@ -8,7 +8,7 @@ so `unittest discover` never picks it up.
 Run from the Nanos World Server root directory (the workspace root), where the
 middleware expects to find `.logs/` and the server executable:
 
-    python3 nanos-middleware/scripts/tests/server_e2e.py
+    python3 nanos-middleware/scripts/tests/e2e/server/server_e2e.py
 
 Use --port and --query-port with a private server root when another runtime is
 active. The suite and cross-invocation runner share .logs/standalone state;
@@ -45,12 +45,14 @@ import time
 from contextlib import redirect_stdout
 from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import support  # noqa: F401  (bootstraps sys.path for the middleware modules)
-import read_logs
-import server
-import signals
-from support import zero_packages_config_toml
+TESTS_DIR = Path(__file__).resolve().parents[2]
+if str(TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(TESTS_DIR))
+import support  # noqa: E402, F401  (bootstraps sys.path for the middleware modules)
+import read_logs  # noqa: E402
+import server  # noqa: E402
+import signals  # noqa: E402
+from support import zero_packages_config_toml  # noqa: E402
 
 FAILURES = []
 
@@ -185,7 +187,7 @@ def main():
             check("server status shows PID", pid in status_output, f"pid {pid}")
 
             # Fresh invocation from an unrelated directory uses the same state.
-            runner_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "runner.py"))
+            runner_path = str(TESTS_DIR.parent / "runner.py")
             workspace_path = os.getcwd()
             with tempfile.TemporaryDirectory() as other_directory:
                 result = subprocess.run([sys.executable, runner_path, "--workspace", workspace_path,

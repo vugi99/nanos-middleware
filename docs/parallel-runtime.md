@@ -27,118 +27,63 @@ runtime.stop_clients(clients)
 runtime.stop_server(server)
 ```
 
-The manager selects and stages canonical package sources, writes each isolated
-Config.toml and assigns game ports. Its adapter constructs this context and
-passes its assigned port to client launch. Agents using the manager do not
-allocate ports themselves. Runtime accepts explicit roots; it does not create
-Git worktrees, synchronize packages, rename engine packages or alter Config.toml.
-A staged snapshot can combine several editable worktrees plus frozen dependencies.
-Two snapshots may contain different builds of the same canonical package name.
+## Context and Staging
 
-Linux/WSL launches the native NanosWorldServer executable directly with an
-explicit cwd and LD_LIBRARY_PATH, avoiding NanosWorldServer.sh's resolved-path
-cd. Native Windows server launch uses a private authenticated loopback endpoint;
-Linux uses a private per-run Unix socket in a random directory under the OS temp
-directory. The helper retains stdin across manager restarts. On Linux the native server
-and ordinary descendants inherit the detached helper's private process group.
-The helper's PID/start identity is persisted with the engine identity. Stop signals
-that verified helper via pidfd; only the still-live helper sends TERM/KILL to its
-own group, and the caller verifies helper and engine exit. If the helper has died, stop
-pins the surviving engine and verifies its private group, then pins and stops the
-discovered members individually. No numeric group signal is sent from the caller.
-Missing ownership still requires operator recovery. Context B therefore
-remains untouched even when A has a child that ignores TERM. Deliberately detached
-`setsid`/daemonized descendants escape this ownership contract and are unsupported;
-packages used for managed testing must keep subprocesses in the owned group. WSL Windows server
-exe launch is unsupported: use the native Linux server. Native Windows server
-behavior is implemented but has not been exercised on this Linux development host.
+- The session manager selects and stages canonical package sources, writes each isolated `Config.toml`, and assigns game ports. Its adapter constructs `RuntimeContext` and passes the assigned port to client launch; agents using the manager do not allocate ports themselves.
+- `Runtime` accepts explicit roots and does **not** create Git worktrees, synchronize packages, rename engine packages, or alter `Config.toml`.
+- A staged snapshot can combine several editable worktrees plus frozen dependencies, and two snapshots may contain different builds of the same canonical package name.
 
-Server state is `state_dir/runtime_server.json`, Windows client state is
-`state_dir/runtime_clients.json`, and each run has its own `server-<run>.log`.
-State/channel files are private to the owning OS account; protect state directory
-permissions and Windows ACLs. Tokens and channel paths change every run. Per-run
-`ipc-<run>/launch.json`, `go` and `helper.log` remain in the private state directory
-after stop for diagnosis. Launch records contain the expired IPC token; all three files
-use mode 0600 on Linux. Operators may remove stopped run directories after inspecting
-their evidence. The
-helper cannot spawn a child until its identity and pending launch have been
-persisted. Atomic ownership writes fsync the file and (on Linux) its directory
-before the durable launch gate is released. `owned_server()` and `owned_clients()` support restart recovery.
+## Server Launch and Process-Group Isolation
 
-Records contain PID, process identity, platform, context, root and run identity.
-Linux identity combines boot ID and /proc start time; Windows uses CIM CreationDate. Client launch records retain the launcher and
-verified Shipping game/CEF descendant identities. The Shipping game is the primary
-client PID; launcher exit alone never establishes that the client stopped. Child
-discovery follows only a verified parent identity and requires a strictly later
-CreationDate; no process-name kill or broad process adoption is used.
-`process_status(record)` returns `alive`, `dead` or `unknown`. Missing identity,
-foreign context, or unavailable Windows inspection returns unknown and termination
-is refused. Managers must retain capacity for uncertain records. Windows launch
-uses Start-Process -PassThru and verifies executable and exact +connect address;
-a durable unknown launch intent is persisted before spawning, and failed attribution
-retains that intent/PID without adopting another process. Each client gets a unique
-`-nanos-session-<run_id>` command-line tag. `recover_clients()` queries only that
-exact tag and promotes exactly one candidate after executable, endpoint and identity
-verification; absent or ambiguous results remain uncertain. Managers can call
-`recover_clients()` during reconciliation before reading `owned_clients()`.
-Operators can invoke it on the exact runtime context after an interrupted launch. A failure stopping one client does not prevent attempts on other selected clients; successful exits are archived, while uncertain records and aggregate errors remain visible.
-Zero matches never prove absence of a delayed/unattributed client and never free
-reservations; ambiguous matches also retain unknown capacity. Recovery only
-inspects tagged launches and cannot stop or claim an untagged client. Localized PowerShell
-diagnostics are decoded safely using an explicit UTF-8 output configuration.
-Only verified selected PIDs are stopped; no process-name termination is used.
-Stop sends CloseMainWindow to the verified Shipping game, refreshes its descendant
-graph, and force-stops remaining exact identities in leaf-before-parent order.
-Tree refresh uses two batched process snapshots to verify parent identities before
-and after discovery; status uses one batch for the recorded PIDs. Graceful parent
-exit preserves already verified descendants. A final graph audit catches late
-children created while a recorded parent was provably alive. An untracked child
-born after the last parent proof remains uncertain: stop reports failure and
-retains ownership instead of claiming a complete shutdown or killing an unproven
-process. Avoid packages that create new Windows subprocesses during shutdown.
-Both graceful close and force termination retain a native OpenProcess handle
-across exact CIM CreationDate verification and the action. Force uses
-TerminateProcess on that same handle and waits for process exit, closing the
-handle afterwards; numeric PID reuse cannot redirect the operation.
-The operation verifies the complete recorded tree is absent before removing active
-ownership. `runtime_clients_history.json` retains stopped process-tree diagnostics.
-`owned_clients()` refreshes known live graphs, and status remains alive if any
-verified owned descendant remains; incomplete or unavailable attribution remains
-unknown and retains reservations.
+- **Linux / WSL**: Launches the native `NanosWorldServer` executable directly with an explicit `cwd` and `LD_LIBRARY_PATH` (avoiding `NanosWorldServer.sh`'s resolved-path `cd`), using a private per-run Unix socket in a random directory under the OS temp directory. WSL Windows `.exe` server launch is unsupported — use the native Linux server.
+- **Native Windows**: Uses a private authenticated loopback endpoint.
+- **Detached helper & process groups**:
+  - The helper retains `stdin` across manager restarts, and its PID/start identity is persisted alongside the engine identity.
+  - On Linux, the native server and ordinary descendants inherit the detached helper's private process group. `stop_server` signals that verified helper via `pidfd`; only the still-live helper sends `TERM`/`KILL` to its own group, and the caller verifies both helper and engine exit.
+  - If the helper has already died, `stop_server` pins the surviving engine, verifies its private group, and pins and stops discovered members individually (no numeric group signal is sent from the caller). Context B therefore remains untouched even when Context A has a child that ignores `TERM`.
+  - Deliberately detached `setsid`/daemonized descendants escape this ownership contract and are unsupported; managed-test packages must keep subprocesses in the owned group. Missing ownership still requires operator recovery.
 
-`start_server` refuses an existing live or uncertain run. `stop_server(record)`
-and `stop_clients(records)` return True only after verified absence. Errors are
-raised as `nanos_middleware.RuntimeError`, invalid arguments as ValueError, and
-expired waits as TimeoutError. Waits fail immediately on server exit or uncertain
-ownership. Timeout helpers operate on their captured run identity, never a future run.
-Client connection/readiness waits also report fresh engine version rejections as
-`CLIENT_VERSION_MISMATCH`, including server and client versions. Inspect
-`client_connection_errors` in the signal snapshot. A launch checkpoint excludes
-rejections from earlier attempts, so an old failure does not block a fresh join.
-Use matching server binaries before relaunching the owned clients.
-The client watcher refreshes its context-owned graph before each status/timeout
-check, so launcher exit does not abandon a still-running game or known late CEF
-helper.
-A server launch failure retains logs and available ownership state for diagnosis.
+## State Files and Durable Launch Gate
 
-`execute(command)` returns the checkpoint captured immediately before writing
-that command to the target server's stdin. Checkpoints contain run ID, inode and
-byte offset. `logs(cursor)` and `signals(cursor)` reject another run, a rotated
-file or truncation. They never fall back to archived or unrelated logs. Logs
-return at most 1 MiB by default: without a cursor this is the tail, while a
-cursor selects the first bytes after its offset. Pass `max_bytes=None` to obtain
-all matching bytes. `read_log_page(cursor=None, max_bytes=65536)` returns
-`{output, cursor, truncated_before, has_more}`. An initial request reads a bounded
-tail and marks omitted earlier bytes; subsequent cursors read sequential bounded
-pages and report whether additional bytes remain. Cursors contain exactly run ID,
-inode and non-negative integer byte offset; rotated/truncated/foreign logs are
-rejected. Page sizes are bounded to 1 MiB, and malformed byte sequences are decoded
-with replacement characters. Signals inspect the full selected range and return structured
-snapshots. Checkpointed readiness waits require newly emitted ready lines; a ready
-line preceding package reload cannot satisfy them. Pattern waits accept `count`
-and require that many matching log lines after the supplied checkpoint.
-Client-originated output uses the same cursor shape through `client_output`; see
-[Attributed client output](#attributed-client-output).
+- State files live under `state_dir`:
+  - `runtime_server.json` (server ownership record)
+  - `runtime_clients.json` (Windows client ownership records)
+  - `server-<run>.log` (per-run server log)
+  - `ipc-<run>/launch.json`, `go`, and `helper.log` (retained after stop for diagnosis; `launch.json` holds the expired IPC token; mode `0600` on Linux)
+- State and channel files are private to the owning OS account (protect directory permissions and Windows ACLs), and tokens/channel paths rotate every run. Operators may remove stopped run directories after inspecting their evidence.
+- The helper cannot spawn a child until its identity and pending launch have been persisted. Atomic ownership writes `fsync` the file (and, on Linux, its directory) before releasing the durable launch gate. `owned_server()` and `owned_clients()` support restart recovery.
+
+## Process Identity, Client Recovery and Shutdown
+
+- **Identity & status**:
+  - Records store PID, process identity, platform, context, root, and run identity. Linux identity combines `boot_id` and `/proc` start time; Windows uses CIM `CreationDate`.
+  - `process_status(record)` returns `alive`, `dead`, or `unknown`. Missing identity, foreign context, or unavailable Windows inspection returns `unknown` and refuses termination; managers must retain capacity for uncertain records.
+- **Client launch & attribution**:
+  - Client launch records retain the launcher and verified Shipping game/CEF descendant identities. The Shipping game is the primary client PID; launcher exit alone never establishes that the client stopped.
+  - Child discovery follows only a verified parent identity with a strictly later `CreationDate` (no process-name kill or broad process adoption).
+  - Windows launch uses `Start-Process -PassThru`, verifies the executable and exact `+connect` address, and persists a durable unknown launch intent before spawning so failed attribution retains that intent/PID without adopting another process.
+  - Each client receives a unique `-nanos-session-<run_id>` command-line tag. `recover_clients()` queries only that exact tag and promotes a single candidate after executable, endpoint, and identity verification; zero or ambiguous matches remain uncertain and retain capacity. Recovery never claims or stops untagged clients. Localized PowerShell diagnostics are decoded safely using explicit UTF-8 output.
+- **Client shutdown**:
+  - Only verified selected PIDs are stopped; a failure stopping one client does not prevent attempts on other selected clients. Successful exits are archived in `runtime_clients_history.json`, while uncertain records and aggregate errors remain visible.
+  - `stop_clients` sends `CloseMainWindow` to the verified Shipping game, refreshes its descendant graph (two batched process snapshots verifying parent identities before and after discovery; status uses one batch), and force-stops remaining exact identities in leaf-before-parent order.
+  - Graceful parent exit preserves already-verified descendants. A final graph audit catches late children created while a recorded parent was provably alive; an untracked child born after the last parent proof remains uncertain and retains ownership. Avoid packages that spawn new Windows subprocesses during shutdown.
+  - Both graceful close and force termination hold a native `OpenProcess` handle across exact CIM `CreationDate` verification and the action (`TerminateProcess` + exit wait on that same handle), so numeric PID reuse cannot redirect termination. Active ownership is removed only after verified absence of the full recorded tree.
+  - `owned_clients()` refreshes known live graphs and remains `alive` if any verified owned descendant is still running.
+
+## Lifecycle Errors, Readiness and Checkpoints
+
+- **Lifecycle guarantees**:
+  - `start_server` refuses an existing live or uncertain run. `stop_server(record)` and `stop_clients(records)` return `True` only after verified absence.
+  - Errors raise `nanos_middleware.RuntimeError`, invalid arguments raise `ValueError`, and expired waits raise `TimeoutError`. Waits fail immediately on server exit or uncertain ownership. Timeout helpers operate on their captured run identity, never a future run.
+  - Server launch failures retain logs and available ownership state for diagnosis.
+  - Client connection/readiness waits report fresh engine version rejections as `CLIENT_VERSION_MISMATCH` (with server and client versions in `client_connection_errors`); a launch checkpoint excludes earlier rejections. The client watcher refreshes its context-owned graph before each check so launcher exit does not abandon a still-running game or late CEF helper.
+- **Checkpoints, logs and paging**:
+  - `execute(command)` returns the checkpoint (`run_id`, `inode`, `offset`) captured immediately before writing to the target server's `stdin`.
+  - `logs(cursor)` and `signals(cursor)` reject foreign runs, rotated files, or truncation and never fall back to archived/unrelated logs.
+  - `logs()` returns at most 1 MiB by default (tail without a cursor; first bytes after the offset with a cursor; pass `max_bytes=None` for all matching bytes).
+  - `read_log_page(cursor=None, max_bytes=65536)` returns `{output, cursor, truncated_before, has_more}` (page size bounded to 1 MiB; malformed bytes decoded with replacement characters).
+  - Checkpointed readiness waits require newly emitted ready lines (a ready line before package reload cannot satisfy them). Pattern waits accept `count` and require that many matching lines after the checkpoint.
+  - Client-originated output uses the same cursor shape via `client_output`; see [Attributed client output](#attributed-client-output).
 
 ## Standalone workflow
 

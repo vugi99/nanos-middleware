@@ -19,11 +19,12 @@ import sys
 import time
 from pathlib import Path
 
-TESTS_DIR = Path(__file__).resolve().parent
+THIS_DIR = Path(__file__).resolve().parent
+TESTS_DIR = THIS_DIR.parents[1]
 SCRIPTS_DIR = TESTS_DIR.parent
 REPO_ROOT = SCRIPTS_DIR.parent
 RUNNER = SCRIPTS_DIR / "runner.py"
-for entry in (str(REPO_ROOT), str(TESTS_DIR)):
+for entry in (str(REPO_ROOT), str(TESTS_DIR), str(THIS_DIR)):
     if entry not in sys.path:
         sys.path.insert(0, entry)
 

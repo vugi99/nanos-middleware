@@ -15,11 +15,13 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from nanos_middleware import Runtime, RuntimeContext
+TESTS_DIR = Path(__file__).resolve().parents[2]
+REPO_ROOT = TESTS_DIR.parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+from nanos_middleware import Runtime, RuntimeContext  # noqa: E402
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from support import TEST_CONFIG_TOML
+sys.path.insert(0, str(TESTS_DIR))
+from support import TEST_CONFIG_TOML  # noqa: E402
 
 
 def run(args):
@@ -44,7 +46,7 @@ def run(args):
         revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=path, capture_output=True, text=True, check=False)
         report["sources"][name] = {"path": str(path), "content": original[name],
                                    "revision": revision.stdout.strip() if revision.returncode == 0 else None}
-    runtime_root = Path(__file__).resolve().parents[2]
+    runtime_root = REPO_ROOT
     revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=runtime_root, capture_output=True, text=True, check=False)
     report["middleware_runtime"] = {"path": str(runtime_root), "content": digest(runtime_root),
                                     "revision": revision.stdout.strip() if revision.returncode == 0 else None}

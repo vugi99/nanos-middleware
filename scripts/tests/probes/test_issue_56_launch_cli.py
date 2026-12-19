@@ -54,6 +54,7 @@ INSTALLED_ATTRIBUTES = (
     (client, "load_clients_state"),
     (client, "client_launch_status"),
     (client, "reset_launch_failure"),
+    (client, "client_output"),
     (server, "find_running_server_pids"),
     (server, "start_server"),
     (server, "stop_server"),

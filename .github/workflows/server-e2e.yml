@@ -90,12 +90,8 @@ jobs:
             exit 1
           }
 
-      - name: Run zero-package server smoke E2E
-        working-directory: ciserver
-        run: python "${{ github.workspace }}/scripts/tests/server_e2e.py"
-
-      - name: Run package-enabled server E2E
-        run: python scripts/tests/server_package_e2e.py --server-root ciserver --middleware-package middleware-package --output server-package-e2e-artifacts
+      - name: Run server E2E suite
+        run: python scripts/tests/e2e/server/run_all.py --server-root ciserver --middleware-package middleware-package --output server-e2e-artifacts
 
       - name: Upload server E2E artifacts
         if: always()
@@ -104,6 +100,7 @@ jobs:
           name: server-e2e-${{ matrix.os }}
           if-no-files-found: ignore
           path: |
-            server-package-e2e-artifacts/report.json
-            server-package-e2e-artifacts/**/server_stdout.log
+            server-e2e-artifacts/report.json
+            server-e2e-artifacts/**/report.json
+            server-e2e-artifacts/**/server_stdout.log
             ciserver/.logs/**/server_stdout.log
