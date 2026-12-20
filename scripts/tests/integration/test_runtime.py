@@ -220,3 +220,35 @@ class RuntimeTests(SandboxTestCase):
         finally:
             if runtime.read_state():
                 server.stop_server()
+
+    def test_configured_ports_reads_network_section_and_extra_args(self):
+        Path('Config.toml').write_text(
+            '[discover]\nport=7000\nquery_port=7001\n[network]\nport=7787\nquery_port=7788\n',
+            encoding='utf-8',
+        )
+        self.assertEqual(
+            runtime.configured_ports(),
+            [('tcp', 7787), ('udp', 7787), ('udp', 7788)],
+        )
+        self.assertEqual(
+            runtime.configured_ports(port=7797),
+            [('tcp', 7797), ('udp', 7797), ('udp', 7788)],
+        )
+        self.assertEqual(
+            runtime.configured_ports(port=7797, extra_args='--query_port 7798'),
+            [('tcp', 7797), ('udp', 7797), ('udp', 7798)],
+        )
+        self.assertEqual(
+            runtime.configured_ports(extra_args=['--port=7807', '--query_port=7808']),
+            [('tcp', 7807), ('udp', 7807), ('udp', 7808)],
+        )
+
+    def test_configured_ports_ignores_legacy_discover_and_server_sections(self):
+        Path('Config.toml').write_text(
+            '[discover]\nport=7000\nquery_port=7001\n[server]\nport=7100\nquery_port=7101\n',
+            encoding='utf-8',
+        )
+        self.assertEqual(
+            runtime.configured_ports(),
+            [('tcp', 7777), ('udp', 7777), ('udp', 7778)],
+        )

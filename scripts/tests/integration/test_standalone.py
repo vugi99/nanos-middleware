@@ -69,26 +69,11 @@ class StandaloneClientStartTests(SandboxTestCase):
         runtime.process_status.return_value = "alive"
         runtime.start_clients.return_value = [{"pid": 123}]
 
-        patched_attributes = (
-            (client, "start_client"),
-            (client, "stop_clients"),
-            (client, "client_status"),
-            (client, "load_clients_state"),
-            (server, "find_running_server_pids"),
-            (server, "start_server"),
-            (server, "stop_server"),
-            (server, "execute_command"),
-            (server, "server_status"),
-            (signals, "collect_signals"),
-            (signals, "wait_for"),
-            (signals, "is_server_running"),
-            (signals, "get_session_log_path"),
-            (webui, "current_log"),
-            (read_logs, "get_server_log_path"),
-        )
         with ExitStack() as stack:
-            for target, name in patched_attributes:
-                stack.enter_context(patch.object(target, name))
+            for module in (client, read_logs, server, signals, webui):
+                for name, value in list(vars(module).items()):
+                    if callable(value):
+                        stack.enter_context(patch.object(module, name, value))
             stack.enter_context(
                 patch.object(standalone, "Runtime", return_value=runtime)
             )

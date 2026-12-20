@@ -534,3 +534,55 @@ class LiveGateTests(SandboxTestCase):
         )
         self.assertFalse(entry["removed"])
         self.assertIn("STAGED_ROOT_REFUSED", entry["error"])
+
+
+class CleanupStagedRootTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.output = Path(self.temp.name) / "out"
+        self.output.mkdir()
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _make_staged(self, name="server"):
+        staged = self.output / name
+        (staged / ".logs" / "standalone").mkdir(parents=True)
+        (staged / ".logs" / "standalone" / "server.log").write_text("ok\n", encoding="utf-8")
+        (staged / "NanosWorldServer.exe").write_text("bin", encoding="utf-8")
+        return staged
+
+    def test_pass_prunes_staged_and_preserves_logs_for_multiple_roots(self):
+        staged_a = self._make_staged("server-a")
+        staged_b = self._make_staged("server-b")
+        (self.output / "report.json").write_text("{}", encoding="utf-8")
+
+        res_a = runtime_e2e.cleanup_staged_root(staged_a, self.output, passed=True)
+        self.assertTrue(res_a["removed"])
+        self.assertFalse(staged_a.exists())
+        self.assertTrue((self.output / "logs" / "standalone" / "server.log").is_file())
+        self.assertTrue((self.output / "report.json").is_file())
+
+        res_b = runtime_e2e.cleanup_staged_root(staged_b, self.output, passed=True)
+        self.assertTrue(res_b["removed"])
+        self.assertFalse(staged_b.exists())
+        self.assertTrue(
+            (self.output / "logs-server-b" / "standalone" / "server.log").is_file()
+        )
+
+    def test_failed_run_keeps_staged_directory(self):
+        staged = self._make_staged()
+        res = runtime_e2e.cleanup_staged_root(staged, self.output, passed=False)
+        self.assertFalse(res["removed"])
+        self.assertEqual(res["kept_reason"], "failed")
+        self.assertTrue(staged.is_dir())
+        self.assertTrue((staged / "NanosWorldServer.exe").is_file())
+
+    def test_keep_staged_flag_keeps_directory_on_pass(self):
+        staged = self._make_staged()
+        res = runtime_e2e.cleanup_staged_root(
+            staged, self.output, passed=True, keep_staged=True
+        )
+        self.assertFalse(res["removed"])
+        self.assertEqual(res["kept_reason"], "keep_staged")
+        self.assertTrue(staged.is_dir())

@@ -15,11 +15,17 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from nanos_middleware import Runtime, RuntimeContext
+THIS_DIR = Path(__file__).resolve().parent
+TESTS_DIR = THIS_DIR.parents[1]
+REPO_ROOT = TESTS_DIR.parents[1]
+for _entry in (str(REPO_ROOT), str(TESTS_DIR), str(THIS_DIR)):
+    if _entry not in sys.path:
+        sys.path.insert(0, _entry)
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from support import TEST_CONFIG_TOML
+from runtime_e2e import cleanup_staged_root  # noqa: E402
+
+from support import TEST_CONFIG_TOML  # noqa: E402
+from nanos_middleware import Runtime, RuntimeContext  # noqa: E402
 
 
 def run(args):
@@ -33,6 +39,7 @@ def run(args):
     report = {"checks": [], "cleanup": [], "status": "running"}
     manager = None
     sessions = []
+    session_roots = []
     runtimes = []
     sources = {
         "middleware": args.middleware_source.resolve(),
@@ -44,7 +51,7 @@ def run(args):
         revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=path, capture_output=True, text=True, check=False)
         report["sources"][name] = {"path": str(path), "content": original[name],
                                    "revision": revision.stdout.strip() if revision.returncode == 0 else None}
-    runtime_root = Path(__file__).resolve().parents[2]
+    runtime_root = REPO_ROOT
     revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=runtime_root, capture_output=True, text=True, check=False)
     report["middleware_runtime"] = {"path": str(runtime_root), "content": digest(runtime_root),
                                     "revision": revision.stdout.strip() if revision.returncode == 0 else None}
@@ -93,17 +100,6 @@ def run(args):
         template = TEST_CONFIG_TOML.replace(
             "packages = [\n    ]", 'packages = ["middleware", "collider"]'
         )
-        # The selected 1.158 server requires its server port table.
-        from nanos_middleware.versions import installation
-
-        installed = installation(args.server_root / "NanosWorldServer", "server")
-        version = tuple(map(int, (installed.get("version") or "0.0.0").split(".")))
-        if version >= (1, 158, 0):
-            template = template.replace("[discover]", "[server]")
-            template = template.replace(
-                "[server]", '[server]\npassword=""\nmax_players=64\nlog_level=1', 1
-            )
-            template += '\n[world]\nmap="default-blank-map"\ngame_mode=""\npackages=["middleware","collider"]\nassets=[]\nloading_screen=""\n'
         private_config.write_text(template)
         manager = Manager(
             output / "manager",
@@ -122,6 +118,7 @@ def run(args):
                 label, str(private_config), selections, workspace_id="wsl-live-" + label
             )
             sessions.append((label, session["id"]))
+            session_roots.append((label, Path(session["root"])))
             required_fixture = Path(session["root"]) / "Packages/middleware/Shared/NATInvalid.lua"
             required_fixture.write_text("return )\n")
             manager.start(
@@ -277,6 +274,24 @@ def run(args):
         report["shared_sources_unchanged"] = immutable
         if not immutable:
             report["status"] = "failed"
+        for label, staged_root in reversed(session_roots):
+            if staged_root.exists():
+                try:
+                    pruned = cleanup_staged_root(
+                        staged_root,
+                        output,
+                        passed=(report["status"] == "passed"),
+                        keep_staged=getattr(args, "keep_staged", False),
+                    )
+                    report["cleanup"].append({"target": f"session-{label}", **pruned})
+                except Exception as error:
+                    report["cleanup"].append(
+                        {
+                            "target": f"session-{label}",
+                            "removed": False,
+                            "error": f"{type(error).__name__}: {error}",
+                        }
+                    )
         (output / "report.json").write_text(
             json.dumps(report, indent=2, ensure_ascii=False)
         )
@@ -298,6 +313,11 @@ def main():
     parser.add_argument("--host-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--require-blocked-interop", action="store_true")
+    parser.add_argument(
+        "--keep-staged",
+        action="store_true",
+        help="Retain staged session server directories even when the run passes.",
+    )
     args = parser.parse_args()
     if sys.platform != "linux" or not os.environ.get("WSL_DISTRO_NAME"):
         parser.error("Run Linux Python inside WSL")

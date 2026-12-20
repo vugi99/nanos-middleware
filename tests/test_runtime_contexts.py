@@ -75,7 +75,7 @@ for line in sys.stdin:
 
     def test_server_record_keeps_effective_udp_port(self):
         runtime = self.runtimes[0]
-        (runtime.context.root / "Config.toml").write_text("[discover]\nport = 7130\n")
+        (runtime.context.root / "Config.toml").write_text("[network]\nport = 7130\n")
         configured = runtime.start_server()
         self.assertEqual(configured["port"], 7130)
         runtime.stop_server(configured)
@@ -1082,6 +1082,169 @@ for line in sys.stdin:
             self.assertEqual(a.process_status(owned), "alive")
         finally:
             run("server", "stop")
+
+    def test_stop_clients_settles_transient_late_dying_cef_child(self):
+        from nanos_middleware.runtime import _shipping_path
+
+        a = self.runtimes[0]
+        launcher = "C:\\game\\NanosWorld.exe"
+        shipping_exe = _shipping_path(launcher)
+        cef_exe = "C:\\game\\NanosWorldWebUIHelper.exe"
+        shipping = {
+            "pid": 401,
+            "identity": "2026-10-03T10:00:00+00:00",
+            "executable": shipping_exe,
+            "verified_at": 1791021602.0,
+        }
+        late_cef = {
+            "pid": 402,
+            "parent": 401,
+            "identity": "2026-10-03T10:00:05+00:00",
+            "executable": cef_exe,
+        }
+        record = {
+            "kind": "client",
+            "platform": "windows",
+            "run_id": "late-cef-settle",
+            "pid": 401,
+            "identity": shipping["identity"],
+            "context": str(a.context.state_dir),
+            "root": str(a.context.root),
+            "connect": "127.0.0.1:7001",
+            "executable": launcher,
+            "verified_tree": True,
+            "processes": [shipping],
+        }
+        _write(a.clients_path, [record])
+        # Initial refresh sees shipping alive; after close+terminate shipping is dead
+        # while late_cef briefly lingers (tree_uncertain=True) before exiting on its own.
+        snapshots = [
+            {401: shipping},
+            {401: shipping},  # initial _refresh_client_tree
+            {401: shipping},  # process_status alive
+            {401: shipping},  # _single_process_status alive -> close
+            {401: shipping},  # close wait loop -> still alive
+            {401: shipping},
+            {401: shipping},  # pre-terminate _settle_client_tree
+            {401: shipping},  # process_status alive
+            {401: shipping},  # _single_process_status alive -> skip await_external
+            {402: late_cef},
+            {402: late_cef},  # post-terminate _settle_client_tree attempt 1 (uncertain)
+            {},
+            {},  # post-terminate _settle_client_tree attempt 2 (late_cef exited!)
+            {},  # remaining process_status -> dead
+            {},  # deadline loop process_status -> dead
+            {},  # final process_status -> dead
+        ]
+        mono = [0.0, 3.0, 0.0, 0.25, 0.5, 0.0, 0.1]
+        with (
+            patch("nanos_middleware.runtime._windows_snapshot", side_effect=snapshots),
+            patch("nanos_middleware.runtime._windows_actions", return_value=[]),
+            patch("nanos_middleware.runtime.time.monotonic", side_effect=mono),
+            patch("nanos_middleware.runtime.time.sleep"),
+        ):
+            self.assertTrue(a.stop_clients([record]))
+        self.assertEqual(a.recorded_clients(), [])
+
+    def test_windows_actions_bridge_updates_verified_at_with_clock_skew_margin(self):
+        a = self.runtimes[0]
+        bridge = unittest.mock.Mock()
+        a.bridge = bridge
+        node = {
+            "pid": 501,
+            "identity": "2026-10-03T10:00:00+00:00",
+            "executable": "C:\\game\\NanosWorld-Win64-Shipping.exe",
+            "verified_at": 1000.0,
+        }
+        bridge.request.side_effect = [
+            [{"pid": 501, "identity": "2026-10-03T10:00:00+00:00"}],
+            [{"pid": 501, "verified_at": 1010.0}],
+        ]
+        with patch("nanos_middleware.runtime.time.time", return_value=1010.0):
+            a._windows_actions([node], "terminate")
+        # 2 s WSL/Windows clock skew margin must be subtracted from checked_at.
+        self.assertEqual(node["verified_at"], 1008.0)
+        action_call = bridge.request.call_args_list[1]
+        self.assertEqual(action_call.args[0], "runtime_actions")
+        self.assertEqual(action_call.args[1]["nodes"][0]["verified_at"], 1008.0)
+
+        # Existing higher verified_at is never moved backward.
+        node["verified_at"] = 1020.0
+        bridge.request.side_effect = [
+            [{"pid": 501, "identity": "2026-10-03T10:00:00+00:00"}],
+            [{"pid": 501, "verified_at": 1015.0}],
+        ]
+        with patch("nanos_middleware.runtime.time.time", return_value=1015.0):
+            a._windows_actions([node], "terminate")
+        self.assertEqual(node["verified_at"], 1020.0)
+
+    def test_settle_client_tree_does_not_loop_on_snapshot_failure(self):
+        a = self.runtimes[0]
+        record = {
+            "kind": "client",
+            "platform": "windows",
+            "run_id": "snapshot-error-no-settle",
+            "pid": 601,
+            "identity": "2026-10-03T10:00:00+00:00",
+            "context": str(a.context.state_dir),
+            "root": str(a.context.root),
+            "connect": "127.0.0.1:7001",
+            "executable": "C:\\game\\NanosWorld.exe",
+            "verified_tree": True,
+            "processes": [],
+        }
+        with (
+            patch(
+                "nanos_middleware.runtime._windows_snapshot",
+                side_effect=RuntimeError("bridge unavailable"),
+            ) as mock_snap,
+            patch("nanos_middleware.runtime.time.sleep") as mock_sleep,
+        ):
+            a._settle_client_tree(record, timeout=2.0)
+        self.assertTrue(record["tree_uncertain"])
+        self.assertEqual(mock_snap.call_count, 1)
+        mock_sleep.assert_not_called()
+
+
+class RuntimeFileRetryTests(unittest.TestCase):
+    def test_read_retries_transient_win32_permission_error(self):
+        from nanos_middleware.runtime import _read
+
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "runtime_server.json"
+            target.write_text('{"run_id": "ok"}', encoding="utf-8")
+            real_read_text = Path.read_text
+            attempts = {"n": 0}
+
+            def flaky_read(path_self, *args, **kwargs):
+                attempts["n"] += 1
+                if attempts["n"] <= 2:
+                    raise PermissionError(13, "Permission denied", str(path_self))
+                return real_read_text(path_self, *args, **kwargs)
+
+            with (
+                patch("nanos_middleware.runtime.sys.platform", "win32"),
+                patch.object(Path, "read_text", flaky_read),
+                patch("nanos_middleware.runtime.time.sleep"),
+            ):
+                self.assertEqual(_read(target), {"run_id": "ok"})
+            self.assertEqual(attempts["n"], 3)
+
+    def test_read_does_not_retry_permission_error_on_posix(self):
+        from nanos_middleware.runtime import _read
+
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "runtime_server.json"
+            target.write_text('{"run_id": "ok"}', encoding="utf-8")
+            with (
+                patch("nanos_middleware.runtime.sys.platform", "linux"),
+                patch.object(
+                    Path, "read_text", side_effect=PermissionError("denied")
+                ) as mock_read,
+            ):
+                with self.assertRaises(PermissionError):
+                    _read(target)
+            self.assertEqual(mock_read.call_count, 1)
 
 
 if __name__ == "__main__":

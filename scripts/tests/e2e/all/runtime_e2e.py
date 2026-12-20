@@ -20,12 +20,15 @@ import time
 import uuid
 from pathlib import Path
 
-import support  # noqa: F401
-from support import TEST_CONFIG_TOML, reserved_test_port
+TESTS_DIR = Path(__file__).resolve().parents[2]
+REPO_ROOT = TESTS_DIR.parents[1]
+for _entry in (str(REPO_ROOT), str(TESTS_DIR)):
+    if _entry not in sys.path:
+        sys.path.insert(0, _entry)
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from nanos_middleware import Runtime, RuntimeContext
-from nanos_middleware.versions import installation
+import support  # noqa: E402, F401
+from support import TEST_CONFIG_TOML, reserved_test_port  # noqa: E402
+from nanos_middleware import Runtime, RuntimeContext  # noqa: E402
 
 STAGED_MARKER = "staged-session.json"
 STAGED_ROOT_NAME = "server"
@@ -133,6 +136,46 @@ def staging_evidence(output):
         return json.loads((Path(output) / STAGED_MARKER).read_text())
     except (OSError, ValueError):
         return None
+
+
+def cleanup_staged_root(
+    staged,
+    output=None,
+    *,
+    passed=True,
+    keep_staged=False,
+    preserve_logs=True,
+):
+    """Prune a staged server root after a passing run, keeping output artifacts.
+
+    On failure or when ``keep_staged`` is True, the staged directory is left
+    intact for post-mortem debugging. On pass, ``<staged>/.logs`` (if present
+    and ``preserve_logs`` is True) is moved into ``<output>/logs`` before
+    ``discard_staged_root`` removes the staged binaries and packages without
+    traversing symlinks or Windows junctions.
+    """
+    staged = Path(staged)
+    if keep_staged or not passed:
+        return {
+            "removed": False,
+            "kept_reason": "keep_staged" if keep_staged else "failed",
+            "path": str(staged),
+        }
+    logs_preserved = None
+    if preserve_logs and output is not None:
+        staged_logs = staged / ".logs"
+        if staged_logs.is_dir() and not _is_directory_link(staged_logs):
+            output_path = Path(output)
+            dest = output_path / "logs"
+            if dest.exists():
+                dest = output_path / f"logs-{staged.name}"
+            shutil.move(str(staged_logs), str(dest))
+            logs_preserved = str(dest)
+    removed = discard_staged_root(staged)
+    result = {"removed": removed, "path": str(staged)}
+    if logs_preserved is not None:
+        result["logs_preserved"] = logs_preserved
+    return result
 
 
 def _create_windows_junction(source, destination):
@@ -302,17 +345,6 @@ def stage(server_root, output, copy_assets=False):
         config = config.replace(
             "packages = [\n    ]", 'packages = ["middleware", "collider", "live-probe"]'
         )
-        exe = root / (
-            "NanosWorldServer.exe" if sys.platform == "win32" else "NanosWorldServer"
-        )
-        version = tuple(
-            map(int, (installation(exe, "server").get("version") or "0.0.0").split("."))
-        )
-        if version >= (1, 158, 0):
-            config = config.replace("[discover]", "[server]").replace(
-                "[server]", '[server]\npassword=""\nmax_players=64\nlog_level=1', 1
-            )
-            config += '\n[world]\nmap="default-blank-map"\ngame_mode=""\npackages=["middleware","collider","live-probe"]\nassets=[]\nloading_screen=""\n'
         (root / "Config.toml").write_text(config)
         staged = {
             "root": STAGED_ROOT_NAME,

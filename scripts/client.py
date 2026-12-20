@@ -190,13 +190,12 @@ def reconcile_attribution(entries, processes):
 
 
 def close_pid_gracefully_win32(pid):
-    """Attempts Win32 window and console shutdown for a specific PID when running on native Windows."""
+    """Attempts Win32 window shutdown for a specific PID without disturbing sibling console processes."""
     try:
         import ctypes
         from ctypes import wintypes
 
         user32 = ctypes.windll.user32
-        kernel32 = ctypes.windll.kernel32
 
         WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
         hwnds = []
@@ -212,16 +211,6 @@ def close_pid_gracefully_win32(pid):
         for hwnd in hwnds:
             user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
             user32.PostMessageW(hwnd, WM_SYSCOMMAND, SC_CLOSE, 0)
-
-        kernel32.FreeConsole()
-        if kernel32.AttachConsole(pid):
-            console_hwnd = kernel32.GetConsoleWindow()
-            if console_hwnd:
-                user32.PostMessageW(console_hwnd, WM_CLOSE, 0, 0)
-                user32.PostMessageW(console_hwnd, WM_SYSCOMMAND, SC_CLOSE, 0)
-            kernel32.SetConsoleCtrlHandler(None, True)
-            kernel32.GenerateConsoleCtrlEvent(0, 0) # CTRL_C_EVENT
-            kernel32.FreeConsole()
     except Exception:
         pass
 

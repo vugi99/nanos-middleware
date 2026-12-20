@@ -463,6 +463,37 @@ class HostTests(SandboxTestCase):
         dispatch.assert_called_with('stop', {'entry': entry, 'force': True}, 'game.exe')
         save.assert_not_called()
 
+    @patch('windows_host.sys.platform', 'linux')
+    def test_heartbeat_tolerates_small_wsl_clock_skew_and_transient_read_error(self):
+        from nanos_middleware.windows_bridge import WindowsBridge
+
+        future_slightly = time.time() + 0.25
+        windows_host.publish({'pid': 1, 'token': 'tok', 'heartbeat': future_slightly, 'executable': 'game.exe'})
+        bridge = WindowsBridge(windows_host.directory())
+        self.assertTrue(bridge.health_status()['available'])
+        self.assertTrue(windows_host.available())
+        self.assertEqual(bridge._read_fresh_host()['token'], 'tok')
+
+        # Transient read error during atomic replacement retries and succeeds.
+        original_read = bridge._read_host
+        calls = {'n': 0}
+
+        def flaky_read():
+            calls['n'] += 1
+            if calls['n'] == 1:
+                raise FileNotFoundError('transient replace race')
+            return original_read()
+
+        with patch.object(bridge, '_read_host', side_effect=flaky_read), \
+                patch('nanos_middleware.windows_bridge.time.sleep'):
+            self.assertEqual(bridge._read_fresh_host()['token'], 'tok')
+        self.assertEqual(calls['n'], 2)
+
+        # Far-future heartbeat is still rejected.
+        windows_host.publish({'pid': 1, 'token': 'tok', 'heartbeat': time.time() + 10.0, 'executable': 'game.exe'})
+        self.assertFalse(bridge.health_status()['available'])
+        self.assertFalse(windows_host.available())
+
 
 if __name__ == '__main__':
     unittest.main()

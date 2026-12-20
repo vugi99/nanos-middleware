@@ -228,7 +228,7 @@ def stop_stale_session():
             or owner.get('workspace') != str(Path.cwd())):
         print("Error: Cannot verify stale session ownership on this host; state preserved.")
         return False
-    if runtime.port_conflicts(state.get('port')):
+    if runtime.port_conflicts(state.get('port'), state.get('extra_args', ())):
         print("Error: Server ports are occupied; stop the server before recovering its session.")
         return False
     namespace_pids = []
@@ -341,13 +341,13 @@ def stop_server(force=False, target_pid=None, kill=False, stale_session=False):
     elif tracked_pid in visible:
         pids = [tracked_pid]
     elif force:
-        conflicts = runtime.port_conflicts(state.get("port"))
+        conflicts = runtime.port_conflicts(state.get("port"), state.get("extra_args", ()))
         owners = {pid for item in conflicts for pid in item["pids"]}
         pids = sorted(owners.intersection(visible))
     else:
         pids = []
     if not pids:
-        conflicts = runtime.port_conflicts(state.get("port")) if conflicts is None else conflicts
+        conflicts = runtime.port_conflicts(state.get("port"), state.get("extra_args", ())) if conflicts is None else conflicts
         if conflicts or state or visible:
             print(runtime.unavailable_message(conflicts))
             if visible:
@@ -746,7 +746,10 @@ def start_server(timeout=1200, offline=False, exe_path=None, port=None, custom_s
     if find_running_server_pids():
         print("Error: A visible server remains; inspect server status and stop the verified instance explicitly.")
         return False
-    conflicts = runtime.port_conflicts(port)
+    parsed_extra = (
+        shlex.split(extra_args) if isinstance(extra_args, str) else list(extra_args)
+    ) if extra_args else []
+    conflicts = runtime.port_conflicts(port, parsed_extra)
     if conflicts:
         print("Error: " + runtime.unavailable_message(conflicts))
         print("Start from the owning host/PID namespace; a detached process cannot escape an invocation supervisor's sandbox cleanup.")
@@ -790,8 +793,7 @@ def start_server(timeout=1200, offline=False, exe_path=None, port=None, custom_s
     if custom_settings is not None:
         args.extend(["--custom_settings", str(custom_settings)])
 
-    if extra_args:
-        parsed_extra = shlex.split(extra_args) if isinstance(extra_args, str) else list(extra_args)
+    if parsed_extra:
         args.extend(parsed_extra)
 
     print(f"Starting server: {' '.join(args)} (Timeout: {timeout}s)...")
@@ -865,7 +867,7 @@ def start_server(timeout=1200, offline=False, exe_path=None, port=None, custom_s
         "instance_id": uuid.uuid4().hex,
         "owner": runtime.owner_context(),
         "process_identity": runtime.identity(server_pid),
-        "ports": runtime.configured_ports(port),
+        "ports": runtime.configured_ports(port, parsed_extra),
         "detached": True,
         "ipc_port": CMD_PORT,
         "ipc_protocol": 2,

@@ -34,26 +34,38 @@ def context_matches(owner):
     )
 
 
+def _extract_network_config(data):
+    """Extract port/query_port from Config.toml's [network] section."""
+    if not isinstance(data, dict):
+        return {}
+    table = data.get("network")
+    return dict(table) if isinstance(table, dict) else {}
+
+
 def configured_ports(root, port=None, extra_args=(), custom_settings=None):
-    discover = {}
+    network = {}
     try:
         with (Path(root) / "Config.toml").open("rb") as stream:
-            discover = tomllib.load(stream).get("discover", {})
+            network = _extract_network_config(tomllib.load(stream))
     except (OSError, ValueError):
         pass
     if custom_settings:
         try:
-            discover.update(tomllib.loads(custom_settings).get("discover", {}))
+            network.update(_extract_network_config(tomllib.loads(custom_settings)))
         except ValueError:
             pass
-    game = port if port is not None else discover.get("port", 7777)
-    query = discover.get("query_port", 7778)
+    game = port if port is not None else network.get("port", 7777)
+    query = network.get("query_port", 7778)
     # Extra CLI arguments follow the explicit --port and take precedence.
     for index, argument in enumerate(extra_args):
         if argument.startswith("--port="):
             game = argument.split("=", 1)[1]
         elif argument == "--port" and index + 1 < len(extra_args):
             game = extra_args[index + 1]
+        elif argument.startswith("--query_port="):
+            query = argument.split("=", 1)[1]
+        elif argument == "--query_port" and index + 1 < len(extra_args):
+            query = extra_args[index + 1]
     game, query = int(game), int(query)
     if not 1 <= game <= 65535 or not 1 <= query <= 65535:
         raise ValueError("Server and query ports must be between 1 and 65535")

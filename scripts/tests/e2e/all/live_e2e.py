@@ -7,7 +7,7 @@ server and client. Manual run only - the file name deliberately has no
 Run from the Nanos World Server root directory (the workspace root), where the
 middleware expects to find `.logs/` and the server executable:
 
-    python3 nanos-middleware/scripts/tests/live_e2e.py
+    python3 nanos-middleware/scripts/tests/e2e/all/live_e2e.py
 
 Client-focused: this suite verifies the client lifecycle (start, connect,
 disconnect, log flush). The server-only lifecycle (IPC commands, marker in
@@ -36,7 +36,7 @@ import time
 import uuid
 from contextlib import redirect_stdout
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 import support  # noqa: F401  (bootstraps sys.path for the middleware modules)
 import client
 import client_processes

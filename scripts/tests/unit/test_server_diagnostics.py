@@ -28,7 +28,7 @@ class ServerDiagnosticsTests(SandboxTestCase):
     def test_occupied_ports_are_untracked_in_json_and_prevent_spawn(self):
         with reserved_test_port(udp=True) as port:
             (self.root / "Config.toml").write_text(
-                f"[discover]\nport={port}\nquery_port={port}\n"
+                f"[network]\nport={port}\nquery_port={port}\n"
             )
             # An executable exists, but no subprocess may be launched.
             name = (
@@ -100,9 +100,42 @@ class ServerDiagnosticsTests(SandboxTestCase):
 
     def test_effective_port_overrides_and_query_port(self):
         (self.root / "Config.toml").write_text(
-            "[discover]\nport=7000\nquery_port=7001\n"
+            "[network]\nport=7000\nquery_port=7001\n"
         )
         self.assertEqual(
             configured_ports(self.root, 7010, ["--port", "7020"]),
             [("tcp", 7020), ("udp", 7020), ("udp", 7001)],
+        )
+
+    def test_network_section_ports_and_query_port_cli_overrides(self):
+        (self.root / "Config.toml").write_text(
+            "[discover]\nname='srv'\nport=7000\nquery_port=7001\n"
+            "[network]\nport=7787\nquery_port=7788\n"
+        )
+        self.assertEqual(
+            configured_ports(self.root),
+            [("tcp", 7787), ("udp", 7787), ("udp", 7788)],
+        )
+        # --query_port and --query_port= in extra_args override Config.toml.
+        self.assertEqual(
+            configured_ports(
+                self.root, 7797, ["--query_port", "7798"]
+            ),
+            [("tcp", 7797), ("udp", 7797), ("udp", 7798)],
+        )
+        self.assertEqual(
+            configured_ports(
+                self.root, None, ["--port=7807", "--query_port=7808"]
+            ),
+            [("tcp", 7807), ("udp", 7807), ("udp", 7808)],
+        )
+
+    def test_legacy_discover_and_server_sections_are_ignored(self):
+        (self.root / "Config.toml").write_text(
+            "[discover]\nport=7000\nquery_port=7001\n"
+            "[server]\nport=7100\nquery_port=7101\n"
+        )
+        self.assertEqual(
+            configured_ports(self.root),
+            [("tcp", 7777), ("udp", 7777), ("udp", 7778)],
         )

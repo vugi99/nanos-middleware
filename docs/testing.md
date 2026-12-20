@@ -4,11 +4,11 @@ The middleware ships with a cross-platform test suite built exclusively on the P
 
 | Tier | Files | Requires Nanos binaries | Default |
 |------|-------|-------------------------|---------|
-| Unit tests | `tests/test_*.py` (`server`, `client`, `signals`, `read_logs`, `runner` CLI) | No | ✅ always |
-| Sandbox end-to-end | `tests/test_sandbox_e2e.py` | No (stub server scripts) | ✅ always (POSIX/WSL; skipped on native Windows) |
-| Required runtime gate | `tests/runtime_e2e.py` | Real server + client + middleware/collider packages | Required after agent changes; see `AGENTS.md` |
-| Server end-to-end | `tests/server_e2e.py` | Yes — real server binary only (`.sh`/`.exe`) | ❌ manual run only |
-| Live end-to-end | `tests/live_e2e.py` | Yes — real server + client | ❌ manual run only |
+| Unit, integration & probe tests | `scripts/tests/unit/`, `scripts/tests/integration/`, `scripts/tests/probes/`, `tests/` | No (stub server scripts for sandbox/integration) | ✅ always (`scripts/tests/run_all.py`) |
+| Required runtime gate | `scripts/tests/e2e/all/runtime_e2e.py` | Real server + client + middleware/collider packages | Required after agent changes; see `AGENTS.md` |
+| Server end-to-end | `scripts/tests/e2e/server/server_e2e.py`, `server_package_e2e.py` | Yes — real server binary only (`.sh`/`.exe`) | ❌ manual / CI (`scripts/tests/e2e/server/run_all.py`) |
+| Full server + client end-to-end | `scripts/tests/e2e/all/` (`live_e2e.py`, `runtime_e2e.py`, `two_servers_e2e.py`, `screenshot_e2e.py`, `webui_e2e.py`, `wsl_e2e.py`) | Yes — real server + client | ❌ manual (`scripts/tests/e2e/all/run_all.py`) |
+| Combined E2E runner | `scripts/tests/e2e/run_all.py` | Yes — runs server-only and server+client tiers | ❌ manual run only |
 
 ### Prerequisites
 
@@ -72,10 +72,10 @@ Requires only the **Nanos World Server binary** (`.sh` on Linux/WSL or `.exe` on
 
 ```bash
 # WSL / Linux
-python3 nanos-middleware/scripts/tests/server_e2e.py
+python3 nanos-middleware/scripts/tests/e2e/server/server_e2e.py
 
 # Windows PowerShell
-python3 nanos-middleware\scripts\tests\server_e2e.py
+python3 nanos-middleware\scripts\tests\e2e\server\server_e2e.py
 ```
 
 The file name deliberately has no `test_` prefix, so `unittest discover` never picks it up; invoke it explicitly.
@@ -88,10 +88,10 @@ The file name deliberately has no `test_` prefix, so `unittest discover` never p
 
 ### Package-Enabled Server End-to-End Test (real server + `middleware`, no client)
 
-`scripts/tests/server_package_e2e.py` stages isolated offline server roots (without modifying the workspace `Config.toml`) with a checked-out `nanos-middleware-package` loaded as `Packages/middleware`, then runs correlated diagnostics (`lua_run`, `eval --file`, stdin, multiline/UTF-8, compile/runtime error codes, `list_players`, `list_entities`, `server_stats`, `list_packages`, `dump_table`, `dump_special`), reload, `--require-outcome`, `--wait-for-file`, invalid IPC token rejection, two-context isolation, and restart. Client-dependent paths stay outside this suite.
+`scripts/tests/e2e/server/server_package_e2e.py` stages isolated offline server roots (without modifying the workspace `Config.toml`) with a checked-out `nanos-middleware-package` loaded as `Packages/middleware`, then runs correlated diagnostics (`lua_run`, `eval --file`, stdin, multiline/UTF-8, compile/runtime error codes, `list_players`, `list_entities`, `server_stats`, `list_packages`, `dump_table`, `dump_special`), reload, `--require-outcome`, `--wait-for-file`, invalid IPC token rejection, two-context isolation, and restart. Client-dependent paths stay outside this suite.
 
 ```bash
-python3 nanos-middleware/scripts/tests/server_package_e2e.py \
+python3 nanos-middleware/scripts/tests/e2e/server/server_package_e2e.py \
   --server-root /path/to/server \
   --middleware-package /path/to/nanos-middleware-package \
   --output /path/to/new-output-dir
@@ -115,14 +115,14 @@ Client-focused: it temporarily replaces the workspace `Config.toml` with a **zer
 
 ```bash
 # WSL / Linux
-python3 nanos-middleware/scripts/tests/live_e2e.py
+python3 nanos-middleware/scripts/tests/e2e/all/live_e2e.py
 
 # Windows PowerShell
-python3 nanos-middleware\scripts\tests\live_e2e.py
+python3 nanos-middleware\scripts\tests\e2e\all\live_e2e.py
 ```
 
 To verify Windows client ownership across two contexts, run
-`python scripts/tests/live_e2e.py --client-contexts --timeout 600` from the middleware
+`python scripts/tests/e2e/all/live_e2e.py --client-contexts --timeout 600` from the middleware
 repository, or use its workspace-qualified path. The offline test launches two
 clients, stops the first context, verifies that the second remains connected,
 then cleans up both contexts and restores Config.toml. Tracking selects the
@@ -161,6 +161,33 @@ Environment variables fall back into the flags above: `NANOS_TEST_SERVER_EXE`, `
 - **Sandbox tests skip on Windows** — expected: the stub-server tier needs a POSIX shell; run the live tiers instead (`server_e2e.py` needs no client).
 - **IPC startup failures** — inspect the selected run's `ipc-<run>/helper.log`; each run has its own private endpoint and cannot reuse another session's channel.
 
+### Additional Live E2E Suites & Unified Runners
+
+All opt-in live suites live under `scripts/tests/e2e/`:
+
+- **`scripts/tests/e2e/all/two_servers_e2e.py`**: Stages an isolated server root with dynamic free ports, starts two concurrent servers on distinct `port`/`query_port` pairs via separate `--client-context` names, swaps staged `Config.toml` between two probe packages without reloading Server 1, joins two lightweight clients simultaneously, and verifies single-client reconnect to Server 2.
+- **`scripts/tests/e2e/all/screenshot_e2e.py`**: Stages an isolated offline server root, launches a `--full` client, and verifies `windows list` and `windows screenshot` (default framed, `--no-frame`, and explicit `--hwnd`) with valid PNG output.
+- **`scripts/tests/e2e/all/webui_e2e.py`**: Stages an isolated offline server root with `Packages/middleware` and a minimal probe WebUI package, launches a `--full` client (or `--light` to skip native DevTools window checks), and verifies `webui list`, `webui inspect`, sync/async/error `webui eval`, `webui open-devtools` / `close-devtools`, and unknown UI ID error handling.
+
+Use the unified E2E runners to execute suites in batch:
+
+```bash
+# Server-only E2E suites (server_e2e, server_package_e2e)
+python3 nanos-middleware/scripts/tests/e2e/server/run_all.py --server-root /absolute/operator-server
+
+# Server + client E2E suites (live_e2e, runtime_e2e, two_servers_e2e, screenshot_e2e, webui_e2e; add --include-wsl for wsl_e2e)
+python3 nanos-middleware/scripts/tests/e2e/all/run_all.py \
+  --server-root /absolute/operator-server \
+  --host-dir /absolute/operator-server/.logs/windows-host
+
+# Combined runner (both server-only and server+client tiers; supports --only server|all, --include-wsl, --fail-fast, --keep-staged)
+python3 nanos-middleware/scripts/tests/e2e/run_all.py \
+  --server-root /absolute/operator-server \
+  --host-dir /absolute/operator-server/.logs/windows-host
+```
+
+Staged E2E suites (`server_package_e2e`, `two_servers_e2e`, `screenshot_e2e`, `webui_e2e`, `wsl_e2e`) automatically prune their staged `server/` directories on pass after moving any `<staged>/.logs` into `<output>/logs`, leaving only `report.json`, logs, and captured screenshots; failed runs retain the staged directory for debugging. Pass `--keep-staged` to retain staged server directories even on pass.
+
 ---
 
 ### Live WSL verification
@@ -169,7 +196,7 @@ Install the session manager from the matching source branch, bootstrap the durab
 Windows host from an authorized host context, then run the opt-in suite:
 
 ```bash
-python scripts/tests/wsl_e2e.py --server-root /workspace/server \
+python scripts/tests/e2e/all/wsl_e2e.py --server-root /workspace/server \
   --middleware-source /workspace/Packages/middleware \
   --collider-source /workspace/Packages/collider \
   --host-dir /workspace/server/.logs/windows-host --output /workspace/validation/wsl-run
@@ -187,7 +214,7 @@ process-to-player identity bridge is available.
 Run the isolated gate after middleware changes, from one retained host invocation:
 
 ```bash
-python3 nanos-middleware/scripts/tests/runtime_e2e.py --server-root /absolute/operator-server \
+python3 nanos-middleware/scripts/tests/e2e/all/runtime_e2e.py --server-root /absolute/operator-server \
   --host-dir /absolute/operator-server/.logs/windows-host \
   --output /absolute/operator-server/.logs/live-gate-<unique-run>
 ```

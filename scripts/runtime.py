@@ -54,19 +54,35 @@ def owner_context():
     return context
 
 
-def configured_ports(port=None):
-    discover = {}
+def configured_ports(port=None, extra_args=()):
+    network = {}
     try:
         import tomllib
         with open('Config.toml', 'rb') as stream:
-            discover = tomllib.load(stream).get('discover', {})
+            data = tomllib.load(stream)
+        table = data.get('network')
+        if isinstance(table, dict):
+            network = table
     except (OSError, ValueError, ImportError):
         pass
-    game = int(port if port is not None else discover.get('port', 7777))
-    query = int(discover.get('query_port', 7778))
+    if isinstance(extra_args, str):
+        import shlex
+        extra_args = shlex.split(extra_args)
+    game = port if port is not None else network.get('port', 7777)
+    query = network.get('query_port', 7778)
+    for index, argument in enumerate(extra_args):
+        if argument.startswith('--port='):
+            game = argument.split('=', 1)[1]
+        elif argument == '--port' and index + 1 < len(extra_args):
+            game = extra_args[index + 1]
+        elif argument.startswith('--query_port='):
+            query = argument.split('=', 1)[1]
+        elif argument == '--query_port' and index + 1 < len(extra_args):
+            query = extra_args[index + 1]
+    game, query = int(game), int(query)
     if not 1 <= game <= 65535 or not 1 <= query <= 65535:
         raise ValueError('Server and query ports must be between 1 and 65535')
-    return [('tcp', game), ('udp', game), ('udp', query)]
+    return list(dict.fromkeys([('tcp', game), ('udp', game), ('udp', query)]))
 
 
 def socket_owners(ports):
@@ -104,8 +120,8 @@ def socket_owners(ports):
     return owners
 
 
-def port_conflicts(port=None):
-    ports = configured_ports(port)
+def port_conflicts(port=None, extra_args=()):
+    ports = configured_ports(port, extra_args)
     owners = socket_owners(ports) if sys.platform != 'win32' else {}
     conflicts = []
     for protocol, number in dict.fromkeys(ports):
@@ -128,7 +144,7 @@ def port_conflicts(port=None):
 
 def unavailable_message(conflicts=None):
     state = read_state()
-    conflicts = port_conflicts(state.get('port')) if conflicts is None else conflicts
+    conflicts = port_conflicts(state.get('port'), state.get('extra_args', ())) if conflicts is None else conflicts
     location = str(Path('.logs').resolve())
     if conflicts:
         label = 'INACCESSIBLE' if state else 'UNTRACKED'
